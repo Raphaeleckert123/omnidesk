@@ -41,6 +41,37 @@ Segurança da Fase 2:
 - **Mídias**: tipos permitidos conferidos pela assinatura real do arquivo (não só pela extensão), arquivos gravados com permissão restrita e entregues apenas por **links assinados que expiram** (HMAC), com `nosniff`, CSP `sandbox` e download forçado para tipos não exibíveis.
 - Apenas quem está com a conversa pode enviar arquivos e templates; a regra das 24 h é verificada também na API.
 
+## Fase 3 — Inteligência artificial
+
+![Copiloto no atendimento](docs/screenshots/fase3-inbox-copiloto.png)
+
+Funciona com **Claude (Anthropic)**, **ChatGPT (OpenAI)**, **Gemini (Google)**, **Groq**, **DeepSeek**, **Mistral**,
+**OpenRouter**, **modelo local** (Ollama, LM Studio, vLLM...) e **qualquer outra API compatível com a da OpenAI**.
+Cada empresa escolhe o provedor, o modelo e a própria chave em **Configurações → Inteligência artificial**.
+
+| Área | Recursos |
+|---|---|
+| **Assistente IA nos fluxos** | Novo bloco *Assistente IA* no editor: responde o cliente usando só a base de conhecimento, com limite de respostas. Quando não sabe, o cliente pede uma pessoa ou há erro, segue pela saída *Chamar atendente*; quando o cliente se dá por satisfeito, pela saída *Resolvido*. |
+| **Base de conhecimento** | Artigos (admin e supervisor) com busca em português (sem acentos, plural/singular) no próprio Postgres. Tela para testar quais artigos uma pergunta encontra. |
+| **Copiloto do atendente** | Botão *✨ Sugerir resposta*: a IA lê a conversa e a base e escreve um rascunho; o atendente revisa e envia (a IA nunca envia sozinha por aqui). |
+| **Classificação e resumo** | Assunto, sentimento, urgência e etiquetas ao entrar na fila; resumo ao finalizar (automáticos, podem ser desligados) ou sob demanda. Conversas urgentes ou com cliente insatisfeito ganham destaque na lista; resumos aparecem em *Atendimentos anteriores*. |
+| **Testar o assistente** | Na tela de configuração, pergunte como se fosse um cliente e veja a resposta, a decisão (responder/chamar atendente) e as fontes. |
+| **Controle de custo** | Limite mensal de tokens por empresa e consumo do mês. Ao atingir o limite, a IA para e os clientes vão para atendentes. |
+
+Com Claude, o OmniDesk usa o SDK oficial da Anthropic com **saída estruturada** (JSON Schema), cache do prompt e
+**fallback automático** do servidor quando um modelo recusa uma resposta (`claude-opus-5-5`, padrão, e `claude-sonnet-5-5`).
+Os demais provedores usam o formato `/chat/completions`; se o modelo não aceitar JSON Schema, o OmniDesk pede o JSON
+no próprio prompt e valida a resposta do mesmo jeito.
+
+Segurança e LGPD da Fase 3:
+
+- **Chaves dos provedores criptografadas** (AES-256-GCM), nunca devolvidas pela API; trocar de provedor apaga a chave antiga. Só o administrador configura.
+- **CPF, CNPJ e números de cartão ocultados** antes de enviar ao provedor (ativado por padrão).
+- **Notas internas nunca vão para o robô** (só para o copiloto do atendente).
+- **Proteção contra injeção de prompt**: o texto do cliente fica delimitado e não consegue fechar as marcações do prompt; fontes citadas que não existem na base são descartadas; a resposta é validada contra um esquema.
+- Chamadas aos provedores passam pela mesma **proteção contra SSRF** dos fluxos; um modelo local na rede interna só é alcançável se o host estiver em `AI_ALLOWED_PRIVATE_HOSTS`.
+- Atendente só usa o copiloto nas conversas que pode ver; isolamento completo entre empresas (configuração, base e consumo).
+
 ## Segurança
 
 - Senhas com **Argon2id**; política de senha forte; tempo de resposta igual para e-mail existente ou não.
@@ -116,10 +147,14 @@ Com a API rodando e o seed aplicado num banco limpo:
 ```bash
 cd tests && npm install && npm test     # Fase 1: fluxo de atendimento + segurança (57 verificações)
 node fase2.test.mjs                     # Fase 2 (51 verificações)
+node fase3.test.mjs                     # Fase 3 (52 verificações)
 ```
 
 Para os testes da Fase 2, suba a API com `WHATSAPP_GRAPH_URL=http://localhost:4010 FLOW_HTTP_ALLOWED_HOSTS=localhost`:
 o teste liga um servidor falso da Meta na porta 4010 (envio, mídias e templates) e um "ERP" de exemplo.
+
+Para os testes da Fase 3, suba a API também com `ANTHROPIC_BASE_URL=http://localhost:4010 AI_ALLOWED_PRIVATE_HOSTS=localhost`
+e **sem** `ANTHROPIC_API_KEY`: o mesmo servidor falso imita a API do Claude e uma API compatível com a OpenAI.
 
 Cobrem menu automático, distribuição, isolamento entre setores e empresas, notas internas, transferência,
 finalização, 2FA, rotação e roubo de sessão, bloqueio de conta, revogação de acesso, assinatura do webhook,
@@ -151,6 +186,10 @@ oferece apenas templates.
   (ou troque por S3/compatível).
 - Templates: só variáveis do corpo (`{{1}}`, `{{2}}`...); cabeçalho com mídia e botões dinâmicos ainda não.
 - No webchat, o visitante ainda não envia arquivos (só recebe).
+- IA: testada contra servidores falsos que imitam as APIs do Claude e da OpenAI, não contra os provedores reais.
+  Faça um teste com sua chave na tela *Testar o assistente* antes de ligar o bloco *Assistente IA* em produção.
+- IA: a busca na base é por palavras (busca textual do Postgres), sem embeddings; escreva artigos com as palavras que
+  os clientes usam. A resposta do robô é gerada durante o processamento da mensagem (até ~45 s em provedores lentos).
 
 ## Endpoints principais
 
@@ -165,6 +204,9 @@ oferece apenas templates.
 | GET | `/api/channels/:id/templates` · `/api/media/:id?exp&sig` | Templates aprovados · mídia (link assinado) |
 | GET/POST/PATCH | `/api/users`, `/api/departments`, `/api/channels`, `/api/quick-replies` | Administração |
 | GET | `/api/dashboard`, `/api/audit-logs` | Gestão |
+| GET/PUT · POST | `/api/settings/ai`, `/api/ai/providers`, `/api/ai/status` · `/api/ai/test` | Configuração e teste da IA |
+| GET/POST/PATCH/DELETE · POST | `/api/knowledge` · `/api/knowledge/search` | Base de conhecimento |
+| POST | `/api/conversations/:id/ai/suggest` · `/api/conversations/:id/ai/analyze` | Copiloto: sugestão, classificação e resumo |
 | GET/POST | `/api/public/webchat/...` | Widget (público) |
 | GET/POST | `/api/webhooks/whatsapp/:chave` | Webhook da Meta |
 
@@ -173,7 +215,7 @@ oferece apenas templates.
 | Fase | Entrega |
 |---|---|
 | ~~2. Automação~~ | ✅ Concluída: editor de fluxos, horário de atendimento, mídias, templates e conversa ativa |
-| 3. IA | Assistente com base de conhecimento (RAG), resumo de conversa, sugestão de resposta, classificação de intenção, passagem para humano |
+| ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...) |
 | 4. Integrações | Chaves de API por empresa, webhooks de saída, documentação OpenAPI, integrações com CRM/ERP |
 | 5. Voz e gestão | URA de voz (Asterisk/Twilio), relatórios exportáveis, pesquisa de satisfação (CSAT/NPS), Instagram/Messenger/e-mail |
 | 6. Endurecimento | Ferramentas de LGPD (exportar/anonimizar dados), retenção de dados, testes de carga, monitoramento, pentest |

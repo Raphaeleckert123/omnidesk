@@ -20,6 +20,12 @@ export interface ConversationView {
   lastMessagePreview: string | null;
   lastInboundAt: string | null;
   createdAt: string;
+  aiInsights: AiInsights | null;
+}
+
+export interface AiInsights {
+  intent?: string; sentiment?: 'positivo' | 'neutro' | 'negativo'; urgency?: 'baixa' | 'media' | 'alta'; tags?: string[];
+  summary?: string; classifiedAt?: string; summarizedAt?: string;
 }
 
 export interface Message {
@@ -28,7 +34,7 @@ export interface Message {
   senderType: 'contact' | 'agent' | 'bot' | 'system';
   type: 'text' | 'image' | 'audio' | 'video' | 'document' | 'template';
   media: { id: string; fileName: string; mimeType: string; size: number; url: string } | null;
-  meta: { name?: string; language?: string; variables?: string[] } | null;
+  meta: { name?: string; language?: string; variables?: string[]; ai?: boolean; action?: string; sources?: string[] } | null;
   senderUserId: string | null;
   senderName: string | null;
   body: string;

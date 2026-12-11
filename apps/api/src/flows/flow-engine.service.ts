@@ -2,12 +2,17 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { isOpen } from '../common/business-hours.js';
 import { safeFetch } from '../common/safe-fetch.js';
+import { AiService } from '../ai/ai.service.js';
+import { AiError } from '../ai/providers.js';
 import { Contact, Flow, Tenant } from '../entities/index.js';
 import type { BotState, Conversation } from '../entities/conversation.entity.js';
 import type { FlowGraph, FlowNode } from '../entities/flow.entity.js';
 
+/** Mensagem do robô: texto simples ou texto com metadados (ex.: resposta da IA com as fontes usadas). */
+export type BotOutput = string | { text: string; meta: Record<string, unknown> };
+
 export interface BotResult {
-  messages: string[];
+  messages: BotOutput[];
   outcome: 'wait' | 'transfer' | 'close';
   /** Setor de destino (transfer). null = setor padrão do canal. */
   departmentId?: string | null;
@@ -22,8 +27,10 @@ interface Ctx {
   protocol: string;
   graph: FlowGraph;
   state: BotState;
-  messages: string[];
+  messages: BotOutput[];
   contactPatch: BotResult['contactPatch'];
+  /** 1ª mensagem do cliente (início do fluxo): o bloco de IA responde a ela se nenhum bloco a consumiu. */
+  trigger: string | null;
 }
 
 const MAX_STEPS = 60;
@@ -33,10 +40,12 @@ const MAX_STEPS = 60;
 export class FlowEngine {
   private readonly logger = new Logger(FlowEngine.name);
 
+  constructor(private readonly ai: AiService) {}
+
   /** Inicia o fluxo numa conversa nova. */
-  async start(em: EntityManager, conv: Conversation, contact: Contact, flowId: string, protocol: string): Promise<BotResult> {
+  async start(em: EntityManager, conv: Conversation, contact: Contact, flowId: string, protocol: string, firstMessage: string | null = null): Promise<BotResult> {
     const state: BotState = { flowId, nodeId: null, waiting: false, vars: {}, retries: 0 };
-    return this.run(em, conv, contact, state, null, protocol);
+    return this.run(em, conv, contact, state, null, protocol, firstMessage);
   }
 
   /** Continua o fluxo com a resposta do cliente. */
@@ -44,12 +53,14 @@ export class FlowEngine {
     return this.run(em, conv, contact, conv.botState!, input, protocol);
   }
 
-  private async run(em: EntityManager, conv: Conversation, contact: Contact, initial: BotState, input: string | null, protocol: string): Promise<BotResult> {
+  private async run(
+    em: EntityManager, conv: Conversation, contact: Contact, initial: BotState, input: string | null, protocol: string, trigger: string | null = null,
+  ): Promise<BotResult> {
     const flow = await em.findOneBy(Flow, { id: initial.flowId, tenantId: conv.tenantId });
     if (!flow?.published) return { messages: [], outcome: 'transfer', departmentId: null, state: null };
 
     const ctx: Ctx = {
-      em, conv, contact, protocol, graph: flow.published, state: { ...initial, vars: { ...initial.vars } }, messages: [], contactPatch: undefined,
+      em, conv, contact, protocol, graph: flow.published, state: { ...initial, vars: { ...initial.vars } }, messages: [], contactPatch: undefined, trigger,
     };
     if (!ctx.state.nodeId) ctx.state.nodeId = ctx.graph.nodes.find((n) => n.type === 'start')?.id ?? null;
 
@@ -67,6 +78,7 @@ export class FlowEngine {
         }
         const answer = pendingInput;
         pendingInput = null;
+        ctx.trigger = null;
         const handle = node.type === 'menu' ? this.matchOption(node, answer) : this.answerQuestion(ctx, node, answer);
         if (handle) {
           this.go(ctx, node, handle);
@@ -81,6 +93,22 @@ export class FlowEngine {
         }
         ctx.messages.push(this.interp(ctx, node.data.invalidText || (node.type === 'menu' ? 'Opção inválida.' : 'Resposta inválida. Tente novamente.')));
         if (node.type === 'menu') ctx.messages.push(this.menuText(ctx, node));
+        return this.wait(ctx);
+      }
+
+      // Assistente de IA: conversa com o cliente até resolver ou passar para um humano.
+      if (node.type === 'ai') {
+        if (!ctx.state.waiting) {
+          if (node.data.text) ctx.messages.push(this.interp(ctx, node.data.text));
+          ctx.state.waiting = true;
+          if (pendingInput === null && ctx.trigger !== null) pendingInput = ctx.trigger; // responde a 1ª mensagem do cliente
+        }
+        if (pendingInput === null) return this.wait(ctx);
+        pendingInput = null;
+        ctx.trigger = null;
+        const handle = await this.aiTurn(ctx, node);
+        if (handle === 'resolved' && !this.edge(ctx, node, handle)) return this.done(ctx, 'close'); // resolvido sem próximo passo: encerra
+        if (handle) { this.go(ctx, node, handle); continue; }
         return this.wait(ctx);
       }
 
@@ -111,6 +139,29 @@ export class FlowEngine {
   }
 
   // ---------- Passos ----------
+
+  /** Uma resposta da IA. Devolve a saída a seguir ("handoff"/"resolved") ou null para continuar conversando. */
+  private async aiTurn(ctx: Ctx, node: FlowNode): Promise<string | null> {
+    const maxTurns = Math.min(Math.max(Number(node.data.maxTurns) || 6, 1), 20);
+    try {
+      const out = await this.ai.botTurn(ctx.em, ctx.conv, String(node.data.instructions ?? ''));
+      ctx.state.retries++;
+      if (out.reply) ctx.messages.push({ text: out.reply, meta: { ai: true, action: out.action, sources: out.sources, reason: out.reason } });
+      if (out.action === 'handoff') return 'handoff';
+      if (out.action === 'resolved') return 'resolved';
+      if (ctx.state.retries >= maxTurns) {
+        ctx.messages.push(this.interp(ctx, node.data.limitText || 'Vou chamar um atendente para continuar te ajudando. Só um instante!'));
+        return 'handoff';
+      }
+      return null;
+    } catch (err) {
+      // IA indisponível, sem crédito ou recusou: o cliente nunca fica sem resposta, vai para um humano.
+      const reason = err instanceof AiError ? err.message : 'erro inesperado';
+      this.logger.warn(`Assistente IA não respondeu (conversa ${ctx.conv.id}): ${(err as Error).message}`);
+      ctx.messages.push({ text: 'Vou chamar um atendente para te ajudar. Só um instante!', meta: { ai: true, action: 'handoff', sources: [], reason: `IA indisponível: ${reason}` } });
+      return 'handoff';
+    }
+  }
 
   private menuText(ctx: Ctx, node: FlowNode) {
     const opts = (node.data.options as { label: string }[]).map((o, i) => `${i + 1} - ${o.label}`).join('\n');

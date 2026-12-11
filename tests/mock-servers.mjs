@@ -1,9 +1,46 @@
-// Servidor que simula a API da Meta (WhatsApp Cloud API) e uma API externa de boletos, para os testes.
+// Servidor que simula a API da Meta (WhatsApp Cloud API), uma API externa de boletos e provedores de IA
+// (Claude e uma API compatível com OpenAI), para os testes.
 import { createServer } from 'node:http';
 
 export const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
 export const calls = [];
 let n = 0;
+
+// ---------- IA simulada ----------
+// Decide a resposta como um modelo "bem-comportado" faria, a partir do prompt montado pela API do OmniDesk.
+function lastCustomerLine(prompt) {
+  const conv = prompt.split('<conversa>')[1]?.split('</conversa>')[0] ?? '';
+  const lines = conv.trim().split('\n').filter((l) => l.startsWith('Cliente:'));
+  return (lines.at(-1) ?? '').replace(/^Cliente:\s*/, '');
+}
+function articles(prompt) {
+  return [...prompt.matchAll(/<artigo titulo="([^"]*)">\n([\s\S]*?)\n<\/artigo>/g)].map((m) => ({ title: m[1], content: m[2] }));
+}
+export function aiBrain(system, prompt) {
+  const arts = articles(prompt);
+  const firstSentence = (t) => t.split(/(?<=[.!?])\s/)[0];
+  if (system.includes('assistente virtual')) {
+    const last = lastCustomerLine(prompt);
+    if (/humano|atendente|pessoa/i.test(last)) return { action: 'handoff', reply: 'Claro! Vou chamar um atendente para você.', sources: [], reason: 'cliente pediu humano' };
+    if (/obrigad/i.test(last)) return { action: 'resolved', reply: 'Por nada! Qualquer coisa, é só chamar.', sources: [], reason: 'cliente satisfeito' };
+    if (arts.length) return { action: 'answer', reply: `${firstSentence(arts[0].content)} Posso ajudar em algo mais?`, sources: [arts[0].title, 'Artigo inventado'], reason: 'respondido pela base' };
+    return { action: 'handoff', reply: 'Não encontrei essa informação. Vou chamar um atendente.', sources: [], reason: 'sem informação na base' };
+  }
+  if (system.includes('próxima mensagem que o atendente')) {
+    return arts.length
+      ? { reply: `Olá! ${firstSentence(arts[0].content)}`, sources: [arts[0].title], note: '' }
+      : { reply: 'Olá! Vou verificar e já te retorno.', sources: [], note: 'Não há artigo sobre isso na base; confirme a informação.' };
+  }
+  const text = prompt.toLowerCase();
+  const negative = /absurdo|péssimo|pessimo|raiva|reclama/.test(text);
+  const insights = {
+    intent: /entrega/.test(text) ? 'Prazo de entrega' : /boleto/.test(text) ? 'Segunda via de boleto' : 'Dúvida geral',
+    sentiment: negative ? 'negativo' : 'neutro', urgency: negative ? 'alta' : 'baixa', tags: ['teste', 'Entrega '],
+  };
+  if (system.includes('"summary"')) return { ...insights, summary: 'Cliente perguntou sobre o prazo de entrega. O atendente informou o prazo. Nada pendente.' };
+  return insights;
+}
+export const aiCalls = [];
 
 const json = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
 
@@ -15,6 +52,34 @@ export function startMock(port = 4010) {
     const url = new URL(req.url, `http://localhost:${port}`);
     const auth = req.headers.authorization;
     calls.push({ method: req.method, path: url.pathname, auth, contentType: req.headers['content-type'], size: body.length, body: body.toString('utf8').slice(0, 2000) });
+
+    // Claude simulado (API de Mensagens da Anthropic)
+    if (req.method === 'POST' && url.pathname === '/v1/messages') {
+      const b = JSON.parse(body.toString('utf8'));
+      aiCalls.push({ provider: 'anthropic', headers: req.headers, body: b });
+      const antKey = req.headers['x-api-key'] ?? auth?.replace(/^Bearer /, ''); // o SDK pode mandar a chave em qualquer dos dois
+      if (antKey !== 'sk-ant-teste') return json(res, 401, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } });
+      const system = (b.system ?? []).map((x) => x.text).join('\n');
+      const prompt = typeof b.messages[0].content === 'string' ? b.messages[0].content : b.messages[0].content.map((x) => x.text).join('\n');
+      const usage = { input_tokens: 120, output_tokens: 30, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+      const base = { id: `msg_${++n}`, type: 'message', role: 'assistant', model: b.model, stop_sequence: null, usage };
+      if (prompt.includes('RECUSE_TESTE')) return json(res, 200, { ...base, content: [], stop_reason: 'refusal', stop_details: { type: 'refusal', category: null, explanation: 'teste' } });
+      return json(res, 200, { ...base, content: [{ type: 'text', text: JSON.stringify(aiBrain(system, prompt)) }], stop_reason: 'end_turn' });
+    }
+
+    // API compatível com OpenAI simulada (ChatGPT, Gemini, modelo local...)
+    if (req.method === 'POST' && url.pathname === '/openai/v1/chat/completions') {
+      const b = JSON.parse(body.toString('utf8'));
+      aiCalls.push({ provider: 'openai', headers: req.headers, body: b });
+      if (auth !== 'Bearer sk-openai-teste') return json(res, 401, { error: { message: 'Incorrect API key' } });
+      // Modelo que não aceita JSON Schema: a API deve tentar de novo pedindo o JSON no texto.
+      if (b.model === 'modelo-sem-schema' && b.response_format) return json(res, 400, { error: { message: 'response_format not supported' } });
+      const system = b.messages.find((x) => x.role === 'system')?.content ?? '';
+      const prompt = b.messages.find((x) => x.role === 'user')?.content ?? '';
+      const out = JSON.stringify(aiBrain(system, prompt));
+      const content = b.response_format ? out : `Claro! Aqui está:\n\`\`\`json\n${out}\n\`\`\``;
+      return json(res, 200, { id: `chatcmpl-${++n}`, object: 'chat.completion', model: b.model, choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { prompt_tokens: 200, completion_tokens: 40, total_tokens: 240 } });
+    }
 
     // API externa de boletos (bloco HTTP do fluxo)
     if (url.pathname === '/api/boleto') {

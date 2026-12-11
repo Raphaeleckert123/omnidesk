@@ -12,8 +12,32 @@ export interface BusinessHours {
   offHoursMessage: string;
 }
 
+export interface AiSettings {
+  enabled: boolean;
+  /** anthropic, openai, gemini, groq, deepseek, mistral, openrouter, local ou custom (ver ai/ai-config.ts). */
+  provider: string;
+  model: string;
+  /** Só para "local" e "custom": URL base da API compatível com OpenAI (ex.: http://ollama:11434/v1). */
+  baseUrl: string | null;
+  /** Nome do assistente que aparece para o cliente. */
+  assistantName: string;
+  /** Orientações da empresa para a IA (tom de voz, o que pode ou não prometer...). */
+  instructions: string;
+  /** Classificar assunto, sentimento e urgência quando a conversa entra na fila. */
+  autoClassify: boolean;
+  /** Gerar resumo automático ao finalizar o atendimento. */
+  autoSummary: boolean;
+  /** Trocar CPF, CNPJ e números de cartão por marcadores antes de enviar à IA. */
+  maskSensitive: boolean;
+  /** Limite de tokens por mês (0 = sem limite). */
+  monthlyTokenLimit: number;
+  /** Chave da empresa no provedor de IA, criptografada (AES-256-GCM). Nunca sai da API. */
+  apiKeyEnc?: string | null;
+}
+
 export interface TenantSettings {
   businessHours?: BusinessHours;
+  ai?: AiSettings;
 }
 
 /** Empresa (cliente do SaaS). Todos os dados são isolados por tenantId. */

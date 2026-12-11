@@ -12,6 +12,7 @@ export function outputsOf(node: FlowNode): string[] {
     case 'menu': return [...(node.data.options ?? []).map((o: { id: string }) => o.id), 'invalid'];
     case 'condition': return node.data.mode === 'business_hours' ? ['open', 'closed'] : ['true', 'false'];
     case 'http': return ['success', 'error'];
+    case 'ai': return ['handoff', 'resolved'];
     default: return [];
   }
 }
@@ -60,6 +61,13 @@ export function validateFlow(graph: FlowGraph, departmentIds: Set<string>): stri
         if (!ok) errors.push(`${label(n)}: URL inválida (use http:// ou https://).`);
         if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(d.method)) errors.push(`${label(n)}: método HTTP inválido.`);
         if (!VARIABLE_NAME.test(d.saveAs ?? '')) errors.push(`${label(n)}: informe em qual variável salvar a resposta.`);
+        break;
+      }
+      case 'ai': {
+        const turns = Number(d.maxTurns ?? 6);
+        if (!Number.isInteger(turns) || turns < 1 || turns > 20) errors.push(`${label(n)}: o limite de respostas da IA deve ser de 1 a 20.`);
+        if (d.instructions != null && (typeof d.instructions !== 'string' || d.instructions.length > 4000)) errors.push(`${label(n)}: orientações longas demais (máx. 4000 caracteres).`);
+        if (d.text != null && (typeof d.text !== 'string' || d.text.length > 4000)) errors.push(`${label(n)}: mensagem inicial longa demais.`);
         break;
       }
       case 'transfer':

@@ -26,45 +26,63 @@ export function isBlockedAddress(address: string): boolean {
   return true;
 }
 
-/** Hosts internos liberados explicitamente pelo administrador do servidor (ex.: ERP na rede local). */
-function allowedHosts(): Set<string> {
-  return new Set((process.env.FLOW_HTTP_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean));
+/** Lê uma lista de hosts de uma variável de ambiente (separados por vírgula). */
+export function hostsFromEnv(name: string): Set<string> {
+  return new Set((process.env[name] ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean));
 }
 
-const guardedAgent = new Agent({
-  connect: {
-    lookup(hostname, options, cb) {
-      lookup(hostname, { ...options, all: true }, (err, addresses) => {
-        if (err) return cb(err, '', 0);
-        const list = addresses as { address: string; family: number }[];
-        const bypass = allowedHosts().has(hostname.toLowerCase());
-        const bad = list.find((a) => isBlockedAddress(a.address));
-        if (bad && !bypass) return cb(new Error(`Endereço interno bloqueado (${bad.address})`), '', 0);
-        if ((options as { all?: boolean }).all) return (cb as any)(null, list);
-        cb(null, list[0]!.address, list[0]!.family);
-      });
+/** Hosts internos liberados explicitamente pelo administrador do servidor (ex.: ERP na rede local). */
+const flowAllowed = () => hostsFromEnv('FLOW_HTTP_ALLOWED_HOSTS');
+
+/** Um agente HTTP por lista de exceções: resolve o DNS e recusa IPs internos que não estejam liberados. */
+function guardedAgent(allowed: () => Set<string>) {
+  return new Agent({
+    connect: {
+      lookup(hostname, options, cb) {
+        lookup(hostname, { ...options, all: true }, (err, addresses) => {
+          if (err) return cb(err, '', 0);
+          const list = addresses as { address: string; family: number }[];
+          const bypass = allowed().has(hostname.toLowerCase());
+          const bad = list.find((a) => isBlockedAddress(a.address));
+          if (bad && !bypass) return cb(new Error(`Endereço interno bloqueado (${bad.address})`), '', 0);
+          if ((options as { all?: boolean }).all) return (cb as any)(null, list);
+          cb(null, list[0]!.address, list[0]!.family);
+        });
+      },
     },
-  },
-});
+  });
+}
+
+const agents = new Map<string, Agent>();
+function agentFor(allowEnv: string) {
+  let a = agents.get(allowEnv);
+  if (!a) agents.set(allowEnv, (a = guardedAgent(allowEnv === 'FLOW_HTTP_ALLOWED_HOSTS' ? flowAllowed : () => hostsFromEnv(allowEnv))));
+  return a;
+}
 
 export interface SafeResponse { status: number; ok: boolean; body: unknown }
 
 export async function safeFetch(
   url: string,
-  init: { method: string; headers?: Record<string, string>; body?: string; timeoutMs?: number; maxBytes?: number },
+  init: {
+    method: string; headers?: Record<string, string>; body?: string; timeoutMs?: number; maxBytes?: number;
+    /** Variável de ambiente com os hosts internos liberados para esta chamada (padrão: a dos fluxos). */
+    allowEnv?: string;
+  },
 ): Promise<SafeResponse> {
+  const allowEnv = init.allowEnv ?? 'FLOW_HTTP_ALLOWED_HOSTS';
   const parsed = new URL(url);
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('Apenas http e https são permitidos');
   if (parsed.username || parsed.password) throw new Error('Credenciais na URL não são permitidas');
   const host = parsed.hostname.replace(/^\[|\]$/g, '');
-  if (isIP(host) && isBlockedAddress(host) && !allowedHosts().has(host)) throw new Error(`Endereço interno bloqueado (${host})`);
+  if (isIP(host) && isBlockedAddress(host) && !hostsFromEnv(allowEnv).has(host)) throw new Error(`Endereço interno bloqueado (${host})`);
 
   const res = await undiciFetch(parsed, {
     method: init.method,
     headers: init.headers,
     body: init.body,
     redirect: 'manual',
-    dispatcher: guardedAgent,
+    dispatcher: agentFor(allowEnv),
     signal: AbortSignal.timeout(init.timeoutMs ?? 8000),
   });
 

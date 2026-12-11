@@ -6,7 +6,7 @@ import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { clock, dateTime, timeAgo } from '@/lib/format';
 import { useSocketEvent } from '@/lib/socket';
-import { isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type ConversationView, type Department, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
+import { isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationView, type Department, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
 
 type View = 'mine' | 'queue' | 'all' | 'closed';
 const VIEWS: { id: View; label: string; supervisorOnly?: boolean }[] = [
@@ -115,6 +115,8 @@ export default function InboxPage() {
                   <div className="mt-1 flex flex-wrap items-center gap-1">
                     <Badge color="blue">{c.channel.type === 'whatsapp' ? 'WhatsApp' : 'Webchat'}</Badge>
                     {c.department && <Badge>{c.department.name}</Badge>}
+                    {c.status !== 'closed' && c.aiInsights?.urgency === 'alta' && <Badge color="red">Urgente</Badge>}
+                    {c.status !== 'closed' && c.aiInsights?.sentiment === 'negativo' && <Badge color="red">🙁</Badge>}
                     {(view === 'all' || view === 'closed') && c.assignedUser && <Badge color="green">{c.assignedUser.name.split(' ')[0]}</Badge>}
                     {view === 'all' && c.status !== 'open' && <Badge color={STATUS_COLOR[c.status]}>{STATUS_LABEL[c.status]}</Badge>}
                   </div>
@@ -264,12 +266,13 @@ function Bubble({ m }: { m: Message }) {
       )}>
         {(note || m.senderType === 'bot' || m.senderType === 'agent') && (
           <div className="mb-0.5 text-[11px] font-semibold opacity-75">
-            {note ? `Nota interna · ${m.senderName ?? ''}` : m.senderType === 'bot' ? 'Robô' : m.senderName}
+            {note ? `Nota interna · ${m.senderName ?? ''}` : m.senderType === 'bot' ? (m.meta?.ai ? '✨ Assistente IA' : 'Robô') : m.senderName}
           </div>
         )}
         {m.media && <Attachment media={m.media} type={m.type} light={!fromContact && !note && m.senderType === 'agent'} />}
         {m.type === 'template' && <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-70">Template · {m.meta?.name}</div>}
         {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
+        {m.meta?.ai && !!m.meta.sources?.length && <div className="mt-1 text-[10px] opacity-70">Fontes: {m.meta.sources.join(' · ')}</div>}
         <div className="mt-0.5 text-right text-[10px] opacity-60">
           {clock(m.createdAt)}
           {m.deliveryStatus === 'failed' && <span className="ml-1 font-semibold text-red-300">· falha no envio</span>}
@@ -288,6 +291,9 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
   const [error, setError] = useState('');
   const [replies, setReplies] = useState<QuickReply[]>([]);
   const [templateOpen, setTemplateOpen] = useState(false);
+  const [aiNote, setAiNote] = useState('');
+  const [suggesting, setSuggesting] = useState(false);
+  const aiEnabled = useAiEnabled();
   const fileRef = useRef<HTMLInputElement>(null);
 
   const isWhatsApp = conv.channel.type === 'whatsapp';
@@ -311,10 +317,26 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
     try {
       await api.post(`/conversations/${conversationId}/messages`, { body, internal });
       setText('');
+      setAiNote('');
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setSending(false);
+    }
+  }
+
+  async function suggest() {
+    setSuggesting(true);
+    setError('');
+    setAiNote('');
+    try {
+      const r = await api.post<{ reply: string; note: string; sources: string[] }>(`/conversations/${conversationId}/ai/suggest`);
+      setText(r.reply);
+      setAiNote([r.note, r.sources.length ? `Fontes: ${r.sources.join(', ')}` : ''].filter(Boolean).join(' · '));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSuggesting(false);
     }
   }
 
@@ -357,6 +379,12 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
         </ul>
       )}
       {error && <div className="mb-2"><ErrorText>{error}</ErrorText></div>}
+      {aiNote && (
+        <div className="mb-2 flex items-start justify-between gap-2 rounded-lg bg-fuchsia-50 px-3 py-1.5 text-xs text-fuchsia-900">
+          <span>✨ Sugestão da IA — revise antes de enviar. {aiNote}</span>
+          <button className="text-fuchsia-400 hover:text-fuchsia-700" aria-label="Fechar" onClick={() => setAiNote('')}>×</button>
+        </div>
+      )}
       <div
         className={cx('rounded-xl border', internal ? 'border-amber-300 bg-amber-50' : 'border-slate-300')}
         onDragOver={(e) => e.preventDefault()}
@@ -387,6 +415,12 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
             </label>
             {isWhatsApp && canReply && windowOpen && (
               <button className="text-xs font-medium text-brand-600 hover:underline" onClick={() => setTemplateOpen(true)}>Template</button>
+            )}
+            {aiEnabled && canReply && (
+              <button className="text-xs font-medium text-fuchsia-700 hover:underline disabled:opacity-50" disabled={suggesting} onClick={suggest}
+                title="A IA lê a conversa e a base de conhecimento e escreve uma sugestão para você revisar">
+                {suggesting ? '✨ Pensando...' : '✨ Sugerir resposta'}
+              </button>
             )}
           </div>
           <div className="flex items-center gap-1">
@@ -588,6 +622,7 @@ function ContactPanel({ conv, onSaved }: { conv: ConversationView; onSaved(c: Co
         <ErrorText>{error}</ErrorText>
         <Button variant="secondary" className="w-full" onClick={save}>{saved ? 'Salvo ✓' : 'Salvar contato'}</Button>
       </div>
+      <InsightsPanel conv={conv} onSaved={onSaved} />
       <div className="space-y-1 text-xs text-slate-500">
         <div>Aberto em: {dateTime(conv.createdAt)}</div>
         {conv.assignedAt && <div>Atribuído em: {dateTime(conv.assignedAt)}</div>}
@@ -602,11 +637,77 @@ function ContactPanel({ conv, onSaved }: { conv: ConversationView; onSaved(c: Co
               <div className="font-medium">#{h.protocol}</div>
               <div className="text-slate-500">{dateTime(h.createdAt)} · {h.department?.name ?? '—'}</div>
               <div className="text-slate-500">{STATUS_LABEL[h.status]}{h.assignedUser ? ` · ${h.assignedUser.name}` : ''}</div>
+              {h.aiInsights?.summary && <p className="mt-1 line-clamp-4 text-slate-600" title={h.aiInsights.summary}>✨ {h.aiInsights.summary}</p>}
             </li>
           ))}
         </ul>
       </div>
     </aside>
+  );
+}
+
+let aiStatus: Promise<boolean> | null = null;
+
+/** Se a IA está ativa e configurada na empresa (consulta uma vez por sessão do navegador). */
+function useAiEnabled() {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    aiStatus ??= api.get<{ enabled: boolean }>('/ai/status').then((r) => r.enabled).catch(() => { aiStatus = null; return false; });
+    let alive = true;
+    void aiStatus.then((v) => alive && setEnabled(v));
+    return () => { alive = false; };
+  }, []);
+  return enabled;
+}
+
+const SENTIMENT: Record<string, { label: string; color: 'green' | 'gray' | 'red' }> = {
+  positivo: { label: '🙂 Positivo', color: 'green' }, neutro: { label: '😐 Neutro', color: 'gray' }, negativo: { label: '🙁 Negativo', color: 'red' },
+};
+const URGENCY: Record<string, { label: string; color: 'gray' | 'yellow' | 'red' }> = {
+  baixa: { label: 'Urgência baixa', color: 'gray' }, media: { label: 'Urgência média', color: 'yellow' }, alta: { label: 'Urgência alta', color: 'red' },
+};
+
+function InsightsPanel({ conv, onSaved }: { conv: ConversationView; onSaved(c: ConversationView): void }) {
+  const enabled = useAiEnabled();
+  const [busy, setBusy] = useState<'' | 'classify' | 'summary'>('');
+  const [error, setError] = useState('');
+  const ins = conv.aiInsights;
+  if (!enabled && !ins) return null;
+
+  async function run(mode: 'classify' | 'summary') {
+    setBusy(mode);
+    setError('');
+    try {
+      const aiInsights = await api.post<AiInsights>(`/conversations/${conv.id}/ai/analyze`, { mode });
+      onSaved({ ...conv, aiInsights });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-fuchsia-200 bg-fuchsia-50/50 p-3">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-fuchsia-800">✨ Análise da IA</h3>
+      {ins?.intent && <div className="text-sm font-medium text-slate-800">{ins.intent}</div>}
+      {ins && (ins.sentiment || ins.urgency || ins.tags?.length) ? (
+        <div className="flex flex-wrap gap-1">
+          {ins.sentiment && SENTIMENT[ins.sentiment] && <Badge color={SENTIMENT[ins.sentiment]!.color}>{SENTIMENT[ins.sentiment]!.label}</Badge>}
+          {ins.urgency && URGENCY[ins.urgency] && <Badge color={URGENCY[ins.urgency]!.color}>{URGENCY[ins.urgency]!.label}</Badge>}
+          {ins.tags?.map((t) => <Badge key={t} color="purple">#{t}</Badge>)}
+        </div>
+      ) : null}
+      {ins?.summary && <p className="whitespace-pre-wrap text-xs text-slate-700">{ins.summary}</p>}
+      {!ins && <p className="text-xs text-slate-500">Ainda sem análise.</p>}
+      <ErrorText>{error}</ErrorText>
+      {enabled && (
+        <div className="flex gap-1">
+          <Button variant="secondary" className="flex-1 px-2 py-1 text-xs" disabled={!!busy} onClick={() => run('classify')}>{busy === 'classify' ? 'Analisando...' : 'Classificar'}</Button>
+          <Button variant="secondary" className="flex-1 px-2 py-1 text-xs" disabled={!!busy} onClick={() => run('summary')}>{busy === 'summary' ? 'Resumindo...' : ins?.summary ? 'Atualizar resumo' : 'Gerar resumo'}</Button>
+        </div>
+      )}
+    </div>
   );
 }
 

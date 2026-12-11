@@ -14,6 +14,7 @@ function summary(type: BlockType, d: Record<string, any>, deptName: (id: string)
     case 'question': return `${d.text ?? ''}\n→ {{vars.${d.variable ?? '?'}}} · ${VALIDATIONS[d.validation ?? 'text']}`;
     case 'condition': return d.mode === 'business_hours' ? 'Está no horário de atendimento?' : `{{vars.${d.variable ?? '?'}}} ${OPERATORS[d.operator] ?? '?'} ${d.value ?? ''}`;
     case 'http': return `${d.method} ${d.url}\n→ {{vars.${d.saveAs ?? '?'}}}`;
+    case 'ai': return `${d.text ? d.text + '\n' : ''}Até ${d.maxTurns ?? 6} respostas · usa a base de conhecimento`;
     case 'transfer': return `Setor: ${deptName(d.departmentId) || '(escolha)'}`;
     case 'end': return d.text ?? '';
   }

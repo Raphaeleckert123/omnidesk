@@ -11,6 +11,17 @@ export interface BotState {
   retries: number;
 }
 
+/** Análises da IA sobre a conversa (classificação e resumo). */
+export interface AiInsights {
+  intent?: string;
+  sentiment?: 'positivo' | 'neutro' | 'negativo';
+  urgency?: 'baixa' | 'media' | 'alta';
+  tags?: string[];
+  summary?: string;
+  classifiedAt?: string;
+  summarizedAt?: string;
+}
+
 export type ConversationStatus = 'bot' | 'queued' | 'open' | 'closed';
 
 @Entity('conversations')
@@ -35,6 +46,7 @@ export class Conversation {
   /** Última mensagem do cliente: define a janela de 24h do WhatsApp. */
   @Column({ type: 'timestamptz', nullable: true }) lastInboundAt: Date | null;
   @Column({ type: 'jsonb', nullable: true }) botState: BotState | null;
+  @Column({ type: 'jsonb', nullable: true }) aiInsights: AiInsights | null;
   @Column({ type: 'varchar', length: 300, nullable: true }) lastMessagePreview: string | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updatedAt: Date;
