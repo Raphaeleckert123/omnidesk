@@ -1,17 +1,17 @@
 import { sel } from '../common/types.js';
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsHexColor, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { IsBoolean, IsHexColor, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { decrypt, encrypt, randomToken } from '../common/crypto.js';
 import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
-import { Channel, Department } from '../entities/index.js';
+import { Channel, Department, Flow } from '../entities/index.js';
 import type { ChannelType } from '../entities/channel.entity.js';
-import type { WhatsAppSecrets } from '../whatsapp/whatsapp.client.js';
+import { WhatsAppClient, type WhatsAppSecrets } from '../whatsapp/whatsapp.client.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -21,6 +21,8 @@ class SettingsDto {
   @IsOptional() @IsUUID() defaultDepartmentId?: string | null;
   @IsOptional() @Transform(trim) @IsString() @MaxLength(40) phoneNumberId?: string;
   @IsOptional() @IsHexColor() color?: string;
+  @IsOptional() @IsUUID() flowId?: string | null;
+  @IsOptional() @Transform(trim) @Matches(/^\d{0,30}$/, { message: 'WABA ID deve conter só números' }) wabaId?: string;
 }
 
 class SecretsDto {
@@ -50,7 +52,26 @@ export class ChannelsController {
     private readonly audit: AuditService,
     @InjectRepository(Channel) private readonly repo: Repository<Channel>,
     @InjectRepository(Department) private readonly departments: Repository<Department>,
+    @InjectRepository(Flow) private readonly flows: Repository<Flow>,
+    private readonly whatsapp: WhatsAppClient,
   ) {}
+
+  /** Templates aprovados do WhatsApp. Liberado para todos os perfis (atendentes usam no painel). */
+  @Roles('admin', 'supervisor', 'agent')
+  @Get(':id/templates')
+  async templates(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query('fresh') fresh?: string) {
+    const ch = await this.repo.findOneBy({ id, tenantId: user.tenantId, type: 'whatsapp' });
+    if (!ch) throw new NotFoundException('Canal não encontrado');
+    return this.whatsapp.listTemplates(id, fresh === 'true');
+  }
+
+  /** Lista resumida de canais ativos para iniciar conversas (todos os perfis). */
+  @Roles('admin', 'supervisor', 'agent')
+  @Get('active')
+  async active(@CurrentUser() user: AuthUser) {
+    const rows = await this.repo.findBy({ tenantId: user.tenantId, active: true });
+    return rows.map((c) => ({ id: c.id, type: c.type, name: c.name }));
+  }
 
   @Get()
   async list(@CurrentUser() user: AuthUser) {
@@ -64,6 +85,7 @@ export class ChannelsController {
   @Post()
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateChannelDto, @ClientIp() ip: string) {
     await this.assertDepartment(user.tenantId, dto.settings?.defaultDepartmentId);
+    await this.assertFlow(user.tenantId, dto.settings?.flowId);
     const secrets = dto.type === 'whatsapp' ? { verifyToken: randomToken(18), ...this.clean(dto.secrets) } : null;
     const ch = await this.repo.save(this.repo.create({
       tenantId: user.tenantId, type: dto.type, name: dto.name, publicKey: randomToken(24),
@@ -81,6 +103,7 @@ export class ChannelsController {
     });
     if (!ch) throw new NotFoundException('Canal não encontrado');
     await this.assertDepartment(user.tenantId, dto.settings?.defaultDepartmentId);
+    await this.assertFlow(user.tenantId, dto.settings?.flowId);
 
     if (dto.name !== undefined) ch.name = dto.name;
     if (dto.active !== undefined) ch.active = dto.active;
@@ -118,6 +141,13 @@ export class ChannelsController {
 
   private clean(s?: SecretsDto) {
     return Object.fromEntries(Object.entries(s ?? {}).filter(([, v]) => typeof v === 'string' && v.length > 0));
+  }
+
+  private async assertFlow(tenantId: string, id?: string | null) {
+    if (!id) return;
+    const flow = await this.flows.findOneBy({ id, tenantId });
+    if (!flow) throw new BadRequestException('Fluxo inválido');
+    if (!flow.published) throw new BadRequestException('Publique o fluxo antes de usá-lo em um canal');
   }
 
   private async assertDepartment(tenantId: string, id?: string | null) {

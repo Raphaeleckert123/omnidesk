@@ -2,7 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { Conversation, Message } from '../entities/index.js';
-import type { SenderType } from '../entities/message.entity.js';
+import type { MessageType, SenderType } from '../entities/message.entity.js';
+import { MediaService, type MediaView } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { ChannelDispatcher } from './channel-dispatcher.service.js';
 import { toView, withViewJoins, type ConversationView } from './conversation-view.js';
@@ -10,11 +11,20 @@ import { toView, withViewJoins, type ConversationView } from './conversation-vie
 export interface NewMessage {
   senderType: SenderType;
   body: string;
+  type?: MessageType;
+  mediaId?: string | null;
+  meta?: Record<string, any> | null;
   senderUserId?: string | null;
   senderName?: string | null;
   internal?: boolean;
   externalId?: string | null;
 }
+
+export type MessageView = Message & { media: MediaView | null };
+
+const PREVIEW: Record<MessageType, string> = {
+  text: '', image: '📷 Imagem', audio: '🎤 Áudio', video: '🎬 Vídeo', document: '📄 Documento', template: '',
+};
 
 /** Grava mensagens, atualiza a conversa e notifica painel e cliente. */
 @Injectable()
@@ -22,6 +32,7 @@ export class MessagingService {
   constructor(
     private readonly realtime: RealtimeService,
     private readonly dispatcher: ChannelDispatcher,
+    private readonly mediaService: MediaService,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
   ) {}
@@ -29,30 +40,44 @@ export class MessagingService {
   /** Grava a mensagem (dentro da transação, se houver). Chame `publish` depois do commit. */
   async save(conv: Conversation, data: NewMessage, em?: EntityManager): Promise<Message> {
     const manager = em ?? this.messages.manager;
+    const type = data.type ?? 'text';
     const msg = await manager.save(Message, manager.create(Message, {
       tenantId: conv.tenantId,
       conversationId: conv.id,
       senderType: data.senderType,
       senderUserId: data.senderUserId ?? null,
       senderName: data.senderName ?? null,
+      type,
       body: data.body,
+      mediaId: data.mediaId ?? null,
+      meta: data.meta ?? null,
       internal: data.internal ?? false,
       externalId: data.externalId ?? null,
       deliveryStatus: data.senderType === 'contact' ? 'delivered' : 'pending',
     }));
     if (!msg.internal) {
-      const preview = data.body.replace(/\s+/g, ' ').slice(0, 300);
-      await manager.update(Conversation, conv.id, { lastMessageAt: msg.createdAt, lastMessagePreview: preview });
-      conv.lastMessageAt = msg.createdAt;
-      conv.lastMessagePreview = preview;
+      const text = data.body.replace(/\s+/g, ' ').trim();
+      const preview = (PREVIEW[type] ? `${PREVIEW[type]}${text ? `: ${text}` : ''}` : text).slice(0, 300);
+      const patch: Partial<Conversation> = { lastMessageAt: msg.createdAt, lastMessagePreview: preview };
+      if (data.senderType === 'contact') patch.lastInboundAt = msg.createdAt;
+      await manager.update(Conversation, conv.id, patch);
+      Object.assign(conv, patch);
     }
     return msg;
   }
 
+  /** Acrescenta os dados do anexo (com link temporário) às mensagens. */
+  async present(list: Message[], absolute = false): Promise<MessageView[]> {
+    const media = await this.mediaService.describe(list.map((m) => m.mediaId), absolute);
+    return list.map((m) => ({ ...m, media: m.mediaId ? media.get(m.mediaId) ?? null : null }));
+  }
+
   /** Notifica o painel e entrega a mensagem no canal do cliente (exceto mensagens do próprio cliente). */
   async publish(conv: Conversation, msg: Message, extraUserIds: string[] = []) {
-    this.realtime.toAgents(this.roomsFor(conv, extraUserIds), 'message', { conversationId: conv.id, message: msg });
     if (msg.senderType !== 'contact') await this.dispatcher.deliver(conv, msg);
+    const fresh = (await this.messages.findOneBy({ id: msg.id })) ?? msg;
+    const [view] = await this.present([fresh]);
+    this.realtime.toAgents(this.roomsFor(conv, extraUserIds), 'message', { conversationId: conv.id, message: view });
   }
 
   async post(conv: Conversation, data: NewMessage): Promise<Message> {
@@ -72,12 +97,9 @@ export class MessagingService {
     if (!conv) return;
     const view = await this.view(conversationId);
     const privateRooms = this.roomsFor(conv, extraUserIds);
-    if (this.inQueue(conv)) {
-      this.realtime.toAgents(privateRooms, 'conversation', view);
-      return;
-    }
-    // Colegas do setor só precisam saber que a conversa saiu da fila, sem ver o conteúdo.
     this.realtime.toAgents(privateRooms, 'conversation', view);
+    if (this.inQueue(conv)) return;
+    // Colegas do setor só precisam saber que a conversa saiu da fila, sem ver o conteúdo.
     if (conv.departmentId && this.realtime.agents) {
       this.realtime.agents.to(rooms.dept(conv.departmentId)).except(privateRooms)
         .emit('conversation', { id: conv.id, status: conv.status, removed: true });

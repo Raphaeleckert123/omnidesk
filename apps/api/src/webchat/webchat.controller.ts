@@ -11,6 +11,7 @@ import { Public } from '../common/decorators.js';
 import type { VisitorAuth } from '../common/types.js';
 import { toVisitorMessage } from '../conversations/channel-dispatcher.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
+import { MessagingService } from '../conversations/messaging.service.js';
 import { Channel, Contact, Conversation, Message } from '../entities/index.js';
 import { VisitorTokenService } from './visitor-token.service.js';
 
@@ -48,6 +49,7 @@ export class WebchatController {
   constructor(
     private readonly tokens: VisitorTokenService,
     private readonly conversations: ConversationsService,
+    private readonly messaging: MessagingService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Conversation) private readonly convRepo: Repository<Conversation>,
@@ -86,7 +88,8 @@ export class WebchatController {
       order: { createdAt: 'ASC' },
       take: 200,
     });
-    return { status: conv.status, messages: msgs.map(toVisitorMessage) };
+    const views = await this.messaging.present(msgs, true);
+    return { status: conv.status, messages: views.map((m) => toVisitorMessage(m, m.media)) };
   }
 
   @UseGuards(VisitorGuard)
@@ -97,7 +100,7 @@ export class WebchatController {
     const channel = await this.channels.findOneByOrFail({ id: v.channelId, tenantId: v.tenantId });
     const contact = await this.contacts.findOneByOrFail({ id: v.contactId, tenantId: v.tenantId });
     const msg = await this.conversations.handleInbound({ channel, contact, body: dto.body });
-    return toVisitorMessage(msg);
+    return toVisitorMessage(msg, null);
   }
 
   private async findChannel(key: string) {

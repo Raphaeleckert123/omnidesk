@@ -18,6 +18,7 @@ export interface ConversationView {
   closedAt: string | null;
   lastMessageAt: string;
   lastMessagePreview: string | null;
+  lastInboundAt: string | null;
   createdAt: string;
 }
 
@@ -25,6 +26,9 @@ export interface Message {
   id: string;
   conversationId: string;
   senderType: 'contact' | 'agent' | 'bot' | 'system';
+  type: 'text' | 'image' | 'audio' | 'video' | 'document' | 'template';
+  media: { id: string; fileName: string; mimeType: string; size: number; url: string } | null;
+  meta: { name?: string; language?: string; variables?: string[] } | null;
   senderUserId: string | null;
   senderName: string | null;
   body: string;
@@ -50,3 +54,19 @@ export const ROLE_LABEL: Record<Role, string> = { admin: 'Administrador', superv
 export const STATUS_LABEL: Record<ConversationView['status'], string> = {
   bot: 'No menu automático', queued: 'Na fila', open: 'Em atendimento', closed: 'Finalizado',
 };
+
+export interface WaTemplate {
+  name: string; language: string; status: string; category: string;
+  components: { type: string; format?: string; text?: string }[];
+}
+
+export function templateBody(t: WaTemplate) {
+  return t.components.find((c) => c.type === 'BODY')?.text ?? '';
+}
+
+export function templateVarCount(t: WaTemplate) {
+  const nums = [...templateBody(t).matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+  return nums.length ? Math.max(...nums) : 0;
+}
+
+export const WHATSAPP_WINDOW_MS = 24 * 3600_000;

@@ -5,8 +5,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
 const check = (cond, label) => { console.log(`${cond ? 'OK  ' : 'FALHA'} ${label}`); if (!cond) fails++; };
 
+// Respeita o rate limit da API (proteção contra força bruta): ao receber 429, espera o Retry-After e tenta de novo.
+async function fetchRL(url, opts) {
+  for (let i = 0; ; i++) {
+    const r = await fetch(url, opts);
+    if (r.status !== 429 || i >= 4) return r;
+    const wait = Number(r.headers.get('retry-after')) || 15;
+    console.log(`     (limite de requisições atingido, aguardando ${wait}s)`);
+    await new Promise((ok) => setTimeout(ok, wait * 1000 + 250));
+  }
+}
 async function http(method, path, body, token) {
-  const r = await fetch(API + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetchRL(API + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const text = await r.text();
   let data; try { data = JSON.parse(text); } catch { data = text; }
   return { status: r.status, data, headers: r.headers };

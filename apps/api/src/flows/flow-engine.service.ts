@@ -1,0 +1,273 @@
+import { Injectable, Logger } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
+import { isOpen } from '../common/business-hours.js';
+import { safeFetch } from '../common/safe-fetch.js';
+import { Contact, Flow, Tenant } from '../entities/index.js';
+import type { BotState, Conversation } from '../entities/conversation.entity.js';
+import type { FlowGraph, FlowNode } from '../entities/flow.entity.js';
+
+export interface BotResult {
+  messages: string[];
+  outcome: 'wait' | 'transfer' | 'close';
+  /** Setor de destino (transfer). null = setor padrão do canal. */
+  departmentId?: string | null;
+  state: BotState | null;
+  contactPatch?: Partial<Pick<Contact, 'name' | 'email' | 'phone'>>;
+}
+
+interface Ctx {
+  em: EntityManager;
+  conv: Conversation;
+  contact: Contact;
+  protocol: string;
+  graph: FlowGraph;
+  state: BotState;
+  messages: string[];
+  contactPatch: BotResult['contactPatch'];
+}
+
+const MAX_STEPS = 60;
+
+/** Executa os fluxos de chatbot/URA, um passo de cada vez, guardando o estado na conversa. */
+@Injectable()
+export class FlowEngine {
+  private readonly logger = new Logger(FlowEngine.name);
+
+  /** Inicia o fluxo numa conversa nova. */
+  async start(em: EntityManager, conv: Conversation, contact: Contact, flowId: string, protocol: string): Promise<BotResult> {
+    const state: BotState = { flowId, nodeId: null, waiting: false, vars: {}, retries: 0 };
+    return this.run(em, conv, contact, state, null, protocol);
+  }
+
+  /** Continua o fluxo com a resposta do cliente. */
+  async resume(em: EntityManager, conv: Conversation, contact: Contact, input: string, protocol: string): Promise<BotResult> {
+    return this.run(em, conv, contact, conv.botState!, input, protocol);
+  }
+
+  private async run(em: EntityManager, conv: Conversation, contact: Contact, initial: BotState, input: string | null, protocol: string): Promise<BotResult> {
+    const flow = await em.findOneBy(Flow, { id: initial.flowId, tenantId: conv.tenantId });
+    if (!flow?.published) return { messages: [], outcome: 'transfer', departmentId: null, state: null };
+
+    const ctx: Ctx = {
+      em, conv, contact, protocol, graph: flow.published, state: { ...initial, vars: { ...initial.vars } }, messages: [], contactPatch: undefined,
+    };
+    if (!ctx.state.nodeId) ctx.state.nodeId = ctx.graph.nodes.find((n) => n.type === 'start')?.id ?? null;
+
+    let pendingInput = input;
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const node = ctx.graph.nodes.find((n) => n.id === ctx.state.nodeId);
+      if (!node) return this.done(ctx, 'transfer', null); // fim sem destino: vai para o setor padrão
+
+      // Bloco esperando resposta do cliente
+      if (node.type === 'menu' || node.type === 'question') {
+        if (!ctx.state.waiting || pendingInput === null) {
+          ctx.messages.push(node.type === 'menu' ? this.menuText(ctx, node) : this.interp(ctx, node.data.text));
+          ctx.state.waiting = true;
+          return this.wait(ctx);
+        }
+        const answer = pendingInput;
+        pendingInput = null;
+        const handle = node.type === 'menu' ? this.matchOption(node, answer) : this.answerQuestion(ctx, node, answer);
+        if (handle) {
+          this.go(ctx, node, handle);
+          continue;
+        }
+        // Resposta inválida
+        ctx.state.retries++;
+        const max = Number(node.data.maxRetries ?? 3);
+        if (node.type === 'menu' && ctx.state.retries >= max && this.edge(ctx, node, 'invalid')) {
+          this.go(ctx, node, 'invalid');
+          continue;
+        }
+        ctx.messages.push(this.interp(ctx, node.data.invalidText || (node.type === 'menu' ? 'Opção inválida.' : 'Resposta inválida. Tente novamente.')));
+        if (node.type === 'menu') ctx.messages.push(this.menuText(ctx, node));
+        return this.wait(ctx);
+      }
+
+      switch (node.type) {
+        case 'start':
+          this.go(ctx, node, 'next');
+          break;
+        case 'message':
+          ctx.messages.push(this.interp(ctx, node.data.text));
+          this.go(ctx, node, 'next');
+          break;
+        case 'condition':
+          this.go(ctx, node, await this.evaluate(ctx, node));
+          break;
+        case 'http':
+          this.go(ctx, node, await this.callHttp(ctx, node));
+          break;
+        case 'transfer':
+          if (node.data.text) ctx.messages.push(this.interp(ctx, node.data.text));
+          return this.done(ctx, 'transfer', node.data.departmentId);
+        case 'end':
+          if (node.data.text) ctx.messages.push(this.interp(ctx, node.data.text));
+          return this.done(ctx, 'close');
+      }
+    }
+    this.logger.warn(`Fluxo ${initial.flowId} excedeu ${MAX_STEPS} passos (possível ciclo). Encaminhando para atendimento humano.`);
+    return this.done(ctx, 'transfer', null);
+  }
+
+  // ---------- Passos ----------
+
+  private menuText(ctx: Ctx, node: FlowNode) {
+    const opts = (node.data.options as { label: string }[]).map((o, i) => `${i + 1} - ${o.label}`).join('\n');
+    return `${this.interp(ctx, node.data.text)}\n${opts}`;
+  }
+
+  private matchOption(node: FlowNode, answer: string): string | null {
+    const options = node.data.options as { id: string; label: string }[];
+    const text = answer.trim().toLowerCase();
+    const n = Number.parseInt(text, 10);
+    if (String(n) === text && options[n - 1]) return options[n - 1]!.id;
+    return options.find((o) => o.label.trim().toLowerCase() === text)?.id ?? null;
+  }
+
+  private answerQuestion(ctx: Ctx, node: FlowNode, raw: string): string | null {
+    const value = this.validate(node.data.validation ?? 'text', raw.trim());
+    if (value === null) return null;
+    ctx.state.vars[node.data.variable] = value;
+    const field = node.data.saveToContact as 'name' | 'email' | 'phone' | undefined;
+    if (field && ['name', 'email', 'phone'].includes(field)) {
+      ctx.contactPatch = { ...ctx.contactPatch, [field]: String(value).slice(0, field === 'email' ? 200 : field === 'phone' ? 30 : 120) };
+      (ctx.contact as any)[field] = value;
+    }
+    return 'next';
+  }
+
+  private validate(kind: string, v: string): string | number | null {
+    if (!v || v.length > 1000) return null;
+    switch (kind) {
+      case 'email': return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) ? v.toLowerCase() : null;
+      case 'number': {
+        const n = Number(v.replace(',', '.'));
+        return Number.isFinite(n) ? n : null;
+      }
+      case 'phone': {
+        const d = v.replace(/\D/g, '');
+        return d.length >= 10 && d.length <= 13 ? d : null;
+      }
+      case 'cpf': return validCpf(v) ? v.replace(/\D/g, '') : null;
+      case 'cnpj': return validCnpj(v) ? v.replace(/\D/g, '') : null;
+      default: return v;
+    }
+  }
+
+  private async evaluate(ctx: Ctx, node: FlowNode): Promise<string> {
+    if (node.data.mode === 'business_hours') {
+      const tenant = await ctx.em.findOneBy(Tenant, { id: ctx.conv.tenantId });
+      return isOpen(tenant?.settings?.businessHours) ? 'open' : 'closed';
+    }
+    const actual = this.lookup(ctx, `vars.${node.data.variable}`);
+    const expected = this.interp(ctx, String(node.data.value ?? ''));
+    const a = actual == null ? '' : String(actual).trim().toLowerCase();
+    const b = expected.trim().toLowerCase();
+    let result: boolean;
+    switch (node.data.operator) {
+      case 'equals': result = a === b; break;
+      case 'not_equals': result = a !== b; break;
+      case 'contains': result = a.includes(b); break;
+      case 'exists': result = a !== ''; break;
+      case 'not_exists': result = a === ''; break;
+      case 'gt': result = Number(actual) > Number(expected); break;
+      case 'lt': result = Number(actual) < Number(expected); break;
+      default: result = false;
+    }
+    return result ? 'true' : 'false';
+  }
+
+  private async callHttp(ctx: Ctx, node: FlowNode): Promise<string> {
+    const d = node.data;
+    try {
+      const url = this.interp(ctx, d.url, encodeURIComponent);
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      for (const h of (d.headers ?? []) as { key: string; value: string }[]) {
+        if (h.key && /^[A-Za-z0-9-]{1,60}$/.test(h.key)) headers[h.key] = this.interp(ctx, h.value ?? '');
+      }
+      let body: string | undefined;
+      if (d.body && d.method !== 'GET') {
+        body = this.interp(ctx, d.body, (s) => JSON.stringify(s).slice(1, -1));
+        headers['Content-Type'] ??= 'application/json';
+      }
+      const res = await safeFetch(url, { method: d.method, headers, body, timeoutMs: Math.min(Number(d.timeoutMs) || 8000, 15000) });
+      ctx.state.vars[d.saveAs] = res.body;
+      ctx.state.vars[`${d.saveAs}_status`] = res.status;
+      return res.ok ? 'success' : 'error';
+    } catch (err) {
+      this.logger.warn(`Bloco HTTP falhou: ${(err as Error).message}`);
+      ctx.state.vars[`${d.saveAs}_status`] = 0;
+      return 'error';
+    }
+  }
+
+  // ---------- Auxiliares ----------
+
+  private edge(ctx: Ctx, node: FlowNode, handle: string) {
+    return ctx.graph.edges.find((e) => e.source === node.id && (e.sourceHandle ?? 'next') === handle);
+  }
+
+  private go(ctx: Ctx, node: FlowNode, handle: string) {
+    ctx.state.nodeId = this.edge(ctx, node, handle)?.target ?? null;
+    ctx.state.waiting = false;
+    ctx.state.retries = 0;
+  }
+
+  private wait(ctx: Ctx): BotResult {
+    return { messages: ctx.messages, outcome: 'wait', state: ctx.state, contactPatch: ctx.contactPatch };
+  }
+
+  private done(ctx: Ctx, outcome: 'transfer' | 'close', departmentId: string | null = null): BotResult {
+    return { messages: ctx.messages, outcome, departmentId, state: null, contactPatch: ctx.contactPatch };
+  }
+
+  /** Lê valores como contact.name, protocol ou vars.boleto.linhaDigitavel. */
+  private lookup(ctx: Ctx, path: string): unknown {
+    const root: Record<string, unknown> = {
+      contact: { name: ctx.contact.name, email: ctx.contact.email, phone: ctx.contact.phone },
+      protocol: ctx.protocol,
+      vars: ctx.state.vars,
+    };
+    let cur: unknown = root;
+    for (const key of path.split('.')) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') return undefined;
+      if (cur == null || typeof cur !== 'object') return undefined;
+      cur = (cur as Record<string, unknown>)[key];
+    }
+    return cur;
+  }
+
+  /** Substitui {{variáveis}} no texto. `escape` é usado em URLs e JSON. */
+  private interp(ctx: Ctx, text: string, escape: (s: string) => string = (s) => s): string {
+    return String(text ?? '').replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, path: string) => {
+      const v = this.lookup(ctx, path);
+      if (v == null) return '';
+      return escape(typeof v === 'object' ? JSON.stringify(v) : String(v));
+    });
+  }
+}
+
+function validCpf(raw: string) {
+  const c = raw.replace(/\D/g, '');
+  if (c.length !== 11 || /^(\d)\1+$/.test(c)) return false;
+  const dv = (len: number) => {
+    let sum = 0;
+    for (let i = 0; i < len; i++) sum += Number(c[i]) * (len + 1 - i);
+    const r = (sum * 10) % 11;
+    return r === 10 ? 0 : r;
+  };
+  return dv(9) === Number(c[9]) && dv(10) === Number(c[10]);
+}
+
+function validCnpj(raw: string) {
+  const c = raw.replace(/\D/g, '');
+  if (c.length !== 14 || /^(\d)\1+$/.test(c)) return false;
+  const dv = (len: number) => {
+    const weights = len === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    const sum = weights.reduce((s, w, i) => s + w * Number(c[i]), 0);
+    const r = sum % 11;
+    return r < 2 ? 0 : 11 - r;
+  };
+  return dv(12) === Number(c[12]) && dv(13) === Number(c[13]);
+}

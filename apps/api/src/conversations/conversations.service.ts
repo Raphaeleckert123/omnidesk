@@ -1,11 +1,15 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { Brackets, DataSource, EntityManager, LessThan, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { isSupervisor, type AuthUser } from '../common/types.js';
-import { Channel, Contact, Conversation, Department, Message, User } from '../entities/index.js';
+import { isOpen } from '../common/business-hours.js';
+import { Channel, Contact, Conversation, Department, Message, Tenant, User } from '../entities/index.js';
+import { FlowEngine } from '../flows/flow-engine.service.js';
+import { MediaService } from '../media/media.service.js';
+import { renderTemplate, templateVariableCount, WhatsAppClient } from '../whatsapp/whatsapp.client.js';
 import { toVisitorMessage } from './channel-dispatcher.service.js';
-import { toView, withViewJoins } from './conversation-view.js';
+import { protocolOf, toView, withViewJoins } from './conversation-view.js';
 import type { ListConversationsQuery, TransferDto, UpdateContactDto } from './conversations.dto.js';
 import { MessagingService } from './messaging.service.js';
 import { RoutingService } from './routing.service.js';
@@ -16,21 +20,31 @@ export interface InboundMessage {
   contact: Contact;
   body: string;
   externalId?: string | null;
+  /** Anexo recebido (ex.: foto enviada pelo WhatsApp). */
+  attachment?: { buffer: Buffer; mimeType: string; fileName?: string } | null;
 }
+
+const WHATSAPP_WINDOW_MS = 24 * 3600_000;
 
 @Injectable()
 export class ConversationsService {
+  private readonly logger = new Logger(ConversationsService.name);
+
   constructor(
     @InjectDataSource() private readonly ds: DataSource,
     private readonly messaging: MessagingService,
     private readonly routing: RoutingService,
     private readonly realtime: RealtimeService,
     private readonly audit: AuditService,
+    private readonly flows: FlowEngine,
+    private readonly media: MediaService,
+    private readonly whatsapp: WhatsAppClient,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
     @InjectRepository(Department) private readonly departments: Repository<Department>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(Channel) private readonly channels: Repository<Channel>,
   ) {}
 
   // ================= Entrada (cliente → empresa) =================
@@ -40,6 +54,7 @@ export class ConversationsService {
     const { channel, contact } = input;
     const pending: { conv: Conversation; msg: Message }[] = [];
     let routeDept: string | null = null;
+    let closed = false;
 
     const { conv, inbound } = await this.ds.transaction(async (em) => {
       // Trava por contato: duas mensagens simultâneas não criam duas conversas.
@@ -59,51 +74,100 @@ export class ConversationsService {
         }));
       }
 
+      let mediaId: string | null = null;
+      let type: Message['type'] = 'text';
+      if (input.attachment) {
+        try {
+          const saved = await this.media.save({ tenantId: channel.tenantId, conversationId: conv.id, ...input.attachment }, em);
+          mediaId = saved.media.id;
+          type = saved.type;
+        } catch (err) {
+          this.logger.warn(`Anexo recebido recusado: ${(err as Error).message}`);
+        }
+      }
       const inbound = await this.messaging.save(conv, {
-        senderType: 'contact', body: input.body, senderName: contact.name, externalId: input.externalId ?? null,
+        senderType: 'contact', body: input.body, type, mediaId, senderName: contact.name, externalId: input.externalId ?? null,
       }, em);
 
       const say = async (body: string) => pending.push({ conv: conv!, msg: await this.messaging.save(conv!, { senderType: 'bot', body }, em) });
 
       if (conv.status === 'bot') {
-        const depts = await em.find(Department, { where: { tenantId: channel.tenantId }, order: { position: 'ASC', name: 'ASC' } });
-        const useMenu = channel.settings?.departmentMenu && depts.length > 1;
+        const flowId = channel.settings?.flowId;
+        const protocol = protocolOf(conv);
+        let decision: { outcome: 'wait' | 'transfer' | 'close'; departmentId?: string | null; announce?: boolean } | null = null;
 
-        if (isNew && channel.settings?.greeting) await say(channel.settings.greeting);
-
-        let chosen: Department | undefined;
-        if (!useMenu) {
-          chosen = depts.find((d) => d.id === channel.settings?.defaultDepartmentId) ?? depts[0];
-        } else if (!isNew) {
-          const n = Number.parseInt(input.body.trim(), 10);
-          chosen = Number.isInteger(n) ? depts[n - 1] : undefined;
-          if (!chosen) {
-            const byName = input.body.trim().toLowerCase();
-            chosen = depts.find((d) => d.name.toLowerCase() === byName);
-          }
+        if (flowId && (isNew || conv.botState)) {
+          // Fluxo do editor visual
+          const result = isNew
+            ? await this.flows.start(em, conv, contact, flowId, protocol)
+            : await this.flows.resume(em, conv, contact, input.body, protocol);
+          for (const text of result.messages) if (text.trim()) await say(text);
+          if (result.contactPatch && Object.keys(result.contactPatch).length) await em.update(Contact, contact.id, result.contactPatch);
+          await em.update(Conversation, conv.id, { botState: result.state });
+          decision = result;
+        } else {
+          decision = await this.simpleMenu(em, conv, channel, isNew, input.body, say);
         }
 
-        if (chosen) {
-          await em.update(Conversation, conv.id, { status: 'queued', departmentId: chosen.id, queuedAt: new Date() });
-          Object.assign(conv, { status: 'queued', departmentId: chosen.id });
-          await say(`Certo! Encaminhamos você para o setor ${chosen.name}. Aguarde, logo um atendente irá responder.`);
-          routeDept = chosen.id;
-        } else if (useMenu) {
-          const menu = depts.map((d, i) => `${i + 1} - ${d.name}`).join('\n');
-          await say(`${isNew ? '' : 'Opção inválida. '}Digite o número do setor desejado:\n${menu}`);
-        } else {
-          await say('No momento não há setores de atendimento configurados. Tente novamente mais tarde.');
+        if (decision.outcome === 'transfer') {
+          const depts = await em.find(Department, { where: { tenantId: channel.tenantId }, order: { position: 'ASC', name: 'ASC' } });
+          const dept = depts.find((d) => d.id === decision!.departmentId)
+            ?? depts.find((d) => d.id === channel.settings?.defaultDepartmentId) ?? depts[0];
+          if (dept) {
+            await em.update(Conversation, conv.id, { status: 'queued', departmentId: dept.id, queuedAt: new Date(), botState: null });
+            Object.assign(conv, { status: 'queued', departmentId: dept.id });
+            routeDept = dept.id;
+            if (decision.announce) await say(`Certo! Encaminhamos você para o setor ${dept.name}. Aguarde, logo um atendente irá responder.`);
+            // No menu simples, avisa automaticamente quando está fora do expediente.
+            if (!flowId) {
+              const tenant = await em.findOneBy(Tenant, { id: channel.tenantId });
+              const hours = tenant?.settings?.businessHours;
+              if (!isOpen(hours) && hours?.offHoursMessage) await say(hours.offHoursMessage);
+            }
+          } else {
+            await say('No momento não há setores de atendimento configurados. Tente novamente mais tarde.');
+          }
+        } else if (decision.outcome === 'close') {
+          await em.update(Conversation, conv.id, { status: 'closed', closedAt: new Date(), botState: null });
+          conv.status = 'closed';
+          closed = true;
         }
       }
       return { conv, inbound };
     });
 
     await this.messaging.publish(conv, inbound);
-    if (channel.type === 'webchat') this.realtime.toVisitor(contact.id, 'message', toVisitorMessage(inbound));
+    if (channel.type === 'webchat') {
+      const [view] = await this.messaging.present([inbound], true);
+      this.realtime.toVisitor(contact.id, 'message', toVisitorMessage(inbound, view!.media));
+    }
     for (const p of pending) await this.messaging.publish(p.conv, p.msg);
     await this.messaging.emitConversation(conv.id);
+    if (closed) this.realtime.toVisitor(contact.id, 'conversation_closed', { id: conv.id });
     if (routeDept) await this.routing.routeDepartment(channel.tenantId, routeDept);
     return inbound;
+  }
+
+  /** Menu numerado simples (usado quando o canal não tem fluxo do editor visual). */
+  private async simpleMenu(
+    em: EntityManager, conv: Conversation, channel: Channel, isNew: boolean, body: string, say: (t: string) => Promise<unknown>,
+  ): Promise<{ outcome: 'wait' | 'transfer'; departmentId?: string | null; announce?: boolean }> {
+    const depts = await em.find(Department, { where: { tenantId: channel.tenantId }, order: { position: 'ASC', name: 'ASC' } });
+    const useMenu = channel.settings?.departmentMenu && depts.length > 1;
+    if (isNew && channel.settings?.greeting) await say(channel.settings.greeting);
+    // Sem menu: vai direto para o setor padrão e confirma ao cliente (o nome do setor é resolvido por quem chama).
+    if (!useMenu) return { outcome: 'transfer', departmentId: channel.settings?.defaultDepartmentId ?? null, announce: true };
+    if (!isNew) {
+      const n = Number.parseInt(body.trim(), 10);
+      const chosen = (Number.isInteger(n) ? depts[n - 1] : undefined) ?? depts.find((d) => d.name.toLowerCase() === body.trim().toLowerCase());
+      if (chosen) {
+        await say(`Certo! Encaminhamos você para o setor ${chosen.name}. Aguarde, logo um atendente irá responder.`);
+        return { outcome: 'transfer', departmentId: chosen.id };
+      }
+    }
+    const menu = depts.map((d, i) => `${i + 1} - ${d.name}`).join('\n');
+    await say(`${isNew ? '' : 'Opção inválida. '}Digite o número do setor desejado:\n${menu}`);
+    return { outcome: 'wait' };
   }
 
   // ================= Painel (atendentes) =================
@@ -146,7 +210,7 @@ export class ConversationsService {
     const conv = await this.findAccessible(user, id);
     const where = { conversationId: conv.id, tenantId: user.tenantId, ...(before ? { createdAt: LessThan(new Date(before)) } : {}) };
     const rows = await this.messages.find({ where, order: { createdAt: 'DESC' }, take: 100 });
-    return rows.reverse();
+    return this.messaging.present(rows.reverse());
   }
 
   /** Histórico de atendimentos anteriores do mesmo contato. */
@@ -160,15 +224,103 @@ export class ConversationsService {
 
   async sendMessage(user: AuthUser, id: string, body: string, internal = false) {
     const conv = await this.findAccessible(user, id);
-    if (conv.status === 'closed') throw new BadRequestException('Atendimento já finalizado');
-    if (!internal && conv.assignedUserId !== user.id) {
-      throw new ForbiddenException('Assuma o atendimento antes de responder ao cliente');
+    if (!internal) await this.assertCanReply(user, conv);
+    else if (conv.status === 'closed') throw new BadRequestException('Atendimento já finalizado');
+    return this.sendAgentMessage(user, conv, { body, internal });
+  }
+
+  /** Envia um arquivo do atendente (imagem, áudio, vídeo ou documento). */
+  async sendAttachment(user: AuthUser, id: string, file: { buffer: Buffer; mimetype: string; originalname: string }, caption = '', internal = false) {
+    const conv = await this.findAccessible(user, id);
+    if (!internal) await this.assertCanReply(user, conv);
+    else if (conv.status === 'closed') throw new BadRequestException('Atendimento já finalizado');
+    const { media, type } = await this.media.save({
+      tenantId: user.tenantId, conversationId: conv.id, buffer: file.buffer, mimeType: file.mimetype, fileName: Buffer.from(file.originalname, 'latin1').toString('utf8'),
+    });
+    return this.sendAgentMessage(user, conv, { body: caption.slice(0, 1000), internal, type, mediaId: media.id });
+  }
+
+  /** Envia um template aprovado do WhatsApp (obrigatório fora da janela de 24h). */
+  async sendTemplate(user: AuthUser, id: string, dto: { name: string; language: string; variables: string[] }) {
+    const conv = await this.findAccessible(user, id);
+    await this.assertCanReply(user, conv, true);
+    const channel = await this.channels.findOneByOrFail({ id: conv.channelId });
+    if (channel.type !== 'whatsapp') throw new BadRequestException('Templates só existem no WhatsApp');
+    const { body, meta } = await this.prepareTemplate(channel.id, dto);
+    return this.sendAgentMessage(user, conv, { body, type: 'template', meta });
+  }
+
+  /** Inicia uma conversa ativa com um número de WhatsApp (sempre com template, exigência da Meta). */
+  async startOutbound(user: AuthUser, dto: { channelId: string; phone: string; name?: string; departmentId?: string; template: { name: string; language: string; variables: string[] } }) {
+    const channel = await this.channels.findOneBy({ id: dto.channelId, tenantId: user.tenantId, active: true });
+    if (!channel || channel.type !== 'whatsapp') throw new NotFoundException('Canal WhatsApp não encontrado');
+    const phone = dto.phone.replace(/\D/g, '');
+    if (phone.length < 10 || phone.length > 15) throw new BadRequestException('Telefone inválido. Use DDI + DDD + número, ex.: 5511999998888');
+
+    let departmentId = dto.departmentId ?? null;
+    if (departmentId) {
+      if (!(await this.departments.existsBy({ id: departmentId, tenantId: user.tenantId }))) throw new NotFoundException('Setor não encontrado');
+      if (!isSupervisor(user) && !(await this.routing.memberOf(user.tenantId, user.id, departmentId))) throw new ForbiddenException('Você não pertence a este setor');
+    } else {
+      departmentId = (await this.routing.departmentsOf(user.tenantId, user.id))[0] ?? null;
     }
-    const msg = await this.messaging.save(conv, { senderType: 'agent', senderUserId: user.id, senderName: user.name, body, internal });
-    if (!internal && !conv.firstResponseAt) await this.conversations.update(conv.id, { firstResponseAt: msg.createdAt });
+    const { body, meta } = await this.prepareTemplate(channel.id, dto.template);
+
+    const conv = await this.ds.transaction(async (em) => {
+      let contact = await em.findOneBy(Contact, { tenantId: user.tenantId, channelType: 'whatsapp', externalId: phone });
+      if (!contact) {
+        contact = await em.save(Contact, em.create(Contact, {
+          tenantId: user.tenantId, channelType: 'whatsapp', externalId: phone, phone, name: dto.name?.trim().slice(0, 120) || phone,
+        }));
+      }
+      await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`contact:${contact.id}`]);
+      const active = await em.findOne(Conversation, {
+        where: [
+          { tenantId: user.tenantId, contactId: contact.id, channelId: channel.id, status: 'bot' },
+          { tenantId: user.tenantId, contactId: contact.id, channelId: channel.id, status: 'queued' },
+          { tenantId: user.tenantId, contactId: contact.id, channelId: channel.id, status: 'open' },
+        ],
+      });
+      if (active) throw new ConflictException({ message: 'Este contato já tem um atendimento em andamento', conversationId: active.id });
+      const now = new Date();
+      return em.save(Conversation, em.create(Conversation, {
+        tenantId: user.tenantId, contactId: contact.id, channelId: channel.id, departmentId, assignedUserId: user.id,
+        status: 'open', assignedAt: now, lastMessageAt: now,
+      }));
+    });
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'conversation.outbound', entity: 'conversation', entityId: conv.id, meta: { template: dto.template.name } });
+    await this.sendAgentMessage(user, conv, { body, type: 'template', meta });
+    return this.messaging.view(conv.id);
+  }
+
+  private async prepareTemplate(channelId: string, dto: { name: string; language: string; variables: string[] }) {
+    const templates = await this.whatsapp.listTemplates(channelId);
+    const t = templates.find((x) => x.name === dto.name && x.language === dto.language);
+    if (!t) throw new BadRequestException('Template não encontrado ou não aprovado pela Meta');
+    const needed = templateVariableCount(t);
+    const variables = (dto.variables ?? []).slice(0, needed).map((v) => String(v).trim());
+    if (variables.length < needed || variables.some((v) => !v)) throw new BadRequestException(`Este template precisa de ${needed} variável(is) preenchida(s)`);
+    return { body: renderTemplate(t, variables), meta: { name: t.name, language: t.language, variables } };
+  }
+
+  private async sendAgentMessage(user: AuthUser, conv: Conversation, data: { body: string; internal?: boolean; type?: Message['type']; mediaId?: string; meta?: Record<string, any> }) {
+    const msg = await this.messaging.save(conv, { senderType: 'agent', senderUserId: user.id, senderName: user.name, ...data });
+    if (!data.internal && !conv.firstResponseAt) await this.conversations.update(conv.id, { firstResponseAt: msg.createdAt });
     await this.messaging.publish(conv, msg);
-    if (!internal) await this.messaging.emitConversation(conv.id);
-    return msg;
+    if (!data.internal) await this.messaging.emitConversation(conv.id);
+    const [view] = await this.messaging.present([(await this.messages.findOneBy({ id: msg.id }))!]);
+    return view;
+  }
+
+  /** Só o responsável responde ao cliente; no WhatsApp, texto livre só até 24h após a última mensagem do cliente. */
+  private async assertCanReply(user: AuthUser, conv: Conversation, isTemplate = false) {
+    if (conv.status === 'closed') throw new BadRequestException('Atendimento já finalizado');
+    if (conv.assignedUserId !== user.id) throw new ForbiddenException('Assuma o atendimento antes de responder ao cliente');
+    if (isTemplate) return;
+    const channel = await this.channels.findOneBy({ id: conv.channelId });
+    if (channel?.type === 'whatsapp' && (!conv.lastInboundAt || Date.now() - conv.lastInboundAt.getTime() > WHATSAPP_WINDOW_MS)) {
+      throw new BadRequestException('A janela de 24h do WhatsApp está fechada. Envie um template aprovado para retomar a conversa.');
+    }
   }
 
   /** Atendente puxa uma conversa da fila (ou supervisor assume uma conversa). */

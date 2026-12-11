@@ -87,14 +87,27 @@ export class WhatsAppController {
       }));
     }
 
-    let text: string;
+    let text = '';
+    let attachment: { buffer: Buffer; mimeType: string; fileName?: string } | null = null;
+    const mediaPart = m.image ?? m.audio ?? m.voice ?? m.video ?? m.document ?? m.sticker;
     switch (m.type) {
       case 'text': text = m.text?.body ?? ''; break;
       case 'button': text = m.button?.text ?? ''; break;
       case 'interactive': text = m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? '[resposta interativa]'; break;
-      default: text = `[${m.type} recebido — mídia ainda não suportada nesta versão]`;
+      case 'location': text = `📍 Localização: ${m.location?.name ?? ''} https://maps.google.com/?q=${m.location?.latitude},${m.location?.longitude}`.trim(); break;
+      case 'image': case 'audio': case 'voice': case 'video': case 'document': case 'sticker':
+        text = mediaPart?.caption ?? '';
+        try {
+          const file = await this.client.downloadMedia(channel.id, mediaPart!.id);
+          attachment = { ...file, fileName: m.document?.filename };
+        } catch (err) {
+          this.logger.warn(`Não foi possível baixar a mídia ${mediaPart?.id}: ${(err as Error).message}`);
+          text = `[${m.type} recebido, mas não foi possível baixar o arquivo]${text ? ` ${text}` : ''}`;
+        }
+        break;
+      default: text = `[mensagem do tipo "${m.type}" ainda não suportada]`;
     }
-    await this.conversations.handleInbound({ channel, contact, body: text.slice(0, 4000) || '[mensagem vazia]', externalId: m.id });
+    await this.conversations.handleInbound({ channel, contact, body: text.slice(0, 4000), externalId: m.id, attachment });
   }
 
   private async handleStatus(channel: Channel, s: WaStatus) {
@@ -117,9 +130,12 @@ export class WhatsAppController {
 }
 
 interface WaContact { wa_id: string; profile?: { name?: string } }
+interface WaMediaPart { id: string; mime_type?: string; caption?: string; filename?: string }
 interface WaMessage {
   id: string; from: string; type: string;
   text?: { body: string }; button?: { text: string };
+  image?: WaMediaPart; audio?: WaMediaPart; voice?: WaMediaPart; video?: WaMediaPart; document?: WaMediaPart; sticker?: WaMediaPart;
+  location?: { latitude: number; longitude: number; name?: string };
   interactive?: { button_reply?: { title: string }; list_reply?: { title: string } };
 }
 interface WaStatus { id: string; status: string }

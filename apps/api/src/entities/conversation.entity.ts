@@ -1,6 +1,16 @@
 import { Column, CreateDateColumn, Entity, Generated, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
 /** bot = no menu automático; queued = aguardando atendente; open = em atendimento; closed = finalizado. */
+/** Estado do robô enquanto a conversa está no fluxo automático. */
+export interface BotState {
+  flowId: string;
+  nodeId: string | null;
+  /** O robô está aguardando a resposta do cliente no bloco atual. */
+  waiting: boolean;
+  vars: Record<string, any>;
+  retries: number;
+}
+
 export type ConversationStatus = 'bot' | 'queued' | 'open' | 'closed';
 
 @Entity('conversations')
@@ -22,6 +32,9 @@ export class Conversation {
   @Column({ type: 'timestamptz', nullable: true }) firstResponseAt: Date | null;
   @Column({ type: 'timestamptz', nullable: true }) closedAt: Date | null;
   @Column({ type: 'timestamptz' }) lastMessageAt: Date;
+  /** Última mensagem do cliente: define a janela de 24h do WhatsApp. */
+  @Column({ type: 'timestamptz', nullable: true }) lastInboundAt: Date | null;
+  @Column({ type: 'jsonb', nullable: true }) botState: BotState | null;
   @Column({ type: 'varchar', length: 300, nullable: true }) lastMessagePreview: string | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updatedAt: Date;

@@ -20,6 +20,8 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     { href: '/admin/users', label: 'Usuários', roles: ['admin'] },
     { href: '/admin/departments', label: 'Setores', roles: ['admin'] },
     { href: '/admin/channels', label: 'Canais', roles: ['admin'] },
+    { href: '/admin/flows', label: 'Fluxos (chatbot/URA)', roles: ['admin'] },
+    { href: '/admin/business-hours', label: 'Horário de atendimento', roles: ['admin'] },
     { href: '/admin/quick-replies', label: 'Respostas rápidas', roles: ['admin', 'supervisor'] },
     { href: '/admin/audit', label: 'Auditoria', roles: ['admin'] },
   ] },
@@ -114,7 +116,7 @@ function Shell({ children }: { children: ReactNode }) {
           </button>
         </div>
       </aside>
-      <main className={cx('min-w-0 flex-1', pathname.startsWith('/inbox') ? 'overflow-hidden' : 'overflow-y-auto p-8')}>
+      <main className={cx('min-w-0 flex-1', pathname.startsWith('/inbox') || /^\/admin\/flows\/[^/]+/.test(pathname) ? 'overflow-hidden' : 'overflow-y-auto p-8')}>
         {children}
       </main>
     </div>

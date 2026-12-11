@@ -1,6 +1,7 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 export type SenderType = 'contact' | 'agent' | 'bot' | 'system';
+export type MessageType = 'text' | 'image' | 'audio' | 'video' | 'document' | 'template';
 export type DeliveryStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'failed';
 
 @Entity('messages')
@@ -12,7 +13,12 @@ export class Message {
   @Column({ type: 'varchar', length: 10 }) senderType: SenderType;
   @Column({ type: 'uuid', nullable: true }) senderUserId: string | null;
   @Column({ type: 'varchar', length: 120, nullable: true }) senderName: string | null;
+  @Column({ type: 'varchar', length: 10, default: 'text' }) type: MessageType;
+  /** Texto da mensagem (ou legenda do anexo). */
   @Column({ type: 'text' }) body: string;
+  @Column({ type: 'uuid', nullable: true }) mediaId: string | null;
+  /** Dados extras (ex.: template do WhatsApp: nome, idioma e variáveis). */
+  @Column({ type: 'jsonb', nullable: true }) meta: Record<string, any> | null;
   /** Nota interna: visível só para a equipe, nunca enviada ao cliente. */
   @Column({ default: false }) internal: boolean;
   /** ID da mensagem no canal externo (ex.: wamid do WhatsApp). */

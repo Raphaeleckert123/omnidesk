@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar, Badge, Button, cx, ErrorText, Field, Input, Modal, Select, Textarea } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { clock, dateTime, timeAgo } from '@/lib/format';
 import { useSocketEvent } from '@/lib/socket';
-import { isSupervisor, STATUS_LABEL, type ConversationView, type Department, type Message, type QuickReply, type UserRow } from '@/lib/types';
+import { isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type ConversationView, type Department, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
 
 type View = 'mine' | 'queue' | 'all' | 'closed';
 const VIEWS: { id: View; label: string; supervisorOnly?: boolean }[] = [
@@ -40,6 +40,8 @@ export default function InboxPage() {
   const [search, setSearch] = useState('');
   const [lists, setLists] = useState<Record<View, ConversationView[]>>({ mine: [], queue: [], all: [], closed: [] });
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [channels, setChannels] = useState<{ id: string; type: string; name: string }[]>([]);
+  const [outboundOpen, setOutboundOpen] = useState(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mineIds = useRef<Set<string>>(new Set());
   const loadedOnce = useRef(false);
@@ -64,6 +66,8 @@ export default function InboxPage() {
   }, [load]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { api.get<{ id: string; type: string; name: string }[]>('/channels/active').then(setChannels).catch(() => {}); }, []);
+  const hasWhatsApp = channels.some((c) => c.type === 'whatsapp');
   useEffect(() => { document.title = lists.mine.length ? `(${lists.mine.length}) OmniDesk` : 'OmniDesk'; }, [lists.mine.length]);
 
   useSocketEvent('conversation', scheduleReload);
@@ -79,6 +83,9 @@ export default function InboxPage() {
       {/* Lista de conversas */}
       <section className="flex w-80 shrink-0 flex-col border-r border-slate-200 bg-white">
         <div className="space-y-3 border-b border-slate-200 p-3">
+          {hasWhatsApp && (
+            <Button variant="secondary" className="w-full" onClick={() => setOutboundOpen(true)}>+ Nova conversa (WhatsApp)</Button>
+          )}
           <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
             {VIEWS.filter((v) => !v.supervisorOnly || sup).map((v) => (
               <button key={v.id} onClick={() => setView(v.id)}
@@ -118,6 +125,11 @@ export default function InboxPage() {
         </ul>
       </section>
 
+      {outboundOpen && (
+        <OutboundModal channels={channels.filter((c) => c.type === 'whatsapp')} onClose={() => setOutboundOpen(false)}
+          onOpen={(id) => { setOutboundOpen(false); setView('mine'); setSelectedId(id); scheduleReload(); }} />
+      )}
+
       {selectedId ? (
         <ConversationPanel key={selectedId} id={selectedId} onChanged={scheduleReload} onGone={onGone} />
       ) : (
@@ -135,6 +147,7 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
   const [error, setError] = useState('');
   const [transferOpen, setTransferOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true); // a lista está "colada" no fim? (para rolar quando uma imagem termina de carregar)
 
   const reload = useCallback(async () => {
     try {
@@ -147,7 +160,7 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
   }, [id, onGone]);
 
   useEffect(() => { void reload(); }, [reload]);
-  useEffect(() => { bottomRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
+  useEffect(() => { stickRef.current = true; bottomRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
 
   useSocketEvent<{ conversationId: string; message: Message }>('message', useCallback(({ conversationId, message }) => {
     if (conversationId !== id) return;
@@ -208,12 +221,16 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
         </header>
         {error && <div className="px-5 pt-3"><ErrorText>{error}</ErrorText></div>}
 
-        <div className="flex-1 space-y-2 overflow-y-auto px-5 py-4">
+        <div
+          className="flex-1 space-y-2 overflow-y-auto px-5 py-4"
+          onScroll={(e) => { const el = e.currentTarget; stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
+          onLoadCapture={() => { if (stickRef.current) bottomRef.current?.scrollIntoView({ block: 'end' }); }}
+        >
           {messages.map((m) => <Bubble key={m.id} m={m} />)}
           <div ref={bottomRef} />
         </div>
 
-        <Composer conversationId={id} canReply={mine && conv.status === 'open'} closed={conv.status === 'closed'} />
+        <Composer conv={conv} canReply={mine && conv.status === 'open'} />
       </section>
 
       <ContactPanel conv={conv} onSaved={setConv} />
@@ -250,7 +267,9 @@ function Bubble({ m }: { m: Message }) {
             {note ? `Nota interna · ${m.senderName ?? ''}` : m.senderType === 'bot' ? 'Robô' : m.senderName}
           </div>
         )}
-        <div className="whitespace-pre-wrap break-words">{m.body}</div>
+        {m.media && <Attachment media={m.media} type={m.type} light={!fromContact && !note && m.senderType === 'agent'} />}
+        {m.type === 'template' && <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-70">Template · {m.meta?.name}</div>}
+        {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
         <div className="mt-0.5 text-right text-[10px] opacity-60">
           {clock(m.createdAt)}
           {m.deliveryStatus === 'failed' && <span className="ml-1 font-semibold text-red-300">· falha no envio</span>}
@@ -261,20 +280,28 @@ function Bubble({ m }: { m: Message }) {
   );
 }
 
-function Composer({ conversationId, canReply, closed }: { conversationId: string; canReply: boolean; closed: boolean }) {
+function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolean }) {
+  const conversationId = conv.id;
   const [text, setText] = useState('');
   const [internal, setInternal] = useState(!canReply);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [replies, setReplies] = useState<QuickReply[]>([]);
+  const [templateOpen, setTemplateOpen] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const isWhatsApp = conv.channel.type === 'whatsapp';
+  const windowOpen = !isWhatsApp || (!!conv.lastInboundAt && Date.now() - new Date(conv.lastInboundAt).getTime() < WHATSAPP_WINDOW_MS);
+  const canSendToClient = canReply && windowOpen;
 
   useEffect(() => { api.get<QuickReply[]>('/quick-replies').then(setReplies).catch(() => {}); }, []);
-  useEffect(() => { if (!canReply) setInternal(true); }, [canReply]);
+  // Ao perder a permissão, força nota interna; ao ganhar (ex.: clicou em Atender), volta a falar com o cliente.
+  useEffect(() => { setInternal(!canSendToClient); }, [canSendToClient]);
 
   const slash = text.startsWith('/') && !text.includes(' ') ? text.slice(1).toLowerCase() : null;
   const suggestions = useMemo(() => (slash === null ? [] : replies.filter((r) => r.shortcut.startsWith(slash)).slice(0, 6)), [slash, replies]);
 
-  if (closed) return <div className="border-t border-slate-200 bg-white px-5 py-4 text-center text-sm text-slate-500">Atendimento finalizado.</div>;
+  if (conv.status === 'closed') return <div className="border-t border-slate-200 bg-white px-5 py-4 text-center text-sm text-slate-500">Atendimento finalizado.</div>;
 
   async function send() {
     const body = text.trim();
@@ -291,8 +318,32 @@ function Composer({ conversationId, canReply, closed }: { conversationId: string
     }
   }
 
+  async function upload(file: File) {
+    setSending(true);
+    setError('');
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      if (text.trim()) form.append('caption', text.trim());
+      form.append('internal', String(internal));
+      await api.upload(`/conversations/${conversationId}/attachments`, form);
+      setText('');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSending(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  }
+
   return (
     <div className="relative border-t border-slate-200 bg-white p-3">
+      {isWhatsApp && canReply && !windowOpen && (
+        <div className="mb-2 flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <span>A janela de 24h do WhatsApp está fechada. Para falar com o cliente, envie um template aprovado.</span>
+          <Button className="shrink-0 py-1" onClick={() => setTemplateOpen(true)}>Enviar template</Button>
+        </div>
+      )}
       {suggestions.length > 0 && (
         <ul className="absolute bottom-full left-3 mb-1 w-96 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
           {suggestions.map((r) => (
@@ -306,7 +357,11 @@ function Composer({ conversationId, canReply, closed }: { conversationId: string
         </ul>
       )}
       {error && <div className="mb-2"><ErrorText>{error}</ErrorText></div>}
-      <div className={cx('rounded-xl border', internal ? 'border-amber-300 bg-amber-50' : 'border-slate-300')}>
+      <div
+        className={cx('rounded-xl border', internal ? 'border-amber-300 bg-amber-50' : 'border-slate-300')}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) void upload(f); }}
+      >
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -317,21 +372,185 @@ function Composer({ conversationId, canReply, closed }: { conversationId: string
               else void send();
             }
           }}
+          onPaste={(e) => { const f = e.clipboardData.files[0]; if (f) { e.preventDefault(); void upload(f); } }}
           rows={3}
           maxLength={4000}
           placeholder={internal ? 'Nota interna (o cliente não vê)...' : 'Digite sua mensagem... ( / para respostas rápidas, Shift+Enter para nova linha)'}
           className="block w-full resize-none bg-transparent px-3 py-2 text-sm outline-none"
         />
-        <div className="flex items-center justify-between px-3 pb-2">
-          <label className={cx('flex items-center gap-2 text-xs', canReply ? 'text-slate-600' : 'text-slate-400')}>
-            <input type="checkbox" checked={internal} disabled={!canReply} onChange={(e) => setInternal(e.target.checked)} />
-            Nota interna
-            {!canReply && <span>(assuma o atendimento para responder ao cliente)</span>}
-          </label>
-          <Button onClick={send} disabled={sending || !text.trim()} className="px-4 py-1.5">Enviar</Button>
+        <div className="flex items-center justify-between gap-2 px-3 pb-2">
+          <div className="flex items-center gap-3">
+            <label className={cx('flex items-center gap-2 text-xs', canSendToClient ? 'text-slate-600' : 'text-slate-400')}>
+              <input type="checkbox" checked={internal} disabled={!canSendToClient} onChange={(e) => setInternal(e.target.checked)} />
+              Nota interna
+              {!canReply && <span>(assuma o atendimento para responder ao cliente)</span>}
+            </label>
+            {isWhatsApp && canReply && windowOpen && (
+              <button className="text-xs font-medium text-brand-600 hover:underline" onClick={() => setTemplateOpen(true)}>Template</button>
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            <input ref={fileRef} type="file" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); }}
+              accept="image/jpeg,image/png,image/webp,image/gif,audio/*,video/mp4,video/3gpp,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" />
+            <Button variant="ghost" className="px-2 py-1.5" title="Anexar arquivo (até 16 MB)" aria-label="Anexar arquivo" disabled={sending || (!internal && !canSendToClient)}
+              onClick={() => fileRef.current?.click()}>📎</Button>
+            <Button onClick={send} disabled={sending || !text.trim()} className="px-4 py-1.5">{sending ? 'Enviando...' : 'Enviar'}</Button>
+          </div>
         </div>
       </div>
+      {templateOpen && <TemplateModal conv={conv} onClose={() => setTemplateOpen(false)} />}
     </div>
+  );
+}
+
+function formatSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function Attachment({ media, type, light }: { media: NonNullable<Message['media']>; type: Message['type']; light: boolean }) {
+  if (type === 'image') {
+    return (
+      <a href={media.url} target="_blank" rel="noreferrer" className="mb-1 block">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={media.url} alt={media.fileName} className="max-h-64 max-w-full rounded-lg object-contain" />
+      </a>
+    );
+  }
+  if (type === 'audio') return <audio controls src={media.url} className="mb-1 w-64" />;
+  if (type === 'video') return <video controls src={media.url} className="mb-1 max-h-64 max-w-full rounded-lg" />;
+  return (
+    <a href={media.url} target="_blank" rel="noreferrer"
+      className={cx('mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-sm', light ? 'bg-white/15 hover:bg-white/25' : 'bg-slate-100 hover:bg-slate-200')}>
+      <span className="text-lg">📄</span>
+      <span className="min-w-0"><span className="block truncate font-medium">{media.fileName}</span><span className="text-xs opacity-70">{formatSize(media.size)}</span></span>
+    </a>
+  );
+}
+
+function useTemplates(channelId: string | null) {
+  const [templates, setTemplates] = useState<WaTemplate[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!channelId) return;
+    setTemplates(null);
+    setError('');
+    api.get<WaTemplate[]>(`/channels/${channelId}/templates`).then(setTemplates).catch((e) => setError((e as Error).message));
+  }, [channelId]);
+  return { templates, error };
+}
+
+function TemplatePicker({ templates, value, onChange }: {
+  templates: WaTemplate[]; value: { key: string; variables: string[] }; onChange(v: { key: string; variables: string[] }): void;
+}) {
+  const t = templates.find((x) => `${x.name}|${x.language}` === value.key);
+  const count = t ? templateVarCount(t) : 0;
+  const preview = t ? templateBody(t).replace(/\{\{(\d+)\}\}/g, (_, n) => value.variables[Number(n) - 1] || `{{${n}}}`) : '';
+  return (
+    <>
+      <Field label="Template aprovado">
+        <Select value={value.key} onChange={(e) => onChange({ key: e.target.value, variables: [] })}>
+          <option value="">Escolha...</option>
+          {templates.map((x) => <option key={`${x.name}|${x.language}`} value={`${x.name}|${x.language}`}>{x.name} ({x.language})</option>)}
+        </Select>
+      </Field>
+      {Array.from({ length: count }, (_, i) => (
+        <Field key={i} label={`Variável {{${i + 1}}}`}>
+          <Input value={value.variables[i] ?? ''} onChange={(e) => { const v = [...value.variables]; v[i] = e.target.value; onChange({ ...value, variables: v }); }} />
+        </Field>
+      ))}
+      {t && <div className="whitespace-pre-wrap rounded-lg bg-emerald-50 p-3 text-sm text-emerald-950">{preview}</div>}
+    </>
+  );
+}
+
+function TemplateModal({ conv, onClose }: { conv: ConversationView; onClose(): void }) {
+  const { templates, error: loadError } = useTemplates(conv.channel.id);
+  const [value, setValue] = useState({ key: '', variables: [] as string[] });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function send() {
+    const [name, language] = value.key.split('|');
+    setBusy(true);
+    setError('');
+    try {
+      await api.post(`/conversations/${conv.id}/template`, { name, language, variables: value.variables });
+      onClose();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+
+  return (
+    <Modal open title="Enviar template do WhatsApp" onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button onClick={send} disabled={busy || !value.key}>Enviar</Button></>}>
+      {templates === null && !loadError && <p className="text-sm text-slate-500">Carregando templates...</p>}
+      <ErrorText>{loadError}</ErrorText>
+      {templates && (templates.length ? <TemplatePicker templates={templates} value={value} onChange={setValue} /> : <p className="text-sm text-slate-500">Nenhum template aprovado nesta conta.</p>)}
+      <ErrorText>{error}</ErrorText>
+    </Modal>
+  );
+}
+
+function OutboundModal({ channels, onClose, onOpen }: { channels: { id: string; name: string }[]; onClose(): void; onOpen(id: string): void }) {
+  const [channelId, setChannelId] = useState(channels[0]?.id ?? '');
+  const [phone, setPhone] = useState('');
+  const [name, setName] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [value, setValue] = useState({ key: '', variables: [] as string[] });
+  const [error, setError] = useState('');
+  const [existing, setExisting] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const { templates, error: loadError } = useTemplates(channelId || null);
+
+  useEffect(() => { api.get<Department[]>('/departments').then(setDepartments).catch(() => {}); }, []);
+
+  async function start() {
+    const [tname, language] = value.key.split('|');
+    setBusy(true);
+    setError('');
+    setExisting(null);
+    try {
+      const conv = await api.post<ConversationView>('/conversations/outbound', {
+        channelId, phone, ...(name.trim() ? { name: name.trim() } : {}), ...(departmentId ? { departmentId } : {}),
+        template: { name: tname, language, variables: value.variables },
+      });
+      onOpen(conv.id);
+    } catch (e) {
+      setError((e as Error).message);
+      const data = (e as ApiError).data as { conversationId?: string } | undefined;
+      if (data?.conversationId) setExisting(data.conversationId);
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <Modal open title="Nova conversa pelo WhatsApp" onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button onClick={start} disabled={busy || !value.key || !phone}>Iniciar conversa</Button></>}>
+      <p className="text-xs text-slate-500">Pela regra da Meta, a primeira mensagem de uma conversa iniciada pela empresa precisa ser um template aprovado.</p>
+      {channels.length > 1 && (
+        <Field label="Número de envio">
+          <Select value={channelId} onChange={(e) => { setChannelId(e.target.value); setValue({ key: '', variables: [] }); }}>
+            {channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </Select>
+        </Field>
+      )}
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Telefone (com DDI e DDD)"><Input placeholder="5511999998888" value={phone} onChange={(e) => setPhone(e.target.value)} /></Field>
+        <Field label="Nome (opcional)"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+      </div>
+      <Field label="Setor">
+        <Select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+          <option value="">Meu primeiro setor</option>
+          {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </Select>
+      </Field>
+      {templates === null && !loadError && <p className="text-sm text-slate-500">Carregando templates...</p>}
+      <ErrorText>{loadError}</ErrorText>
+      {templates && <TemplatePicker templates={templates} value={value} onChange={setValue} />}
+      <ErrorText>{error}</ErrorText>
+      {existing && <Button variant="secondary" onClick={() => onOpen(existing)}>Abrir conversa em andamento</Button>}
+    </Modal>
   );
 }
 
