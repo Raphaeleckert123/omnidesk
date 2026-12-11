@@ -1,0 +1,95 @@
+import { generate } from 'otplib';
+import { createHmac } from 'node:crypto';
+const API = process.env.API_URL ?? 'http://localhost:3001';
+let fails = 0;
+const check = (c, l) => { console.log(`${c ? 'OK  ' : 'FALHA'} ${l}`); if (!c) fails++; };
+async function http(method, path, body, { token, cookie, headers = {}, raw } = {}) {
+  const h = { ...headers };
+  if (body !== undefined) h['Content-Type'] = 'application/json';
+  if (token) h.Authorization = `Bearer ${token}`;
+  if (cookie) h.Cookie = cookie;
+  const r = await fetch(API + path, { method, headers: h, body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined) });
+  const t = await r.text(); let data; try { data = JSON.parse(t); } catch { data = t; }
+  return { status: r.status, data, setCookie: r.headers.get('set-cookie') };
+}
+const cookieOf = (sc) => sc?.split(';')[0];
+
+// ---- Refresh token: rotação e detecção de reuso
+const login = await http('POST', '/api/auth/login', { email: 'bruno@teste.invalid', password: 'SENHA-REMOVIDA' });
+const c1 = cookieOf(login.setCookie);
+check(login.setCookie.includes('HttpOnly') && login.setCookie.includes('SameSite=Strict'), 'cookie de sessão HttpOnly + SameSite=Strict');
+const r1 = await http('POST', '/api/auth/refresh', undefined, { cookie: c1 });
+const c2 = cookieOf(r1.setCookie);
+check(r1.status === 200 && c2 !== c1, 'refresh gera novo token (rotação)');
+const reuse = await http('POST', '/api/auth/refresh', undefined, { cookie: c1 });
+check(reuse.status === 401, 'reuso de token antigo é recusado');
+const afterReuse = await http('POST', '/api/auth/refresh', undefined, { cookie: c2 });
+check(afterReuse.status === 401, 'após reuso, a sessão inteira é revogada (proteção contra roubo)');
+
+// ---- 2FA
+const s = (await http('POST', '/api/auth/login', { email: 'supervisor@teste.invalid', password: 'SENHA-REMOVIDA' })).data;
+const setup = (await http('POST', '/api/auth/2fa/setup', {}, { token: s.accessToken })).data;
+check(setup.qrCode?.startsWith('data:image/png'), '2FA: QR code gerado');
+check((await http('POST', '/api/auth/2fa/enable', { code: '000000' }, { token: s.accessToken })).status === 400, '2FA: código errado recusado');
+const en = await http('POST', '/api/auth/2fa/enable', { code: await generate({ secret: setup.secret }) }, { token: s.accessToken });
+check(en.status === 204, '2FA: ativado');
+const step1 = (await http('POST', '/api/auth/login', { email: 'supervisor@teste.invalid', password: 'SENHA-REMOVIDA' })).data;
+check(step1.mfaRequired && !step1.accessToken, '2FA: login exige código e não entrega token');
+check((await http('GET', '/api/auth/me', undefined, { token: step1.mfaToken })).status === 401, '2FA: token intermediário não dá acesso');
+check((await http('POST', '/api/auth/2fa/verify', { mfaToken: step1.mfaToken, code: '123456' })).status === 401, '2FA: código errado no login recusado');
+const step2 = await http('POST', '/api/auth/2fa/verify', { mfaToken: step1.mfaToken, code: await generate({ secret: setup.secret }) });
+check(!!step2.data.accessToken, '2FA: login concluído com código válido');
+await http('POST', '/api/auth/2fa/disable', { code: await generate({ secret: setup.secret }) }, { token: step2.data.accessToken });
+
+// ---- Desativar usuário derruba o acesso
+const admin = (await http('POST', '/api/auth/login', { email: 'admin@teste.invalid', password: 'SENHA-REMOVIDA' })).data;
+const newUser = await http('POST', '/api/users', { name: 'Temp', email: 'temp@teste.invalid', password: 'Temp@123456', role: 'agent' }, { token: admin.accessToken });
+check(newUser.status === 201, 'admin cria usuário');
+check((await http('POST', '/api/users', { name: 'X', email: 'x2@teste.invalid', password: 'fraca', role: 'agent' }, { token: admin.accessToken })).status === 400, 'senha fraca recusada');
+const tmp = (await http('POST', '/api/auth/login', { email: 'temp@teste.invalid', password: 'Temp@123456' })).data;
+check((await http('GET', '/api/auth/me', undefined, { token: tmp.accessToken })).status === 200, 'usuário novo acessa');
+await http('PATCH', `/api/users/${newUser.data.id}`, { active: false }, { token: admin.accessToken });
+check((await http('GET', '/api/auth/me', undefined, { token: tmp.accessToken })).status === 401, 'usuário desativado perde acesso imediatamente');
+check((await http('PATCH', `/api/users/${admin.user.id}`, { active: false }, { token: admin.accessToken })).status === 400, 'admin não pode se desativar');
+
+// ---- Isolamento entre empresas
+const other = await http('POST', '/api/auth/signup', { companyName: 'Outra Empresa', name: 'Dono', email: 'dono@outra.local', password: 'Outra@123456' });
+check(other.status === 201, 'nova empresa cadastrada');
+const otherConvs = (await http('GET', '/api/conversations?view=all', undefined, { token: other.data.accessToken })).data;
+check(Array.isArray(otherConvs) && otherConvs.length === 0, 'outra empresa não vê conversas da Empresa Demo');
+const demoConv = (await http('GET', '/api/conversations?view=all', undefined, { token: admin.accessToken })).data[0];
+check((await http('GET', `/api/conversations/${demoConv.id}`, undefined, { token: other.data.accessToken })).status === 404, 'outra empresa não acessa conversa por ID');
+check((await http('PATCH', `/api/users/${tmp.user.id}`, { active: true }, { token: other.data.accessToken })).status === 404, 'outra empresa não altera usuário da Demo');
+
+// ---- Bloqueio por tentativas
+for (let i = 0; i < 5; i++) await http('POST', '/api/auth/login', { email: 'temp2@teste.invalid', password: 'x' });
+await http('POST', '/api/users', { name: 'Lock', email: 'lock@teste.invalid', password: 'Lock@123456', role: 'agent' }, { token: admin.accessToken });
+for (let i = 0; i < 5; i++) await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'errada' }, { headers: { 'X-Forwarded-For': `10.0.0.${i}` } });
+const locked = await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'Lock@123456' });
+check(locked.status === 403 || locked.status === 429, `conta bloqueada após 5 tentativas (status ${locked.status})`);
+
+// ---- WhatsApp webhook
+const wa = (await http('POST', '/api/channels', { type: 'whatsapp', name: 'WhatsApp Teste', settings: { phoneNumberId: '123', departmentMenu: false }, secrets: { accessToken: 'fake', appSecret: 'segredo-app' } }, { token: admin.accessToken })).data;
+check(!!wa.webhookUrl && !JSON.stringify(wa).includes('segredo-app') && !JSON.stringify(wa).includes('"fake"'), 'canal WhatsApp criado sem expor segredos');
+const ver = await http('GET', `/api/webhooks/whatsapp/${wa.publicKey}?hub.mode=subscribe&hub.verify_token=${wa.verifyToken}&hub.challenge=abc123`);
+check(ver.status === 200 && ver.data === 'abc123', 'verificação do webhook (Meta) responde o challenge');
+check((await http('GET', `/api/webhooks/whatsapp/${wa.publicKey}?hub.mode=subscribe&hub.verify_token=errado&hub.challenge=x`)).status === 403, 'verify token errado recusado');
+const payload = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: '123' }, contacts: [{ wa_id: '5511999990000', profile: { name: 'João WhatsApp' } }], messages: [{ id: 'wamid.TEST1', from: '5511999990000', type: 'text', text: { body: 'Olá pelo WhatsApp' } }] } }] }] });
+const forged = await http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, { raw: payload, headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': 'sha256=deadbeef' } });
+check(forged.status === 403, 'webhook com assinatura falsa recusado');
+const sig = 'sha256=' + createHmac('sha256', 'segredo-app').update(payload).digest('hex');
+const okHook = await http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, { raw: payload, headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig } });
+check(okHook.status === 200, 'webhook com assinatura válida aceito');
+await http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, { raw: payload, headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig } });
+const waConvs = (await http('GET', '/api/conversations?view=all&search=Jo%C3%A3o', undefined, { token: admin.accessToken })).data;
+check(waConvs.length === 1 && waConvs[0].channel.type === 'whatsapp', 'mensagem do WhatsApp virou conversa (e duplicada foi ignorada)');
+const waMsgs = (await http('GET', `/api/conversations/${waConvs[0].id}/messages`, undefined, { token: admin.accessToken })).data;
+check(waMsgs.filter((m) => m.senderType === 'contact').length === 1, 'evento repetido da Meta não duplica mensagem');
+check(waMsgs.some((m) => m.senderType === 'bot' && m.deliveryStatus === 'failed'), 'envio para Meta falha de forma controlada (sem rede/credencial real)');
+
+// ---- Auditoria
+const audit = (await http('GET', '/api/audit-logs', undefined, { token: admin.accessToken })).data;
+check(audit.some((a) => a.action === 'auth.locked') && audit.some((a) => a.action === 'user.update'), 'auditoria registra bloqueio e alterações');
+
+console.log(fails ? `\n${fails} FALHA(S)` : '\nTodos os testes de segurança passaram');
+process.exit(fails ? 1 : 0);

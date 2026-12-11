@@ -1,0 +1,50 @@
+import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtModule } from '@nestjs/jwt';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { AuditController } from './audit/audit.controller.js';
+import { AuditService } from './audit/audit.service.js';
+import { AuthController } from './auth/auth.controller.js';
+import { AuthService } from './auth/auth.service.js';
+import { ChannelsController } from './channels/channels.controller.js';
+import { JwtAuthGuard, RolesGuard, TokenVerifier } from './common/guards.js';
+import { ChannelDispatcher } from './conversations/channel-dispatcher.service.js';
+import { ConversationsController } from './conversations/conversations.controller.js';
+import { ConversationsService } from './conversations/conversations.service.js';
+import { MessagingService } from './conversations/messaging.service.js';
+import { RoutingService } from './conversations/routing.service.js';
+import { DashboardController } from './dashboard/dashboard.controller.js';
+import { DatabaseModule } from './database.module.js';
+import { DepartmentsController } from './departments/departments.controller.js';
+import { HealthController } from './health.controller.js';
+import { QuickRepliesController } from './quick-replies/quick-replies.controller.js';
+import { AgentsGateway } from './realtime/agents.gateway.js';
+import { RealtimeService } from './realtime/realtime.service.js';
+import { WebchatGateway } from './realtime/webchat.gateway.js';
+import { UsersController } from './users/users.controller.js';
+import { UsersService } from './users/users.service.js';
+import { VisitorTokenService } from './webchat/visitor-token.service.js';
+import { VisitorGuard, WebchatController } from './webchat/webchat.controller.js';
+import { WhatsAppClient } from './whatsapp/whatsapp.client.js';
+import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
+
+@Module({
+  imports: [
+    DatabaseModule,
+    JwtModule.register({}),
+    // Limite padrão: 120 requisições por minuto por IP. Rotas sensíveis têm limites menores.
+    ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 120 }]),
+  ],
+  controllers: [
+    HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
+    ConversationsController, DashboardController, AuditController, WebchatController, WhatsAppController,
+  ],
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
+    TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
+    MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
+  ],
+})
+export class AppModule {}

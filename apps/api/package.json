@@ -1,0 +1,50 @@
+{
+  "name": "@omnidesk/api",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "dev": "tsc -p tsconfig.json && node --watch dist/main.js",
+    "dev:tsc": "tsc -p tsconfig.json --watch",
+    "seed": "node dist/seed.js",
+    "typecheck": "tsc --noEmit",
+    "migration:generate": "npm run build && typeorm migration:generate -d dist/data-source.js",
+    "migration:run": "npm run build && typeorm migration:run -d dist/data-source.js"
+  },
+  "dependencies": {
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/config": "^12.1.1",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/jwt": "^12.0.5",
+    "@nestjs/platform-express": "^12.6.3",
+    "@nestjs/platform-socket.io": "^12.6.3",
+    "@nestjs/throttler": "^6.8.0",
+    "@nestjs/typeorm": "^12.0.3",
+    "@nestjs/websockets": "^12.6.3",
+    "@socket.io/redis-adapter": "^8.3.0",
+    "argon2": "^0.45.2",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "cookie-parser": "^1.4.7",
+    "helmet": "^9.0.0",
+    "ioredis": "^6.1.1",
+    "otplib": "^13.6.0",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "socket.io": "^4.8.4",
+    "typeorm": "^1.1.4"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
+    "ts-node": "^10.9.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "private": true,
+  "type": "module"
+}

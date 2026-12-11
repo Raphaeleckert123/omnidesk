@@ -1,0 +1,21 @@
+import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
+
+export type Distribution = 'round_robin' | 'least_busy' | 'manual';
+
+@Entity('departments')
+export class Department {
+  @PrimaryGeneratedColumn('uuid') id: string;
+  @Index() @Column('uuid') tenantId: string;
+  @Column({ length: 80 }) name: string;
+  @Column({ type: 'varchar', length: 300, nullable: true }) description: string | null;
+  @Column({ type: 'varchar', length: 20, default: 'least_busy' }) distribution: Distribution;
+  @Column({ type: 'int', default: 0 }) position: number;
+  @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
+}
+
+@Entity('department_members')
+export class DepartmentMember {
+  @PrimaryColumn('uuid') departmentId: string;
+  @Index() @PrimaryColumn('uuid') userId: string;
+  @Index() @Column('uuid') tenantId: string;
+}
