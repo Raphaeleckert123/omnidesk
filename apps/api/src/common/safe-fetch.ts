@@ -1,6 +1,7 @@
 import { BlockList, isIP } from 'node:net';
 import { lookup } from 'node:dns';
-import { Agent, fetch as undiciFetch } from 'undici';
+import { lookup as lookupAsync } from 'node:dns/promises';
+import { Agent, ProxyAgent, fetch as undiciFetch } from 'undici';
 
 /**
  * Requisições HTTP feitas por fluxos configurados pelos clientes.
@@ -60,6 +61,24 @@ function agentFor(allowEnv: string) {
   return a;
 }
 
+/**
+ * Proxy de saída opcional (OUTBOUND_PROXY_URL), para servidores que só acessam a internet por um proxy corporativo.
+ * Hosts públicos passam pelo proxy depois de conferir o DNS; hosts internos liberados nunca passam pelo proxy.
+ */
+let proxyAgent: { uri: string; agent: ProxyAgent } | null = null;
+function outboundProxy(): ProxyAgent | null {
+  const uri = process.env.OUTBOUND_PROXY_URL?.trim();
+  if (!uri) return null;
+  if (proxyAgent?.uri !== uri) proxyAgent = { uri, agent: new ProxyAgent({ uri }) };
+  return proxyAgent.agent;
+}
+
+async function assertPublicHost(host: string) {
+  const list = isIP(host) ? [{ address: host }] : await lookupAsync(host, { all: true });
+  const bad = list.find((a) => isBlockedAddress(a.address));
+  if (bad) throw new Error(`Endereço interno bloqueado (${bad.address})`);
+}
+
 export interface SafeResponse { status: number; ok: boolean; body: unknown }
 
 export async function safeFetch(
@@ -77,12 +96,15 @@ export async function safeFetch(
   const host = parsed.hostname.replace(/^\[|\]$/g, '');
   if (isIP(host) && isBlockedAddress(host) && !hostsFromEnv(allowEnv).has(host)) throw new Error(`Endereço interno bloqueado (${host})`);
 
+  const proxy = hostsFromEnv(allowEnv).has(host.toLowerCase()) ? null : outboundProxy();
+  if (proxy) await assertPublicHost(host);
+
   const res = await undiciFetch(parsed, {
     method: init.method,
     headers: init.headers,
     body: init.body,
     redirect: 'manual',
-    dispatcher: agentFor(allowEnv),
+    dispatcher: proxy ?? agentFor(allowEnv),
     signal: AbortSignal.timeout(init.timeoutMs ?? 8000),
   });
 
