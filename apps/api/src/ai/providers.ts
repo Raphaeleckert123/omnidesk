@@ -33,7 +33,10 @@ export interface GenerateResult<T> { data: T; inputTokens: number; outputTokens:
 
 /** Gera uma resposta estruturada (validada pelo schema) no provedor configurado. */
 export async function generate<S extends z.ZodType>(cfg: ProviderConfig, req: GenerateRequest<S>): Promise<GenerateResult<z.infer<S>>> {
-  return PROVIDERS[cfg.provider].kind === 'anthropic' ? claude(cfg, req) : openaiCompatible(cfg, req);
+  // AI_TIMEOUT_MS permite esperar mais por modelos lentos (ex.: modelo local rodando em CPU).
+  const custom = Number(process.env.AI_TIMEOUT_MS);
+  const r = custom > 0 ? { ...req, timeoutMs: Math.min(custom, 280_000) } : req;
+  return PROVIDERS[cfg.provider].kind === 'anthropic' ? claude(cfg, r) : openaiCompatible(cfg, r);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

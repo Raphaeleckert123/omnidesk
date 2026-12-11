@@ -24,5 +24,6 @@ export class Message {
   /** ID da mensagem no canal externo (ex.: wamid do WhatsApp). */
   @Index() @Column({ type: 'varchar', length: 200, nullable: true }) externalId: string | null;
   @Column({ type: 'varchar', length: 12, default: 'sent' }) deliveryStatus: DeliveryStatus;
-  @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
+  // clock_timestamp(): mensagens gravadas na mesma transação (cliente + resposta do robô) ficam em ordem.
+  @CreateDateColumn({ type: 'timestamptz', default: () => 'clock_timestamp()' }) createdAt: Date;
 }

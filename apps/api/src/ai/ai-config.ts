@@ -1,3 +1,4 @@
+import { validCnpj, validCpf } from '../common/documents.js';
 import type { AiSettings } from '../entities/tenant.entity.js';
 
 /**
@@ -88,8 +89,10 @@ function luhn(digits: string) {
 /** Troca CPF, CNPJ e números de cartão por marcadores antes de enviar texto a um provedor de IA. */
 export function maskSensitive(text: string): string {
   return text
-    .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, '[CNPJ]')
-    .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, '[CPF]')
+    // Com pontuação, sempre oculta; só números, oculta quando os dígitos verificadores batem
+    // (evita esconder códigos de barras, protocolos e outros números longos).
+    .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, (m) => (/\D/.test(m) || validCnpj(m) ? '[CNPJ]' : m))
+    .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, (m) => (/\D/.test(m) || validCpf(m) ? '[CPF]' : m))
     .replace(/\b(?:\d[ -]?){13,19}\b/g, (m) => (luhn(m.replace(/\D/g, '')) ? '[CARTÃO]' : m));
 }
 
