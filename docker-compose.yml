@@ -46,6 +46,9 @@ services:
       WEBCHAT_JWT_SECRET: ${WEBCHAT_JWT_SECRET:?defina WEBCHAT_JWT_SECRET no .env}
       DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?defina DATA_ENCRYPTION_KEY no .env}
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
+      # Hosts internos que os blocos de integração dos fluxos podem chamar (ex.: ERP na rede local). Vazio = nenhum.
+      FLOW_HTTP_ALLOWED_HOSTS: ${FLOW_HTTP_ALLOWED_HOSTS:-}
+    volumes: [media:/app/storage]
     ports: ["3001:3001"]
 
   web:
@@ -61,3 +64,4 @@ services:
 volumes:
   pgdata:
   redisdata:
+  media:

@@ -1,7 +1,9 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { MAX_MEDIA_BYTES } from '../media/media.service.js';
 import { CurrentUser } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
-import { ListConversationsQuery, SendMessageDto, TransferDto, UpdateContactDto } from './conversations.dto.js';
+import { AttachmentDto, ListConversationsQuery, OutboundDto, SendMessageDto, TemplateDto, TransferDto, UpdateContactDto } from './conversations.dto.js';
 import { ConversationsService } from './conversations.service.js';
 
 @Controller('conversations')
@@ -11,6 +13,12 @@ export class ConversationsController {
   @Get()
   list(@CurrentUser() user: AuthUser, @Query() q: ListConversationsQuery) {
     return this.svc.list(user, q);
+  }
+
+  /** Inicia conversa ativa no WhatsApp (com template). */
+  @Post('outbound')
+  outbound(@CurrentUser() user: AuthUser, @Body() dto: OutboundDto) {
+    return this.svc.startOutbound(user, dto);
   }
 
   @Get(':id')
@@ -31,6 +39,23 @@ export class ConversationsController {
   @Post(':id/messages')
   send(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SendMessageDto) {
     return this.svc.sendMessage(user, id, dto.body, dto.internal);
+  }
+
+  @Post(':id/attachments')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_MEDIA_BYTES, files: 1, fields: 5 } }))
+  attach(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile() file: { buffer: Buffer; mimetype: string; originalname: string } | undefined,
+    @Body() dto: AttachmentDto,
+  ) {
+    if (!file) throw new BadRequestException('Envie o arquivo no campo "file"');
+    return this.svc.sendAttachment(user, id, file, dto.caption ?? '', dto.internal === 'true');
+  }
+
+  @Post(':id/template')
+  template(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TemplateDto) {
+    return this.svc.sendTemplate(user, id, dto);
   }
 
   @Post(':id/accept')

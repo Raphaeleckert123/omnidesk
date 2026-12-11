@@ -45,6 +45,9 @@
     '.form button{height:42px}' +
     '.err{color:#b91c1c;font-size:12px;min-height:14px}' +
     '.closed{font-size:12px;color:#6b7280;text-align:center;padding:4px}' +
+    '.media{margin-bottom:4px}.media img{max-width:100%;max-height:220px;border-radius:10px;display:block}' +
+    '.media audio{width:220px}.media video{max-width:100%;max-height:220px;border-radius:10px}' +
+    '.media .doc{display:block;padding:8px 10px;border-radius:8px;background:rgba(0,0,0,.06);color:inherit;text-decoration:none;font-weight:500}' +
     '</style>' +
     '<div class="panel" part="panel">' +
     '  <div class="head"><span class="title"></span><button class="x" aria-label="Fechar">&times;</button></div>' +
@@ -91,10 +94,31 @@
     if (!mine && m.senderName) {
       var who = document.createElement('div'); who.className = 'who'; who.textContent = m.senderName; el.appendChild(who);
     }
-    var txt = document.createElement('div'); txt.textContent = m.body; el.appendChild(txt);
+    if (m.media) el.appendChild(renderMedia(m));
+    if (m.body) { var txt = document.createElement('div'); txt.textContent = m.body; el.appendChild(txt); }
     var t = document.createElement('div'); t.className = 'time'; t.textContent = fmtTime(m.createdAt); el.appendChild(t);
     body.appendChild(el);
     body.scrollTop = body.scrollHeight;
+  }
+
+  // Anexos: só aceita links da própria API (evita links maliciosos).
+  function renderMedia(m) {
+    var url = String(m.media.url || '');
+    var box = document.createElement('div');
+    box.className = 'media';
+    if (url.indexOf(BASE + '/api/media/') !== 0) return box;
+    var el;
+    if (m.type === 'image') {
+      el = document.createElement('img'); el.src = url; el.alt = m.media.fileName;
+      var link = document.createElement('a'); link.href = url; link.target = '_blank'; link.rel = 'noopener'; link.appendChild(el); el = link;
+    } else if (m.type === 'audio' || m.type === 'video') {
+      el = document.createElement(m.type); el.controls = true; el.src = url;
+    } else {
+      el = document.createElement('a'); el.href = url; el.target = '_blank'; el.rel = 'noopener'; el.className = 'doc';
+      el.textContent = '📄 ' + m.media.fileName;
+    }
+    box.appendChild(el);
+    return box;
   }
 
   function api(path, opts) {

@@ -1,11 +1,11 @@
-# OmniDesk — Central de atendimento omnichannel (MVP)
+# OmniDesk — Central de atendimento omnichannel
 
 Plataforma de atendimento multiempresa (SaaS) com fila, setores, distribuição automática, webchat,
-WhatsApp Cloud API e painel em tempo real.
+WhatsApp Cloud API, editor visual de fluxos (chatbot/URA), mídias e painel em tempo real.
 
 ![Painel de atendimento](docs/screenshots/painel-atendimento.png)
 
-## O que já funciona (Fase 1)
+## Fase 1 — Base do atendimento
 
 | Área | Recursos |
 |---|---|
@@ -21,6 +21,25 @@ WhatsApp Cloud API e painel em tempo real.
 | **Painel de indicadores** | Fila, em atendimento, finalizados hoje, espera média, tempo da 1ª resposta, duração média, situação por setor e por atendente. |
 | **Auditoria** | Logins, falhas, bloqueios, 2FA, alterações de usuários, setores, canais, transferências e finalizações. |
 | **API REST** | Tudo que o painel faz está disponível em `/api/*` (lista abaixo). |
+
+## Fase 2 — Automação e mídias
+
+![Editor visual de fluxos](docs/screenshots/fase2-editor-fluxo.png)
+
+| Área | Recursos |
+|---|---|
+| **Editor visual de fluxos (chatbot/URA)** | Monte o atendimento automático arrastando blocos: *Mensagem*, *Menu* (opções numeradas, limite de tentativas), *Pergunta* (valida e-mail, telefone, número, CPF e CNPJ e pode gravar no contato), *Condição* (horário de atendimento ou variáveis), *Integração (API)* (consulta o seu ERP/CRM e usa a resposta no texto), *Transferir* (para um setor) e *Encerrar*. Variáveis como `{{contact.name}}`, `{{protocol}}` e `{{vars.boleto.valor}}`. |
+| **Rascunho e publicação** | O fluxo é editado em rascunho; só entra em produção ao **publicar**, depois de validado (bloco inicial, ligações, setores existentes). Conversas em andamento não quebram com a edição. Cada canal escolhe seu fluxo ou o menu simples de setores. |
+| **Horário de atendimento** | Fuso horário, vários intervalos por dia, feriados e mensagem automática fora do expediente. O bloco *Condição* do fluxo usa o mesmo horário. |
+| **Mídias** | Imagens, áudios, vídeos e documentos (até 16 MB) entram pelo WhatsApp e saem pelo painel (botão 📎, arrastar ou colar), também no webchat. Pré-visualização no painel e no widget. |
+| **Templates do WhatsApp** | Lista os templates **aprovados** da sua conta (WABA), com variáveis e pré-visualização. O painel respeita a **janela de 24 h** da Meta: fora dela só permite template. |
+| **Conversa ativa** | Botão *Nova conversa (WhatsApp)*: o atendente inicia o contato com um template, escolhendo o setor. Se o cliente já tiver atendimento aberto, o painel leva até ele. |
+
+Segurança da Fase 2:
+
+- **Integração (API)** dos fluxos protegida contra SSRF: endereços internos/privados são bloqueados (inclusive via DNS), sem redirecionamentos, com tempo e tamanho de resposta limitados e lista opcional de hosts permitidos (`FLOW_HTTP_ALLOWED_HOSTS`).
+- **Mídias**: tipos permitidos conferidos pela assinatura real do arquivo (não só pela extensão), arquivos gravados com permissão restrita e entregues apenas por **links assinados que expiram** (HMAC), com `nosniff`, CSP `sandbox` e download forçado para tipos não exibíveis.
+- Apenas quem está com a conversa pode enviar arquivos e templates; a regra das 24 h é verificada também na API.
 
 ## Segurança
 
@@ -43,7 +62,7 @@ WhatsApp Cloud API e painel em tempo real.
 apps/
   api/   NestJS 12 + TypeORM + PostgreSQL + Redis + Socket.IO   (porta 3001)
   web/   Next.js 16 + React 19 + Tailwind 4                      (porta 3000)
-tests/   testes de ponta a ponta (fluxo e segurança)
+tests/   testes de ponta a ponta (fluxo, segurança e fase 2) e um servidor falso da Meta
 ```
 
 - O painel chama `/api/*` no próprio domínio e o Next.js repassa para a API (por isso o cookie pode ser `SameSite=Strict`).
@@ -63,6 +82,7 @@ docker compose exec api node dist/seed.js   # opcional: dados de demonstração
 ```
 
 Painel em http://localhost:3000. Em produção a API aplica as migrações do banco sozinha ao iniciar (`DB_SYNC=false`).
+As mídias ficam no volume `media`; faça backup dele junto com o banco.
 
 ### Opção 2 — Desenvolvimento local
 
@@ -94,12 +114,18 @@ Abra-a em outra janela para conversar como cliente.
 Com a API rodando e o seed aplicado num banco limpo:
 
 ```bash
-cd tests && npm install && npm test
+cd tests && npm install && npm test     # Fase 1: fluxo de atendimento + segurança (57 verificações)
+node fase2.test.mjs                     # Fase 2 (51 verificações)
 ```
 
-São 57 verificações: menu automático, distribuição, isolamento entre setores e empresas, notas internas,
-transferência, finalização, 2FA, rotação e roubo de sessão, bloqueio de conta, revogação de acesso e
-assinatura do webhook do WhatsApp.
+Para os testes da Fase 2, suba a API com `WHATSAPP_GRAPH_URL=http://localhost:4010 FLOW_HTTP_ALLOWED_HOSTS=localhost`:
+o teste liga um servidor falso da Meta na porta 4010 (envio, mídias e templates) e um "ERP" de exemplo.
+
+Cobrem menu automático, distribuição, isolamento entre setores e empresas, notas internas, transferência,
+finalização, 2FA, rotação e roubo de sessão, bloqueio de conta, revogação de acesso, assinatura do webhook,
+fluxos (validação, publicação, menu, perguntas, integração, horário), proteção contra SSRF, mídias (tipos,
+links assinados e expirados), templates, janela de 24 h e conversa ativa. Os testes respeitam o limite de
+requisições da API (esperam quando recebem 429).
 
 ## Configurando o WhatsApp
 
@@ -108,8 +134,23 @@ assinatura do webhook do WhatsApp.
 3. Copie a **URL do webhook** e o **token de verificação** exibidos e cole na configuração de webhook do app da Meta
    (assine o campo `messages`). A URL precisa ser pública e com HTTPS.
 
-Observações: a Meta só permite mensagens livres até 24 h após a última mensagem do cliente. Depois disso é preciso usar
-**templates aprovados**, previstos para a próxima fase. Mídias (áudio, imagem, documento) chegam como aviso de texto por enquanto.
+4. Para usar **templates** e **conversa ativa**, informe também o **WABA ID** (ID da conta do WhatsApp Business) no canal.
+   Os templates são criados e aprovados no Gerenciador do WhatsApp da Meta; o OmniDesk lista os aprovados.
+5. Opcional: escolha um **fluxo publicado** no canal (senão é usado o menu simples de setores).
+
+Observações: a Meta só permite mensagens livres até 24 h após a última mensagem do cliente; depois disso o painel
+oferece apenas templates.
+
+### Limitações conhecidas
+
+- A integração com a Meta foi testada contra um servidor falso que imita a API oficial, não contra uma conta real.
+  Faça um teste com um número de teste da Meta antes de colocar em produção.
+- O `docker compose` foi validado (`docker compose config`), mas a subida completa das imagens não pôde ser testada
+  neste ambiente.
+- Mídias ficam em disco local (`MEDIA_DIR`). Com mais de uma instância da API, use um volume compartilhado
+  (ou troque por S3/compatível).
+- Templates: só variáveis do corpo (`{{1}}`, `{{2}}`...); cabeçalho com mídia e botões dinâmicos ainda não.
+- No webchat, o visitante ainda não envia arquivos (só recebe).
 
 ## Endpoints principais
 
@@ -118,6 +159,10 @@ Observações: a Meta só permite mensagens livres até 24 h após a última men
 | POST | `/api/auth/login`, `/api/auth/2fa/verify`, `/api/auth/refresh`, `/api/auth/logout` | Sessão |
 | GET/POST | `/api/conversations?view=mine\|queue\|all\|closed`, `/api/conversations/:id/messages` | Conversas e mensagens |
 | POST | `/api/conversations/:id/accept` · `/transfer` · `/close` | Ações de atendimento |
+| POST | `/api/conversations/:id/attachments` (multipart) · `/template` · `/api/conversations/outbound` | Arquivos, templates e conversa ativa |
+| GET/POST/PATCH/DELETE | `/api/flows`, `/api/flows/:id/publish` | Fluxos (chatbot/URA) |
+| GET/PUT | `/api/settings/business-hours` | Horário de atendimento |
+| GET | `/api/channels/:id/templates` · `/api/media/:id?exp&sig` | Templates aprovados · mídia (link assinado) |
 | GET/POST/PATCH | `/api/users`, `/api/departments`, `/api/channels`, `/api/quick-replies` | Administração |
 | GET | `/api/dashboard`, `/api/audit-logs` | Gestão |
 | GET/POST | `/api/public/webchat/...` | Widget (público) |
@@ -127,7 +172,7 @@ Observações: a Meta só permite mensagens livres até 24 h após a última men
 
 | Fase | Entrega |
 |---|---|
-| 2. Automação | Editor visual de fluxos (chatbot/URA), horário de atendimento, mensagens fora do expediente, templates do WhatsApp, mídias |
+| ~~2. Automação~~ | ✅ Concluída: editor de fluxos, horário de atendimento, mídias, templates e conversa ativa |
 | 3. IA | Assistente com base de conhecimento (RAG), resumo de conversa, sugestão de resposta, classificação de intenção, passagem para humano |
 | 4. Integrações | Chaves de API por empresa, webhooks de saída, documentação OpenAPI, integrações com CRM/ERP |
 | 5. Voz e gestão | URA de voz (Asterisk/Twilio), relatórios exportáveis, pesquisa de satisfação (CSAT/NPS), Instagram/Messenger/e-mail |

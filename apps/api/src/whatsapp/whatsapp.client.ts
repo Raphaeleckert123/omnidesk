@@ -1,8 +1,8 @@
-import { sel } from '../common/types.js';
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { decrypt } from '../common/crypto.js';
+import { sel } from '../common/types.js';
 import { Channel } from '../entities/index.js';
 
 export interface WhatsAppSecrets {
@@ -11,11 +11,24 @@ export interface WhatsAppSecrets {
   verifyToken?: string;
 }
 
+export interface WaTemplate {
+  name: string;
+  language: string;
+  status: string;
+  category: string;
+  components: { type: string; format?: string; text?: string }[];
+}
+
 const API_VERSION = process.env.WHATSAPP_API_VERSION ?? 'v23.0';
+// Pode ser trocado em testes por um servidor simulado.
+const GRAPH_URL = (process.env.WHATSAPP_GRAPH_URL ?? 'https://graph.facebook.com').replace(/\/$/, '');
+const MAX_DOWNLOAD = 25 * 1024 * 1024;
 
 /** Cliente da WhatsApp Cloud API (oficial da Meta). */
 @Injectable()
 export class WhatsAppClient {
+  private readonly templateCache = new Map<string, { at: number; list: WaTemplate[] }>();
+
   constructor(@InjectRepository(Channel) private readonly channels: Repository<Channel>) {}
 
   async secretsOf(channelId: string): Promise<{ channel: Channel; secrets: WhatsAppSecrets }> {
@@ -26,20 +39,93 @@ export class WhatsAppClient {
     return { channel, secrets: channel.secrets ? JSON.parse(decrypt(channel.secrets)) : {} };
   }
 
-  /** Envia texto e devolve o ID da mensagem no WhatsApp (wamid). */
-  async sendText(channelId: string, to: string, body: string): Promise<string> {
+  private async creds(channelId: string) {
     const { channel, secrets } = await this.secretsOf(channelId);
     const phoneNumberId = channel.settings?.phoneNumberId;
     if (!phoneNumberId || !secrets.accessToken) throw new Error('Canal WhatsApp sem phoneNumberId ou accessToken');
-
-    const res = await fetch(`https://graph.facebook.com/${API_VERSION}/${encodeURIComponent(phoneNumberId)}/messages`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${secrets.accessToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { preview_url: false, body } }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    const data = (await res.json().catch(() => ({}))) as { messages?: { id: string }[]; error?: { message?: string } };
-    if (!res.ok || !data.messages?.[0]?.id) throw new Error(data.error?.message ?? `HTTP ${res.status}`);
-    return data.messages[0].id;
+    return { channel, phoneNumberId, token: secrets.accessToken };
   }
+
+  private async graph<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
+    const res = await fetch(`${GRAPH_URL}/${API_VERSION}/${path}`, {
+      ...init,
+      headers: { Authorization: `Bearer ${token}`, ...(init.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...init.headers },
+      signal: AbortSignal.timeout(20_000),
+    });
+    const data = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
+    if (!res.ok) throw new Error(data.error?.message ?? `HTTP ${res.status}`);
+    return data;
+  }
+
+  /** Envia qualquer tipo de mensagem e devolve o ID no WhatsApp (wamid). */
+  async send(channelId: string, to: string, message: Record<string, unknown>): Promise<string> {
+    const { phoneNumberId, token } = await this.creds(channelId);
+    const data = await this.graph<{ messages?: { id: string }[] }>(token, `${encodeURIComponent(phoneNumberId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, ...message }),
+    });
+    const id = data.messages?.[0]?.id;
+    if (!id) throw new Error('Resposta da Meta sem ID da mensagem');
+    return id;
+  }
+
+  sendText(channelId: string, to: string, body: string) {
+    return this.send(channelId, to, { type: 'text', text: { preview_url: false, body } });
+  }
+
+  /** Sobe o arquivo para a Meta e envia como imagem, áudio, vídeo ou documento. */
+  async sendMedia(channelId: string, to: string, kind: 'image' | 'audio' | 'video' | 'document', file: { buffer: Buffer; mimeType: string; fileName: string }, caption?: string) {
+    const { phoneNumberId, token } = await this.creds(channelId);
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', file.mimeType);
+    form.append('file', new Blob([new Uint8Array(file.buffer)], { type: file.mimeType }), file.fileName);
+    const uploaded = await this.graph<{ id: string }>(token, `${encodeURIComponent(phoneNumberId)}/media`, { method: 'POST', body: form });
+
+    const payload: Record<string, unknown> = { id: uploaded.id };
+    if (caption && kind !== 'audio') payload.caption = caption;
+    if (kind === 'document') payload.filename = file.fileName;
+    return this.send(channelId, to, { type: kind, [kind]: payload });
+  }
+
+  /** Baixa uma mídia recebida (a Meta entrega só o ID; o link de download expira em minutos). */
+  async downloadMedia(channelId: string, mediaId: string): Promise<{ buffer: Buffer; mimeType: string }> {
+    const { token } = await this.creds(channelId);
+    const meta = await this.graph<{ url: string; mime_type: string; file_size?: number }>(token, encodeURIComponent(mediaId));
+    if (meta.file_size && meta.file_size > MAX_DOWNLOAD) throw new Error('Mídia grande demais');
+    const res = await fetch(meta.url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) throw new Error(`Download da mídia falhou (HTTP ${res.status})`);
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length > MAX_DOWNLOAD) throw new Error('Mídia grande demais');
+    return { buffer, mimeType: meta.mime_type };
+  }
+
+  /** Templates aprovados da conta (cache de 5 minutos). */
+  async listTemplates(channelId: string, fresh = false): Promise<WaTemplate[]> {
+    const cached = this.templateCache.get(channelId);
+    if (!fresh && cached && Date.now() - cached.at < 300_000) return cached.list;
+    const { channel, secrets } = await this.secretsOf(channelId);
+    if (!channel.settings?.wabaId || !secrets.accessToken) {
+      throw new BadRequestException('Configure o ID da conta do WhatsApp Business (WABA) e o access token do canal');
+    }
+    const data = await this.graph<{ data: WaTemplate[] }>(
+      secrets.accessToken,
+      `${encodeURIComponent(channel.settings.wabaId)}/message_templates?fields=name,language,status,category,components&limit=200`,
+    ).catch((err: Error) => { throw new BadRequestException(`Não foi possível buscar os templates na Meta: ${err.message}`); });
+    const list = (data.data ?? []).filter((t) => t.status === 'APPROVED');
+    this.templateCache.set(channelId, { at: Date.now(), list });
+    return list;
+  }
+}
+
+/** Monta o texto de exibição de um template preenchendo {{1}}, {{2}}... */
+export function renderTemplate(t: WaTemplate, variables: string[]): string {
+  const body = t.components.find((c) => c.type === 'BODY')?.text ?? t.name;
+  return body.replace(/\{\{(\d+)\}\}/g, (_, n: string) => variables[Number(n) - 1] ?? `{{${n}}}`);
+}
+
+export function templateVariableCount(t: WaTemplate): number {
+  const body = t.components.find((c) => c.type === 'BODY')?.text ?? '';
+  const nums = [...body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+  return nums.length ? Math.max(...nums) : 0;
 }

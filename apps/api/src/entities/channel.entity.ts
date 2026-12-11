@@ -9,6 +9,10 @@ export interface ChannelSettings {
   departmentMenu?: boolean;
   /** Setor usado quando o menu está desligado. */
   defaultDepartmentId?: string | null;
+  /** Fluxo de chatbot publicado usado neste canal (substitui o menu simples). */
+  flowId?: string | null;
+  /** WhatsApp: ID da conta do WhatsApp Business (para listar templates). */
+  wabaId?: string;
   /** WhatsApp: ID do número na Cloud API. */
   phoneNumberId?: string;
   /** Webchat: cor principal do widget. */

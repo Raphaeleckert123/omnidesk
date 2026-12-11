@@ -1,0 +1,86 @@
+import { BlockList, isIP } from 'node:net';
+import { lookup } from 'node:dns';
+import { Agent, fetch as undiciFetch } from 'undici';
+
+/**
+ * Requisições HTTP feitas por fluxos configurados pelos clientes.
+ * Bloqueia endereços internos (proteção contra SSRF), inclusive quando o DNS muda entre a checagem e a conexão,
+ * não segue redirecionamentos e limita tempo e tamanho da resposta.
+ */
+
+const blocked = new BlockList();
+for (const [net, prefix] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+  ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
+] as const) blocked.addSubnet(net, prefix, 'ipv4');
+for (const [net, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['64:ff9b::', 96]] as const) {
+  blocked.addSubnet(net, prefix, 'ipv6');
+}
+
+export function isBlockedAddress(address: string): boolean {
+  const mapped = address.toLowerCase().match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mapped) return blocked.check(mapped[1]!, 'ipv4');
+  const family = isIP(address);
+  if (family === 4) return blocked.check(address, 'ipv4');
+  if (family === 6) return blocked.check(address, 'ipv6');
+  return true;
+}
+
+/** Hosts internos liberados explicitamente pelo administrador do servidor (ex.: ERP na rede local). */
+function allowedHosts(): Set<string> {
+  return new Set((process.env.FLOW_HTTP_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean));
+}
+
+const guardedAgent = new Agent({
+  connect: {
+    lookup(hostname, options, cb) {
+      lookup(hostname, { ...options, all: true }, (err, addresses) => {
+        if (err) return cb(err, '', 0);
+        const list = addresses as { address: string; family: number }[];
+        const bypass = allowedHosts().has(hostname.toLowerCase());
+        const bad = list.find((a) => isBlockedAddress(a.address));
+        if (bad && !bypass) return cb(new Error(`Endereço interno bloqueado (${bad.address})`), '', 0);
+        if ((options as { all?: boolean }).all) return (cb as any)(null, list);
+        cb(null, list[0]!.address, list[0]!.family);
+      });
+    },
+  },
+});
+
+export interface SafeResponse { status: number; ok: boolean; body: unknown }
+
+export async function safeFetch(
+  url: string,
+  init: { method: string; headers?: Record<string, string>; body?: string; timeoutMs?: number; maxBytes?: number },
+): Promise<SafeResponse> {
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('Apenas http e https são permitidos');
+  if (parsed.username || parsed.password) throw new Error('Credenciais na URL não são permitidas');
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (isIP(host) && isBlockedAddress(host) && !allowedHosts().has(host)) throw new Error(`Endereço interno bloqueado (${host})`);
+
+  const res = await undiciFetch(parsed, {
+    method: init.method,
+    headers: init.headers,
+    body: init.body,
+    redirect: 'manual',
+    dispatcher: guardedAgent,
+    signal: AbortSignal.timeout(init.timeoutMs ?? 8000),
+  });
+
+  // Lê a resposta com limite de tamanho.
+  const max = init.maxBytes ?? 1_000_000;
+  const chunks: Buffer[] = [];
+  let total = 0;
+  if (res.body) {
+    for await (const chunk of res.body) {
+      total += chunk.length;
+      if (total > max) throw new Error('Resposta grande demais');
+      chunks.push(Buffer.from(chunk));
+    }
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  let body: unknown = text;
+  try { body = JSON.parse(text); } catch { /* resposta não é JSON */ }
+  return { status: res.status, ok: res.status >= 200 && res.status < 300, body };
+}

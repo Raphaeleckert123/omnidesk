@@ -17,6 +17,11 @@ import { DashboardController } from './dashboard/dashboard.controller.js';
 import { DatabaseModule } from './database.module.js';
 import { DepartmentsController } from './departments/departments.controller.js';
 import { HealthController } from './health.controller.js';
+import { FlowEngine } from './flows/flow-engine.service.js';
+import { FlowsController } from './flows/flows.controller.js';
+import { MediaController } from './media/media.controller.js';
+import { MediaService } from './media/media.service.js';
+import { SettingsController } from './settings/settings.controller.js';
 import { QuickRepliesController } from './quick-replies/quick-replies.controller.js';
 import { AgentsGateway } from './realtime/agents.gateway.js';
 import { RealtimeService } from './realtime/realtime.service.js';
@@ -38,6 +43,7 @@ import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
   controllers: [
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, DashboardController, AuditController, WebchatController, WhatsAppController,
+    FlowsController, SettingsController, MediaController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
@@ -45,6 +51,7 @@ import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
     { provide: APP_GUARD, useClass: RolesGuard },
     TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
+    FlowEngine, MediaService,
   ],
 })
 export class AppModule {}

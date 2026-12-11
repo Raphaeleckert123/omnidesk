@@ -3,12 +3,22 @@ import { createHmac } from 'node:crypto';
 const API = process.env.API_URL ?? 'http://localhost:3001';
 let fails = 0;
 const check = (c, l) => { console.log(`${c ? 'OK  ' : 'FALHA'} ${l}`); if (!c) fails++; };
+// Respeita o rate limit da API (proteção contra força bruta): ao receber 429, espera o Retry-After e tenta de novo.
+async function fetchRL(url, opts) {
+  for (let i = 0; ; i++) {
+    const r = await fetch(url, opts);
+    if (r.status !== 429 || i >= 4) return r;
+    const wait = Number(r.headers.get('retry-after')) || 15;
+    console.log(`     (limite de requisições atingido, aguardando ${wait}s)`);
+    await new Promise((ok) => setTimeout(ok, wait * 1000 + 250));
+  }
+}
 async function http(method, path, body, { token, cookie, headers = {}, raw } = {}) {
   const h = { ...headers };
   if (body !== undefined) h['Content-Type'] = 'application/json';
   if (token) h.Authorization = `Bearer ${token}`;
   if (cookie) h.Cookie = cookie;
-  const r = await fetch(API + path, { method, headers: h, body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined) });
+  const r = await fetchRL(API + path, { method, headers: h, body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined) });
   const t = await r.text(); let data; try { data = JSON.parse(t); } catch { data = t; }
   return { status: r.status, data, setCookie: r.headers.get('set-cookie') };
 }

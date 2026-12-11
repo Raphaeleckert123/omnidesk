@@ -15,6 +15,7 @@ export interface ConversationView {
   closedAt: Date | null;
   lastMessageAt: Date;
   lastMessagePreview: string | null;
+  lastInboundAt: Date | null;
   createdAt: Date;
 }
 
@@ -48,6 +49,7 @@ export function toView(raw: Record<string, any>): ConversationView {
     closedAt: raw.c_closedAt,
     lastMessageAt: raw.c_lastMessageAt,
     lastMessagePreview: raw.c_lastMessagePreview,
+    lastInboundAt: raw.c_lastInboundAt,
     createdAt: raw.c_createdAt,
   };
 }
