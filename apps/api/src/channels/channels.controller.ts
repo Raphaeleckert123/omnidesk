@@ -1,0 +1,126 @@
+import { sel } from '../common/types.js';
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Transform, Type } from 'class-transformer';
+import { IsBoolean, IsHexColor, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { Repository } from 'typeorm';
+import { AuditService } from '../audit/audit.service.js';
+import { decrypt, encrypt, randomToken } from '../common/crypto.js';
+import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
+import type { AuthUser } from '../common/types.js';
+import { config } from '../config.js';
+import { Channel, Department } from '../entities/index.js';
+import type { ChannelType } from '../entities/channel.entity.js';
+import type { WhatsAppSecrets } from '../whatsapp/whatsapp.client.js';
+
+const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+
+class SettingsDto {
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(1000) greeting?: string;
+  @IsOptional() @IsBoolean() departmentMenu?: boolean;
+  @IsOptional() @IsUUID() defaultDepartmentId?: string | null;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(40) phoneNumberId?: string;
+  @IsOptional() @IsHexColor() color?: string;
+}
+
+class SecretsDto {
+  @IsOptional() @IsString() @MaxLength(1000) accessToken?: string;
+  @IsOptional() @IsString() @MaxLength(200) appSecret?: string;
+  @IsOptional() @IsString() @MaxLength(200) verifyToken?: string;
+}
+
+class CreateChannelDto {
+  @IsIn(['webchat', 'whatsapp']) type: ChannelType;
+  @Transform(trim) @IsString() @MinLength(2) @MaxLength(80) name: string;
+  @IsOptional() @ValidateNested() @Type(() => SettingsDto) settings?: SettingsDto;
+  @IsOptional() @ValidateNested() @Type(() => SecretsDto) secrets?: SecretsDto;
+}
+
+class UpdateChannelDto {
+  @IsOptional() @Transform(trim) @IsString() @MinLength(2) @MaxLength(80) name?: string;
+  @IsOptional() @IsBoolean() active?: boolean;
+  @IsOptional() @ValidateNested() @Type(() => SettingsDto) settings?: SettingsDto;
+  @IsOptional() @ValidateNested() @Type(() => SecretsDto) secrets?: SecretsDto;
+}
+
+@Controller('channels')
+@Roles('admin')
+export class ChannelsController {
+  constructor(
+    private readonly audit: AuditService,
+    @InjectRepository(Channel) private readonly repo: Repository<Channel>,
+    @InjectRepository(Department) private readonly departments: Repository<Department>,
+  ) {}
+
+  @Get()
+  async list(@CurrentUser() user: AuthUser) {
+    const rows = await this.repo.find({
+      where: { tenantId: user.tenantId }, order: { createdAt: 'ASC' },
+      select: sel<Channel>('id', 'tenantId', 'type', 'name', 'active', 'publicKey', 'settings', 'secrets', 'createdAt'),
+    });
+    return rows.map((c) => this.present(c));
+  }
+
+  @Post()
+  async create(@CurrentUser() user: AuthUser, @Body() dto: CreateChannelDto, @ClientIp() ip: string) {
+    await this.assertDepartment(user.tenantId, dto.settings?.defaultDepartmentId);
+    const secrets = dto.type === 'whatsapp' ? { verifyToken: randomToken(18), ...this.clean(dto.secrets) } : null;
+    const ch = await this.repo.save(this.repo.create({
+      tenantId: user.tenantId, type: dto.type, name: dto.name, publicKey: randomToken(24),
+      settings: dto.settings ?? {}, secrets: secrets ? encrypt(JSON.stringify(secrets)) : null,
+    }));
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'channel.create', entity: 'channel', entityId: ch.id, meta: { type: dto.type }, ip });
+    return this.present(ch);
+  }
+
+  @Patch(':id')
+  async update(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateChannelDto, @ClientIp() ip: string) {
+    const ch = await this.repo.findOne({
+      where: { id, tenantId: user.tenantId },
+      select: sel<Channel>('id', 'tenantId', 'type', 'name', 'active', 'publicKey', 'settings', 'secrets', 'createdAt'),
+    });
+    if (!ch) throw new NotFoundException('Canal não encontrado');
+    await this.assertDepartment(user.tenantId, dto.settings?.defaultDepartmentId);
+
+    if (dto.name !== undefined) ch.name = dto.name;
+    if (dto.active !== undefined) ch.active = dto.active;
+    if (dto.settings) ch.settings = { ...ch.settings, ...dto.settings };
+    if (dto.secrets && ch.type === 'whatsapp') {
+      const current: WhatsAppSecrets = ch.secrets ? JSON.parse(decrypt(ch.secrets)) : {};
+      ch.secrets = encrypt(JSON.stringify({ ...current, ...this.clean(dto.secrets) }));
+    }
+    await this.repo.save(ch);
+    await this.audit.log({
+      tenantId: user.tenantId, userId: user.id, action: 'channel.update', entity: 'channel', entityId: id,
+      meta: { name: dto.name, active: dto.active, settings: dto.settings, secretsChanged: !!dto.secrets }, ip,
+    });
+    return this.present(ch);
+  }
+
+  /** Nunca devolve segredos: só indica quais estão configurados. O verifyToken é exibido para colar no painel da Meta. */
+  private present(c: Channel) {
+    const secrets: WhatsAppSecrets = c.secrets ? JSON.parse(decrypt(c.secrets)) : {};
+    const base = { id: c.id, type: c.type, name: c.name, active: c.active, publicKey: c.publicKey, settings: c.settings, createdAt: c.createdAt };
+    if (c.type === 'webchat') {
+      return {
+        ...base,
+        embedSnippet: `<script src="${config.publicApiUrl}/widget.js" data-channel="${c.publicKey}" async></script>`,
+      };
+    }
+    return {
+      ...base,
+      webhookUrl: `${config.publicApiUrl}/api/webhooks/whatsapp/${c.publicKey}`,
+      verifyToken: secrets.verifyToken,
+      hasAccessToken: !!secrets.accessToken,
+      hasAppSecret: !!secrets.appSecret,
+    };
+  }
+
+  private clean(s?: SecretsDto) {
+    return Object.fromEntries(Object.entries(s ?? {}).filter(([, v]) => typeof v === 'string' && v.length > 0));
+  }
+
+  private async assertDepartment(tenantId: string, id?: string | null) {
+    if (id && !(await this.departments.existsBy({ id, tenantId }))) throw new BadRequestException('Setor padrão inválido');
+  }
+}

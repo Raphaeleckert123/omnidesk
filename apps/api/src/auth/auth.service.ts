@@ -1,0 +1,230 @@
+import { sel } from '../common/types.js';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import * as argon2 from 'argon2';
+import { randomUUID } from 'node:crypto';
+import { generateSecret, generateURI, verify as verifyTotp } from 'otplib';
+import QRCode from 'qrcode';
+import { DataSource, IsNull, Repository } from 'typeorm';
+import { AuditService } from '../audit/audit.service.js';
+import { decrypt, encrypt, randomToken, sha256 } from '../common/crypto.js';
+import type { AuthUser } from '../common/types.js';
+import { config } from '../config.js';
+import { Department, DepartmentMember, RefreshToken, Tenant, User } from '../entities/index.js';
+import type { SignupDto } from './auth.dto.js';
+
+export interface SessionMeta { ip?: string; userAgent?: string }
+
+export interface IssuedSession {
+  accessToken: string;
+  refreshToken: string;
+  user: PublicUser;
+}
+
+export interface PublicUser {
+  id: string; tenantId: string; name: string; email: string; role: string;
+  totpEnabled: boolean; agentStatus: string; tenantName?: string;
+}
+
+// Hash fixo usado quando o e-mail não existe, para o tempo de resposta não revelar quais e-mails estão cadastrados.
+const DUMMY_HASH = await argon2.hash('senha-inexistente-para-tempo-constante');
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly jwt: JwtService,
+    private readonly audit: AuditService,
+    @InjectDataSource() private readonly ds: DataSource,
+    @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
+    @InjectRepository(RefreshToken) private readonly refreshTokens: Repository<RefreshToken>,
+  ) {}
+
+  static hashPassword(password: string) {
+    return argon2.hash(password, { type: argon2.argon2id });
+  }
+
+  async signup(dto: SignupDto, meta: SessionMeta): Promise<IssuedSession> {
+    if (!config.allowSignup) throw new ForbiddenException('Cadastro de novas empresas desativado');
+    const email = dto.email.toLowerCase().trim();
+    if (await this.users.existsBy({ email })) throw new ConflictException('E-mail já cadastrado');
+
+    const passwordHash = await AuthService.hashPassword(dto.password);
+    const user = await this.ds.transaction(async (em) => {
+      const slugBase = dto.companyName.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'empresa';
+      const tenant = await em.save(Tenant, em.create(Tenant, { name: dto.companyName, slug: `${slugBase}-${randomToken(4).toLowerCase()}` }));
+      const u = await em.save(User, em.create(User, { tenantId: tenant.id, name: dto.name, email, passwordHash, role: 'admin' }));
+      const dept = await em.save(Department, em.create(Department, { tenantId: tenant.id, name: 'Atendimento', distribution: 'least_busy' }));
+      await em.save(DepartmentMember, { departmentId: dept.id, userId: u.id, tenantId: tenant.id });
+      return u;
+    });
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'tenant.signup', ip: meta.ip });
+    return this.issueSession(user, meta);
+  }
+
+  /** Primeira etapa do login. Se o usuário tiver 2FA, devolve um token temporário de MFA. */
+  async login(emailRaw: string, password: string, meta: SessionMeta) {
+    const email = emailRaw.toLowerCase().trim();
+    const user = await this.users.findOne({
+      where: { email },
+      select: sel<User>('id', 'tenantId', 'name', 'email', 'role', 'active', 'passwordHash', 'totpEnabled', 'agentStatus', 'failedLogins', 'lockedUntil', 'tokenVersion'),
+    });
+
+    if (!user) {
+      await argon2.verify(DUMMY_HASH, password);
+      throw new UnauthorizedException('E-mail ou senha inválidos');
+    }
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      throw new ForbiddenException('Conta bloqueada temporariamente por excesso de tentativas. Tente novamente mais tarde.');
+    }
+
+    const ok = await argon2.verify(user.passwordHash, password);
+    if (!ok || !user.active) {
+      if (ok && !user.active) throw new UnauthorizedException('Usuário desativado');
+      const failed = (user.failedLogins ?? 0) + 1;
+      const lock = failed >= config.maxLoginAttempts;
+      await this.users.update(user.id, {
+        failedLogins: lock ? 0 : failed,
+        lockedUntil: lock ? new Date(Date.now() + config.lockMinutes * 60_000) : null,
+      });
+      await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: lock ? 'auth.locked' : 'auth.login_failed', ip: meta.ip });
+      throw new UnauthorizedException('E-mail ou senha inválidos');
+    }
+
+    if (user.failedLogins > 0) await this.users.update(user.id, { failedLogins: 0, lockedUntil: null });
+
+    if (user.totpEnabled) {
+      const mfaToken = await this.jwt.signAsync(
+        { sub: user.id, typ: 'mfa' },
+        { secret: config.jwtAccessSecret, expiresIn: 300 },
+      );
+      return { mfaRequired: true as const, mfaToken };
+    }
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.login', ip: meta.ip });
+    return this.issueSession(user, meta);
+  }
+
+  async verifyMfa(mfaToken: string, code: string, meta: SessionMeta): Promise<IssuedSession> {
+    let payload: { sub: string; typ: string };
+    try {
+      payload = await this.jwt.verifyAsync(mfaToken, { secret: config.jwtAccessSecret });
+    } catch {
+      throw new UnauthorizedException('Sessão de verificação expirada. Faça login novamente.');
+    }
+    if (payload.typ !== 'mfa') throw new UnauthorizedException();
+    const user = await this.users.findOne({
+      where: { id: payload.sub, active: true },
+      select: sel<User>('id', 'tenantId', 'name', 'email', 'role', 'totpSecret', 'totpEnabled', 'agentStatus', 'tokenVersion'),
+    });
+    if (!user?.totpSecret || !(await this.checkTotp(user.totpSecret, code))) {
+      if (user) await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.mfa_failed', ip: meta.ip });
+      throw new UnauthorizedException('Código inválido');
+    }
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.login', meta: { mfa: true }, ip: meta.ip });
+    return this.issueSession(user, meta);
+  }
+
+  /** Troca um refresh token por um novo par. Reuso de token já usado revoga a sessão inteira. */
+  async refresh(rawToken: string | undefined, meta: SessionMeta): Promise<IssuedSession> {
+    if (!rawToken) throw new UnauthorizedException();
+    const stored = await this.refreshTokens.findOneBy({ tokenHash: sha256(rawToken) });
+    if (!stored) throw new UnauthorizedException();
+
+    if (stored.revokedAt) {
+      // Token já utilizado: possível roubo. Revoga toda a família.
+      await this.refreshTokens.update({ familyId: stored.familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
+      await this.audit.log({ userId: stored.userId, action: 'auth.refresh_reuse_detected', ip: meta.ip });
+      throw new UnauthorizedException();
+    }
+    if (stored.expiresAt < new Date()) throw new UnauthorizedException();
+
+    const user = await this.users.findOneBy({ id: stored.userId, active: true });
+    if (!user) throw new UnauthorizedException();
+
+    await this.refreshTokens.update(stored.id, { revokedAt: new Date() });
+    return this.issueSession(user, meta, stored.familyId);
+  }
+
+  async logout(rawToken: string | undefined) {
+    if (!rawToken) return;
+    const stored = await this.refreshTokens.findOneBy({ tokenHash: sha256(rawToken) });
+    if (stored) await this.refreshTokens.update({ familyId: stored.familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
+  }
+
+  /** Revoga todas as sessões do usuário (troca de senha, desativação). */
+  async revokeAllSessions(userId: string) {
+    await this.refreshTokens.update({ userId, revokedAt: IsNull() }, { revokedAt: new Date() });
+  }
+
+  async me(user: AuthUser): Promise<PublicUser> {
+    const u = await this.users.findOneByOrFail({ id: user.id, tenantId: user.tenantId });
+    const tenant = await this.tenants.findOneBy({ id: u.tenantId });
+    return { ...this.toPublic(u), tenantName: tenant?.name };
+  }
+
+  async changePassword(user: AuthUser, current: string, next: string, ip?: string) {
+    const u = await this.users.findOneOrFail({ where: { id: user.id }, select: sel<User>('id', 'passwordHash') });
+    if (!(await argon2.verify(u.passwordHash, current))) throw new BadRequestException('Senha atual incorreta');
+    await this.users.update(u.id, { passwordHash: await AuthService.hashPassword(next) });
+    await this.users.increment({ id: u.id }, 'tokenVersion', 1);
+    await this.revokeAllSessions(u.id);
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.password_changed', ip });
+  }
+
+  // ---------- 2FA ----------
+
+  async startTotpSetup(user: AuthUser) {
+    const u = await this.users.findOneByOrFail({ id: user.id });
+    if (u.totpEnabled) throw new BadRequestException('2FA já está ativo');
+    const secret = generateSecret();
+    await this.users.update(u.id, { totpSecret: encrypt(secret) });
+    const uri = generateURI({ issuer: 'OmniDesk', label: u.email, secret });
+    return { secret, uri, qrCode: await QRCode.toDataURL(uri) };
+  }
+
+  async confirmTotp(user: AuthUser, code: string, ip?: string) {
+    const u = await this.users.findOneOrFail({ where: { id: user.id }, select: sel<User>('id', 'totpSecret', 'totpEnabled') });
+    if (!u.totpSecret) throw new BadRequestException('Inicie a configuração do 2FA primeiro');
+    if (!(await this.checkTotp(u.totpSecret, code))) throw new BadRequestException('Código inválido');
+    await this.users.update(u.id, { totpEnabled: true });
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.2fa_enabled', ip });
+  }
+
+  async disableTotp(user: AuthUser, code: string, ip?: string) {
+    const u = await this.users.findOneOrFail({ where: { id: user.id }, select: sel<User>('id', 'totpSecret', 'totpEnabled') });
+    if (!u.totpEnabled || !u.totpSecret) throw new BadRequestException('2FA não está ativo');
+    if (!(await this.checkTotp(u.totpSecret, code))) throw new BadRequestException('Código inválido');
+    await this.users.update(u.id, { totpEnabled: false, totpSecret: null });
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.2fa_disabled', ip });
+  }
+
+  private async checkTotp(encryptedSecret: string, code: string) {
+    if (!/^\d{6}$/.test(code)) return false;
+    const res = await verifyTotp({ secret: decrypt(encryptedSecret), token: code, epochTolerance: 30 });
+    return res.valid;
+  }
+
+  // ---------- Tokens ----------
+
+  private async issueSession(user: User, meta: SessionMeta, familyId: string = randomUUID()): Promise<IssuedSession> {
+    const accessToken = await this.jwt.signAsync(
+      { sub: user.id, tid: user.tenantId, role: user.role, name: user.name, typ: 'access', ver: user.tokenVersion },
+      { secret: config.jwtAccessSecret, expiresIn: config.accessTokenTtlSeconds },
+    );
+    const refreshToken = randomToken(48);
+    await this.refreshTokens.insert({
+      userId: user.id,
+      tokenHash: sha256(refreshToken),
+      familyId,
+      expiresAt: new Date(Date.now() + config.refreshTokenTtlDays * 86_400_000),
+      ip: meta.ip?.slice(0, 64) ?? null,
+      userAgent: meta.userAgent?.slice(0, 300) ?? null,
+    });
+    return { accessToken, refreshToken, user: this.toPublic(user) };
+  }
+
+  private toPublic(u: User): PublicUser {
+    return { id: u.id, tenantId: u.tenantId, name: u.name, email: u.email, role: u.role, totpEnabled: u.totpEnabled, agentStatus: u.agentStatus };
+  }
+}

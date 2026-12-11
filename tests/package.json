@@ -1,0 +1,13 @@
+{
+  "name": "@omnidesk/tests",
+  "private": true,
+  "type": "module",
+  "description": "Testes de ponta a ponta. Precisam da API rodando com os dados de demonstração (npm run seed) e de um banco limpo.",
+  "scripts": {
+    "test": "node fluxo-atendimento.test.mjs && node seguranca.test.mjs"
+  },
+  "dependencies": {
+    "otplib": "^13.6.0",
+    "socket.io-client": "^4.8.4"
+  }
+}

@@ -1,0 +1,81 @@
+import { sel } from './types.js';
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { JwtService } from '@nestjs/jwt';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { config } from '../config.js';
+import { User } from '../entities/index.js';
+import { IS_PUBLIC, ROLES_KEY } from './decorators.js';
+import type { AuthUser, Role } from './types.js';
+
+interface CachedState { active: boolean; ver: number; role: Role; at: number }
+const STATE_TTL_MS = 10_000;
+
+/**
+ * Valida tokens de acesso e confere se o usuário segue ativo e com a mesma versão de sessão.
+ * Assim, desativar um usuário ou trocar a senha derruba o acesso em até 10 segundos.
+ */
+@Injectable()
+export class TokenVerifier {
+  private readonly cache = new Map<string, CachedState>();
+
+  constructor(private readonly jwt: JwtService, @InjectRepository(User) private readonly users: Repository<User>) {}
+
+  async verify(token: string): Promise<AuthUser> {
+    const payload = await this.jwt.verifyAsync(token, { secret: config.jwtAccessSecret });
+    if (payload.typ !== 'access') throw new Error('tipo de token inválido');
+    const state = await this.state(payload.sub);
+    if (!state?.active || state.ver !== payload.ver) throw new Error('sessão revogada');
+    return { id: payload.sub, tenantId: payload.tid, role: state.role, name: payload.name };
+  }
+
+  invalidate(userId: string) {
+    this.cache.delete(userId);
+  }
+
+  private async state(userId: string): Promise<CachedState | null> {
+    const hit = this.cache.get(userId);
+    if (hit && Date.now() - hit.at < STATE_TTL_MS) return hit;
+    const u = await this.users.findOne({ where: { id: userId }, select: sel<User>('id', 'active', 'tokenVersion', 'role') });
+    if (!u) return null;
+    const s = { active: u.active, ver: u.tokenVersion, role: u.role, at: Date.now() };
+    this.cache.set(userId, s);
+    if (this.cache.size > 10_000) this.cache.clear();
+    return s;
+  }
+}
+
+/** Guard global: exige access token válido, exceto em rotas @Public(). */
+@Injectable()
+export class JwtAuthGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector, private readonly tokens: TokenVerifier) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()]);
+    if (isPublic) return true;
+
+    const req = ctx.switchToHttp().getRequest();
+    const header: string | undefined = req.headers.authorization;
+    if (!header?.startsWith('Bearer ')) throw new UnauthorizedException();
+    try {
+      req.user = await this.tokens.verify(header.slice(7));
+      return true;
+    } catch {
+      throw new UnauthorizedException();
+    }
+  }
+}
+
+@Injectable()
+export class RolesGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector) {}
+
+  canActivate(ctx: ExecutionContext): boolean {
+    const roles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [ctx.getHandler(), ctx.getClass()]);
+    if (!roles?.length) return true;
+    const user: AuthUser | undefined = ctx.switchToHttp().getRequest().user;
+    if (!user || !roles.includes(user.role)) throw new ForbiddenException('Sem permissão para esta ação');
+    return true;
+  }
+}

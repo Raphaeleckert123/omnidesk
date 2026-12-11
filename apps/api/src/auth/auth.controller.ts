@@ -1,0 +1,111 @@
+import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import type { Request, Response } from 'express';
+import { ClientIp, CurrentUser, Public } from '../common/decorators.js';
+import type { AuthUser } from '../common/types.js';
+import { config } from '../config.js';
+import { ChangePasswordDto, LoginDto, SignupDto, TotpCodeDto, VerifyMfaDto } from './auth.dto.js';
+import { AuthService, type IssuedSession } from './auth.service.js';
+
+const REFRESH_COOKIE = 'omni_rt';
+
+@Controller('auth')
+export class AuthController {
+  constructor(private readonly auth: AuthService) {}
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('signup')
+  async signup(@Body() dto: SignupDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.respond(res, await this.auth.signup(dto, this.meta(req)));
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(200)
+  @Post('login')
+  async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const result = await this.auth.login(dto.email, dto.password, this.meta(req));
+    if ('mfaRequired' in result) return result;
+    return this.respond(res, result);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(200)
+  @Post('2fa/verify')
+  async verifyMfa(@Body() dto: VerifyMfaDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.respond(res, await this.auth.verifyMfa(dto.mfaToken, dto.code, this.meta(req)));
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @HttpCode(200)
+  @Post('refresh')
+  async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    try {
+      return this.respond(res, await this.auth.refresh(req.cookies?.[REFRESH_COOKIE], this.meta(req)));
+    } catch (err) {
+      res.clearCookie(REFRESH_COOKIE, { path: '/api/auth' });
+      throw err;
+    }
+  }
+
+  @Public()
+  @HttpCode(204)
+  @Post('logout')
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    await this.auth.logout(req.cookies?.[REFRESH_COOKIE]);
+    res.clearCookie(REFRESH_COOKIE, { path: '/api/auth' });
+  }
+
+  @Get('me')
+  me(@CurrentUser() user: AuthUser) {
+    return this.auth.me(user);
+  }
+
+  @HttpCode(204)
+  @Post('password')
+  changePassword(@CurrentUser() user: AuthUser, @Body() dto: ChangePasswordDto, @ClientIp() ip: string) {
+    return this.auth.changePassword(user, dto.currentPassword, dto.newPassword, ip);
+  }
+
+  @Post('2fa/setup')
+  setup2fa(@CurrentUser() user: AuthUser) {
+    return this.auth.startTotpSetup(user);
+  }
+
+  @HttpCode(204)
+  @Post('2fa/enable')
+  enable2fa(@CurrentUser() user: AuthUser, @Body() dto: TotpCodeDto, @ClientIp() ip: string) {
+    return this.auth.confirmTotp(user, dto.code, ip);
+  }
+
+  @HttpCode(204)
+  @Post('2fa/disable')
+  disable2fa(@CurrentUser() user: AuthUser, @Body() dto: TotpCodeDto, @ClientIp() ip: string) {
+    return this.auth.disableTotp(user, dto.code, ip);
+  }
+
+  @Public()
+  @Get('config')
+  publicConfig() {
+    return { allowSignup: config.allowSignup };
+  }
+
+  private meta(req: Request) {
+    return { ip: req.ip, userAgent: req.headers['user-agent'] };
+  }
+
+  /** Refresh token vai em cookie httpOnly (inacessível ao JavaScript); access token vai no corpo. */
+  private respond(res: Response, session: IssuedSession) {
+    res.cookie(REFRESH_COOKIE, session.refreshToken, {
+      httpOnly: true,
+      secure: config.isProd,
+      sameSite: 'strict',
+      path: '/api/auth',
+      maxAge: config.refreshTokenTtlDays * 86_400_000,
+    });
+    return { accessToken: session.accessToken, user: session.user };
+  }
+}

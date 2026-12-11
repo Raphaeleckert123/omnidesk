@@ -1,0 +1,108 @@
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useState, type FormEvent } from 'react';
+import { Badge, Button, Card, ErrorText, Field, Input, PageHeader } from '@/components/ui';
+import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { ROLE_LABEL } from '@/lib/types';
+
+export default function AccountPage() {
+  const { user } = useAuth();
+  if (!user) return null;
+  return (
+    <div className="max-w-2xl space-y-6">
+      <PageHeader title="Minha conta" description={`${user.name} · ${user.email} · ${ROLE_LABEL[user.role]}`} />
+      <TwoFactorCard />
+      <PasswordCard />
+    </div>
+  );
+}
+
+function TwoFactorCard() {
+  const { user, reload } = useAuth();
+  const [setup, setSetup] = useState<{ qrCode: string; secret: string } | null>(null);
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+
+  async function start() {
+    setError('');
+    try { setSetup(await api.post('/auth/2fa/setup')); } catch (e) { setError((e as Error).message); }
+  }
+  async function confirmCode(path: 'enable' | 'disable') {
+    setError('');
+    try {
+      await api.post(`/auth/2fa/${path}`, { code });
+      setSetup(null);
+      setCode('');
+      await reload();
+    } catch (e) { setError((e as Error).message); }
+  }
+
+  return (
+    <Card className="space-y-4 p-5">
+      <div className="flex items-center justify-between">
+        <h2 className="font-semibold">Verificação em duas etapas (2FA)</h2>
+        {user?.totpEnabled ? <Badge color="green">Ativa</Badge> : <Badge color="yellow">Desativada</Badge>}
+      </div>
+      <p className="text-sm text-slate-600">
+        Protege sua conta exigindo um código do aplicativo autenticador (Google Authenticator, Microsoft Authenticator, Authy...) a cada login.
+      </p>
+      {!user?.totpEnabled && !setup && <Button onClick={start}>Ativar 2FA</Button>}
+      {setup && (
+        <div className="space-y-3">
+          <p className="text-sm">1. Escaneie o QR Code no aplicativo autenticador:</p>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={setup.qrCode} alt="QR Code para configurar o 2FA" className="h-44 w-44 rounded border border-slate-200" />
+          <p className="text-xs text-slate-500">Ou digite a chave manualmente: <code className="rounded bg-slate-100 px-1">{setup.secret}</code></p>
+          <p className="text-sm">2. Digite o código gerado:</p>
+          <div className="flex gap-2">
+            <Input className="max-w-40" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
+            <Button onClick={() => confirmCode('enable')} disabled={code.length !== 6}>Confirmar</Button>
+          </div>
+        </div>
+      )}
+      {user?.totpEnabled && (
+        <div className="flex gap-2">
+          <Input className="max-w-52" placeholder="Código atual para desativar" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
+          <Button variant="danger" onClick={() => confirmCode('disable')} disabled={code.length !== 6}>Desativar 2FA</Button>
+        </div>
+      )}
+      <ErrorText>{error}</ErrorText>
+    </Card>
+  );
+}
+
+function PasswordCard() {
+  const { logout } = useAuth();
+  const router = useRouter();
+  const [form, setForm] = useState({ currentPassword: '', newPassword: '', confirm: '' });
+  const [error, setError] = useState('');
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    if (form.newPassword !== form.confirm) { setError('As senhas não conferem'); return; }
+    try {
+      await api.post('/auth/password', { currentPassword: form.currentPassword, newPassword: form.newPassword });
+      alert('Senha alterada. Por segurança, todas as sessões foram encerradas. Entre novamente.');
+      await logout();
+      router.replace('/login');
+    } catch (err) { setError((err as Error).message); }
+  }
+
+  return (
+    <Card className="p-5">
+      <h2 className="mb-4 font-semibold">Alterar senha</h2>
+      <form onSubmit={submit} className="space-y-3">
+        <Field label="Senha atual"><Input type="password" autoComplete="current-password" required value={form.currentPassword} onChange={(e) => setForm({ ...form, currentPassword: e.target.value })} /></Field>
+        <Field label="Nova senha" hint="Mínimo de 10 caracteres, com maiúscula, minúscula e número.">
+          <Input type="password" autoComplete="new-password" required value={form.newPassword} onChange={(e) => setForm({ ...form, newPassword: e.target.value })} />
+        </Field>
+        <Field label="Confirmar nova senha"><Input type="password" autoComplete="new-password" required value={form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.value })} /></Field>
+        <ErrorText>{error}</ErrorText>
+        <Button type="submit">Alterar senha</Button>
+      </form>
+    </Card>
+  );
+}

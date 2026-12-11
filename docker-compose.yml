@@ -1,0 +1,63 @@
+# Sobe o OmniDesk completo: banco, Redis, API e painel.
+#   1. cp .env.example .env   e preencha os segredos
+#   2. docker compose up -d --build
+#   3. docker compose exec api node dist/seed.js   (opcional: dados de demonstração)
+# Painel: http://localhost:3000   API: http://localhost:3001
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: omni
+      POSTGRES_USER: omni
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U omni"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: ./apps/api
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgres://omni:${POSTGRES_PASSWORD}@postgres:5432/omni
+      REDIS_URL: redis://redis:6379
+      DB_SYNC: "false"
+      CORS_ORIGINS: ${PANEL_URL:-http://localhost:3000}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:3001}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?defina JWT_ACCESS_SECRET no .env}
+      WEBCHAT_JWT_SECRET: ${WEBCHAT_JWT_SECRET:?defina WEBCHAT_JWT_SECRET no .env}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?defina DATA_ENCRYPTION_KEY no .env}
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
+    ports: ["3001:3001"]
+
+  web:
+    build:
+      context: ./apps/web
+      args:
+        API_INTERNAL_URL: http://api:3001
+        NEXT_PUBLIC_WS_URL: ${PUBLIC_API_URL:-http://localhost:3001}
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["3000:3000"]
+
+volumes:
+  pgdata:
+  redisdata:

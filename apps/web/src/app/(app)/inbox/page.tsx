@@ -1,0 +1,448 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Avatar, Badge, Button, cx, ErrorText, Field, Input, Modal, Select, Textarea } from '@/components/ui';
+import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { clock, dateTime, timeAgo } from '@/lib/format';
+import { useSocketEvent } from '@/lib/socket';
+import { isSupervisor, STATUS_LABEL, type ConversationView, type Department, type Message, type QuickReply, type UserRow } from '@/lib/types';
+
+type View = 'mine' | 'queue' | 'all' | 'closed';
+const VIEWS: { id: View; label: string; supervisorOnly?: boolean }[] = [
+  { id: 'mine', label: 'Meus' },
+  { id: 'queue', label: 'Fila' },
+  { id: 'all', label: 'Todos', supervisorOnly: true },
+  { id: 'closed', label: 'Finalizados' },
+];
+
+const STATUS_COLOR = { bot: 'purple', queued: 'yellow', open: 'green', closed: 'gray' } as const;
+
+/** Bipe curto para avisar de novo atendimento (sem arquivo de áudio). */
+function beep() {
+  try {
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.25);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.25);
+  } catch { /* navegador sem áudio */ }
+}
+
+export default function InboxPage() {
+  const { user } = useAuth();
+  const sup = isSupervisor(user?.role);
+  const [view, setView] = useState<View>('mine');
+  const [search, setSearch] = useState('');
+  const [lists, setLists] = useState<Record<View, ConversationView[]>>({ mine: [], queue: [], all: [], closed: [] });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mineIds = useRef<Set<string>>(new Set());
+  const loadedOnce = useRef(false);
+
+  const load = useCallback(async () => {
+    const views: View[] = ['mine', 'queue', ...(sup ? (['all'] as View[]) : []), 'closed'];
+    const q = search.trim() ? `&search=${encodeURIComponent(search.trim())}` : '';
+    const results = await Promise.all(views.map((v) => api.get<ConversationView[]>(`/conversations?view=${v}${q}`).catch(() => [])));
+    const next = { mine: [], queue: [], all: [], closed: [] } as Record<View, ConversationView[]>;
+    views.forEach((v, i) => { next[v] = results[i]!; });
+
+    // Avisa com um bipe quando uma conversa nova cai em "Meus" (exceto no primeiro carregamento).
+    if (loadedOnce.current && next.mine.some((c) => !mineIds.current.has(c.id))) beep();
+    loadedOnce.current = true;
+    mineIds.current = new Set(next.mine.map((c) => c.id));
+    setLists(next);
+  }, [search, sup]);
+
+  const scheduleReload = useCallback(() => {
+    if (reloadTimer.current) clearTimeout(reloadTimer.current);
+    reloadTimer.current = setTimeout(() => { void load(); }, 250);
+  }, [load]);
+
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { document.title = lists.mine.length ? `(${lists.mine.length}) OmniDesk` : 'OmniDesk'; }, [lists.mine.length]);
+
+  useSocketEvent('conversation', scheduleReload);
+  useSocketEvent('message', scheduleReload);
+  useSocketEvent('connect', scheduleReload);
+
+  const onGone = useCallback(() => { setSelectedId(null); scheduleReload(); }, [scheduleReload]);
+  const current = lists[view];
+  const counts = { mine: lists.mine.length, queue: lists.queue.length, all: lists.all.length, closed: 0 };
+
+  return (
+    <div className="flex h-full">
+      {/* Lista de conversas */}
+      <section className="flex w-80 shrink-0 flex-col border-r border-slate-200 bg-white">
+        <div className="space-y-3 border-b border-slate-200 p-3">
+          <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
+            {VIEWS.filter((v) => !v.supervisorOnly || sup).map((v) => (
+              <button key={v.id} onClick={() => setView(v.id)}
+                className={cx('flex-1 rounded-md px-2 py-1.5 text-xs font-medium', view === v.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700')}>
+                {v.label}
+                {v.id !== 'closed' && counts[v.id] > 0 && (
+                  <span className={cx('ml-1 rounded-full px-1.5 text-[10px]', v.id === 'queue' ? 'bg-amber-200 text-amber-900' : 'bg-brand-100 text-brand-700')}>{counts[v.id]}</span>
+                )}
+              </button>
+            ))}
+          </div>
+          <Input placeholder="Buscar por nome, e-mail ou telefone" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <ul className="flex-1 overflow-y-auto">
+          {current.length === 0 && <li className="p-6 text-center text-sm text-slate-400">Nenhuma conversa aqui.</li>}
+          {current.map((c) => (
+            <li key={c.id}>
+              <button onClick={() => setSelectedId(c.id)}
+                className={cx('flex w-full gap-3 border-b border-slate-100 px-3 py-3 text-left hover:bg-slate-50', selectedId === c.id && 'bg-brand-50 hover:bg-brand-50')}>
+                <Avatar name={c.contact.name} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="truncate text-sm font-medium">{c.contact.name}</span>
+                    <span className="shrink-0 text-xs text-slate-400">{timeAgo(view === 'queue' ? c.queuedAt : c.lastMessageAt)}</span>
+                  </div>
+                  <p className="truncate text-xs text-slate-500">{c.lastMessagePreview ?? '—'}</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-1">
+                    <Badge color="blue">{c.channel.type === 'whatsapp' ? 'WhatsApp' : 'Webchat'}</Badge>
+                    {c.department && <Badge>{c.department.name}</Badge>}
+                    {(view === 'all' || view === 'closed') && c.assignedUser && <Badge color="green">{c.assignedUser.name.split(' ')[0]}</Badge>}
+                    {view === 'all' && c.status !== 'open' && <Badge color={STATUS_COLOR[c.status]}>{STATUS_LABEL[c.status]}</Badge>}
+                  </div>
+                </div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {selectedId ? (
+        <ConversationPanel key={selectedId} id={selectedId} onChanged={scheduleReload} onGone={onGone} />
+      ) : (
+        <div className="flex flex-1 items-center justify-center text-sm text-slate-400">Selecione uma conversa</div>
+      )}
+    </div>
+  );
+}
+
+function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged(): void; onGone(): void }) {
+  const { user } = useAuth();
+  const sup = isSupervisor(user?.role);
+  const [conv, setConv] = useState<ConversationView | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [error, setError] = useState('');
+  const [transferOpen, setTransferOpen] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const [c, m] = await Promise.all([api.get<ConversationView>(`/conversations/${id}`), api.get<Message[]>(`/conversations/${id}/messages`)]);
+      setConv(c);
+      setMessages(m);
+    } catch {
+      onGone(); // perdeu acesso (ex.: transferida para outra pessoa)
+    }
+  }, [id, onGone]);
+
+  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
+
+  useSocketEvent<{ conversationId: string; message: Message }>('message', useCallback(({ conversationId, message }) => {
+    if (conversationId !== id) return;
+    setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
+  }, [id]));
+
+  useSocketEvent<ConversationView & { removed?: boolean }>('conversation', useCallback((c) => {
+    if (c.id !== id) return;
+    if (c.removed) onGone();
+    else setConv(c);
+  }, [id, onGone]));
+
+  useSocketEvent<{ conversationId: string; messageId: string; deliveryStatus: string }>('message_status', useCallback((s) => {
+    if (s.conversationId !== id) return;
+    setMessages((prev) => prev.map((m) => (m.id === s.messageId ? { ...m, deliveryStatus: s.deliveryStatus } : m)));
+  }, [id]));
+
+  if (!conv) return <div className="flex flex-1 items-center justify-center text-sm text-slate-400">Carregando...</div>;
+
+  const mine = conv.assignedUser?.id === user?.id;
+  const canAccept = conv.status === 'queued' || conv.status === 'bot' || (conv.status === 'open' && !mine && sup);
+  const canManage = conv.status !== 'closed' && (mine || sup);
+
+  async function act(fn: () => Promise<unknown>) {
+    setError('');
+    try {
+      await fn();
+      await reload();
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  return (
+    <>
+      <section className="flex min-w-0 flex-1 flex-col bg-slate-50">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="truncate font-semibold">{conv.contact.name}</h2>
+              <Badge color={STATUS_COLOR[conv.status]}>{STATUS_LABEL[conv.status]}</Badge>
+            </div>
+            <p className="text-xs text-slate-500">
+              Protocolo {conv.protocol} · {conv.department?.name ?? 'Sem setor'}
+              {conv.assignedUser && ` · ${conv.assignedUser.name}`}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            {canAccept && <Button onClick={() => act(() => api.post(`/conversations/${id}/accept`))}>{conv.status === 'open' ? 'Assumir' : 'Atender'}</Button>}
+            {canManage && <Button variant="secondary" onClick={() => setTransferOpen(true)}>Transferir</Button>}
+            {canManage && (
+              <Button variant="secondary" onClick={() => confirm('Finalizar este atendimento?') && act(() => api.post(`/conversations/${id}/close`))}>
+                Finalizar
+              </Button>
+            )}
+          </div>
+        </header>
+        {error && <div className="px-5 pt-3"><ErrorText>{error}</ErrorText></div>}
+
+        <div className="flex-1 space-y-2 overflow-y-auto px-5 py-4">
+          {messages.map((m) => <Bubble key={m.id} m={m} />)}
+          <div ref={bottomRef} />
+        </div>
+
+        <Composer conversationId={id} canReply={mine && conv.status === 'open'} closed={conv.status === 'closed'} />
+      </section>
+
+      <ContactPanel conv={conv} onSaved={setConv} />
+
+      {transferOpen && (
+        <TransferModal conv={conv} onClose={() => setTransferOpen(false)}
+          onDone={() => { setTransferOpen(false); void reload(); onChanged(); }} />
+      )}
+    </>
+  );
+}
+
+function Bubble({ m }: { m: Message }) {
+  if (m.senderType === 'system') {
+    return (
+      <div className="flex justify-center">
+        <span className="max-w-[80%] whitespace-pre-wrap rounded-full bg-slate-200 px-3 py-1 text-center text-xs text-slate-600">{m.body} · {clock(m.createdAt)}</span>
+      </div>
+    );
+  }
+  const fromContact = m.senderType === 'contact';
+  const note = m.internal;
+  return (
+    <div className={cx('flex', fromContact ? 'justify-start' : 'justify-end')}>
+      <div className={cx(
+        'max-w-[70%] rounded-2xl px-3.5 py-2 text-sm shadow-sm',
+        fromContact && 'rounded-bl-sm bg-white text-slate-900',
+        !fromContact && !note && m.senderType === 'agent' && 'rounded-br-sm bg-brand-600 text-white',
+        m.senderType === 'bot' && 'rounded-br-sm bg-violet-100 text-violet-950',
+        note && 'rounded-br-sm border border-amber-300 bg-amber-50 text-amber-950',
+      )}>
+        {(note || m.senderType === 'bot' || m.senderType === 'agent') && (
+          <div className="mb-0.5 text-[11px] font-semibold opacity-75">
+            {note ? `Nota interna · ${m.senderName ?? ''}` : m.senderType === 'bot' ? 'Robô' : m.senderName}
+          </div>
+        )}
+        <div className="whitespace-pre-wrap break-words">{m.body}</div>
+        <div className="mt-0.5 text-right text-[10px] opacity-60">
+          {clock(m.createdAt)}
+          {m.deliveryStatus === 'failed' && <span className="ml-1 font-semibold text-red-300">· falha no envio</span>}
+          {m.deliveryStatus === 'read' && ' · lida'}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Composer({ conversationId, canReply, closed }: { conversationId: string; canReply: boolean; closed: boolean }) {
+  const [text, setText] = useState('');
+  const [internal, setInternal] = useState(!canReply);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const [replies, setReplies] = useState<QuickReply[]>([]);
+
+  useEffect(() => { api.get<QuickReply[]>('/quick-replies').then(setReplies).catch(() => {}); }, []);
+  useEffect(() => { if (!canReply) setInternal(true); }, [canReply]);
+
+  const slash = text.startsWith('/') && !text.includes(' ') ? text.slice(1).toLowerCase() : null;
+  const suggestions = useMemo(() => (slash === null ? [] : replies.filter((r) => r.shortcut.startsWith(slash)).slice(0, 6)), [slash, replies]);
+
+  if (closed) return <div className="border-t border-slate-200 bg-white px-5 py-4 text-center text-sm text-slate-500">Atendimento finalizado.</div>;
+
+  async function send() {
+    const body = text.trim();
+    if (!body || sending) return;
+    setSending(true);
+    setError('');
+    try {
+      await api.post(`/conversations/${conversationId}/messages`, { body, internal });
+      setText('');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <div className="relative border-t border-slate-200 bg-white p-3">
+      {suggestions.length > 0 && (
+        <ul className="absolute bottom-full left-3 mb-1 w-96 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+          {suggestions.map((r) => (
+            <li key={r.id}>
+              <button className="block w-full px-3 py-2 text-left hover:bg-slate-50" onClick={() => setText(r.body)}>
+                <span className="text-xs font-semibold text-brand-600">/{r.shortcut}</span>
+                <span className="block truncate text-sm text-slate-600">{r.body}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <div className="mb-2"><ErrorText>{error}</ErrorText></div>}
+      <div className={cx('rounded-xl border', internal ? 'border-amber-300 bg-amber-50' : 'border-slate-300')}>
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              if (suggestions.length === 1 && slash !== null) setText(suggestions[0]!.body);
+              else void send();
+            }
+          }}
+          rows={3}
+          maxLength={4000}
+          placeholder={internal ? 'Nota interna (o cliente não vê)...' : 'Digite sua mensagem... ( / para respostas rápidas, Shift+Enter para nova linha)'}
+          className="block w-full resize-none bg-transparent px-3 py-2 text-sm outline-none"
+        />
+        <div className="flex items-center justify-between px-3 pb-2">
+          <label className={cx('flex items-center gap-2 text-xs', canReply ? 'text-slate-600' : 'text-slate-400')}>
+            <input type="checkbox" checked={internal} disabled={!canReply} onChange={(e) => setInternal(e.target.checked)} />
+            Nota interna
+            {!canReply && <span>(assuma o atendimento para responder ao cliente)</span>}
+          </label>
+          <Button onClick={send} disabled={sending || !text.trim()} className="px-4 py-1.5">Enviar</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ContactPanel({ conv, onSaved }: { conv: ConversationView; onSaved(c: ConversationView): void }) {
+  const [form, setForm] = useState({ name: conv.contact.name, email: conv.contact.email ?? '', phone: conv.contact.phone ?? '' });
+  const [history, setHistory] = useState<ConversationView[]>([]);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => { setForm({ name: conv.contact.name, email: conv.contact.email ?? '', phone: conv.contact.phone ?? '' }); }, [conv.contact]);
+  useEffect(() => { api.get<ConversationView[]>(`/conversations/${conv.id}/history`).then(setHistory).catch(() => {}); }, [conv.id]);
+
+  async function save() {
+    setError('');
+    try {
+      onSaved(await api.patch<ConversationView>(`/conversations/${conv.id}/contact`, form));
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  return (
+    <aside className="hidden w-72 shrink-0 space-y-5 overflow-y-auto border-l border-slate-200 bg-white p-4 xl:block">
+      <div className="flex flex-col items-center gap-2 text-center">
+        <Avatar name={conv.contact.name} className="h-14 w-14 text-lg" />
+        <div className="font-medium">{conv.contact.name}</div>
+        <Badge color="blue">{conv.channel.name}</Badge>
+      </div>
+      <div className="space-y-3">
+        <Field label="Nome"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+        <Field label="E-mail"><Input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
+        <Field label="Telefone"><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
+        <ErrorText>{error}</ErrorText>
+        <Button variant="secondary" className="w-full" onClick={save}>{saved ? 'Salvo ✓' : 'Salvar contato'}</Button>
+      </div>
+      <div className="space-y-1 text-xs text-slate-500">
+        <div>Aberto em: {dateTime(conv.createdAt)}</div>
+        {conv.assignedAt && <div>Atribuído em: {dateTime(conv.assignedAt)}</div>}
+        {conv.closedAt && <div>Finalizado em: {dateTime(conv.closedAt)}</div>}
+      </div>
+      <div>
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Atendimentos anteriores</h3>
+        {history.length === 0 && <p className="text-sm text-slate-400">Nenhum.</p>}
+        <ul className="space-y-2">
+          {history.map((h) => (
+            <li key={h.id} className="rounded-lg border border-slate-200 p-2 text-xs">
+              <div className="font-medium">#{h.protocol}</div>
+              <div className="text-slate-500">{dateTime(h.createdAt)} · {h.department?.name ?? '—'}</div>
+              <div className="text-slate-500">{STATUS_LABEL[h.status]}{h.assignedUser ? ` · ${h.assignedUser.name}` : ''}</div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </aside>
+  );
+}
+
+function TransferModal({ conv, onClose, onDone }: { conv: ConversationView; onClose(): void; onDone(): void }) {
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [users, setUsers] = useState<UserRow[]>([]);
+  const [departmentId, setDepartmentId] = useState(conv.department?.id ?? '');
+  const [userId, setUserId] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api.get<Department[]>('/departments').then(setDepartments).catch(() => {});
+    api.get<UserRow[]>('/users').then(setUsers).catch(() => {});
+  }, []);
+
+  const eligible = users.filter((u) => (u.active ?? true) && (!departmentId || u.departmentIds.includes(departmentId)) && u.id !== conv.assignedUser?.id);
+
+  async function submit() {
+    setBusy(true);
+    setError('');
+    try {
+      await api.post(`/conversations/${conv.id}/transfer`, {
+        ...(departmentId ? { departmentId } : {}), ...(userId ? { userId } : {}), ...(note.trim() ? { note: note.trim() } : {}),
+      });
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open title="Transferir atendimento" onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button onClick={submit} disabled={busy || (!departmentId && !userId)}>Transferir</Button></>}>
+      <Field label="Setor">
+        <Select value={departmentId} onChange={(e) => { setDepartmentId(e.target.value); setUserId(''); }}>
+          <option value="">Manter setor atual</option>
+          {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </Select>
+      </Field>
+      <Field label="Atendente" hint="Deixe em branco para enviar à fila do setor (distribuição automática).">
+        <Select value={userId} onChange={(e) => setUserId(e.target.value)}>
+          <option value="">Fila do setor</option>
+          {eligible.map((u) => (
+            <option key={u.id} value={u.id}>{u.name} {u.online ? (u.agentStatus === 'available' ? '· disponível' : '· em pausa') : '· offline'}</option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="Observação para a equipe (opcional)">
+        <Textarea rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+      </Field>
+      <ErrorText>{error}</ErrorText>
+    </Modal>
+  );
+}
