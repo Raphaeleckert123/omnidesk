@@ -2,6 +2,9 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { AiController } from './ai/ai.controller.js';
+import { AiService } from './ai/ai.service.js';
+import { KnowledgeService } from './ai/knowledge.service.js';
 import { AuditController } from './audit/audit.controller.js';
 import { AuditService } from './audit/audit.service.js';
 import { AuthController } from './auth/auth.controller.js';
@@ -43,7 +46,7 @@ import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
   controllers: [
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, DashboardController, AuditController, WebchatController, WhatsAppController,
-    FlowsController, SettingsController, MediaController,
+    FlowsController, SettingsController, MediaController, AiController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
@@ -51,7 +54,7 @@ import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
     { provide: APP_GUARD, useClass: RolesGuard },
     TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
-    FlowEngine, MediaService,
+    FlowEngine, MediaService, AiService, KnowledgeService,
   ],
 })
 export class AppModule {}

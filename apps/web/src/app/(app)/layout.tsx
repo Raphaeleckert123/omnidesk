@@ -22,6 +22,8 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     { href: '/admin/channels', label: 'Canais', roles: ['admin'] },
     { href: '/admin/flows', label: 'Fluxos (chatbot/URA)', roles: ['admin'] },
     { href: '/admin/business-hours', label: 'Horário de atendimento', roles: ['admin'] },
+    { href: '/admin/ai', label: 'Inteligência artificial', roles: ['admin'] },
+    { href: '/admin/knowledge', label: 'Base de conhecimento', roles: ['admin', 'supervisor'] },
     { href: '/admin/quick-replies', label: 'Respostas rápidas', roles: ['admin', 'supervisor'] },
     { href: '/admin/audit', label: 'Auditoria', roles: ['admin'] },
   ] },

@@ -3,6 +3,7 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { Brackets, DataSource, EntityManager, LessThan, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { isSupervisor, type AuthUser } from '../common/types.js';
+import { AiService } from '../ai/ai.service.js';
 import { isOpen } from '../common/business-hours.js';
 import { Channel, Contact, Conversation, Department, Message, Tenant, User } from '../entities/index.js';
 import { FlowEngine } from '../flows/flow-engine.service.js';
@@ -39,6 +40,7 @@ export class ConversationsService {
     private readonly flows: FlowEngine,
     private readonly media: MediaService,
     private readonly whatsapp: WhatsAppClient,
+    private readonly ai: AiService,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
     @InjectRepository(Department) private readonly departments: Repository<Department>,
@@ -89,7 +91,8 @@ export class ConversationsService {
         senderType: 'contact', body: input.body, type, mediaId, senderName: contact.name, externalId: input.externalId ?? null,
       }, em);
 
-      const say = async (body: string) => pending.push({ conv: conv!, msg: await this.messaging.save(conv!, { senderType: 'bot', body }, em) });
+      const say = async (body: string, meta: Record<string, unknown> | null = null) =>
+        pending.push({ conv: conv!, msg: await this.messaging.save(conv!, { senderType: 'bot', body, meta }, em) });
 
       if (conv.status === 'bot') {
         const flowId = channel.settings?.flowId;
@@ -99,9 +102,12 @@ export class ConversationsService {
         if (flowId && (isNew || conv.botState)) {
           // Fluxo do editor visual
           const result = isNew
-            ? await this.flows.start(em, conv, contact, flowId, protocol)
+            ? await this.flows.start(em, conv, contact, flowId, protocol, input.body || null)
             : await this.flows.resume(em, conv, contact, input.body, protocol);
-          for (const text of result.messages) if (text.trim()) await say(text);
+          for (const out of result.messages) {
+            const text = typeof out === 'string' ? out : out.text;
+            if (text.trim()) await say(text, typeof out === 'string' ? null : out.meta);
+          }
           if (result.contactPatch && Object.keys(result.contactPatch).length) await em.update(Contact, contact.id, result.contactPatch);
           await em.update(Conversation, conv.id, { botState: result.state });
           decision = result;
@@ -143,8 +149,14 @@ export class ConversationsService {
     }
     for (const p of pending) await this.messaging.publish(p.conv, p.msg);
     await this.messaging.emitConversation(conv.id);
-    if (closed) this.realtime.toVisitor(contact.id, 'conversation_closed', { id: conv.id });
-    if (routeDept) await this.routing.routeDepartment(channel.tenantId, routeDept);
+    if (closed) {
+      this.realtime.toVisitor(contact.id, 'conversation_closed', { id: conv.id });
+      this.ai.analyzeInBackground(conv.id, 'summary');
+    }
+    if (routeDept) {
+      await this.routing.routeDepartment(channel.tenantId, routeDept);
+      this.ai.analyzeInBackground(conv.id, 'classify'); // assunto, sentimento e urgência para quem vai atender
+    }
     return inbound;
   }
 
@@ -422,6 +434,7 @@ export class ConversationsService {
     await this.messaging.emitConversation(id);
     if (conv.channelId) this.realtime.toVisitor(conv.contactId, 'conversation_closed', { id });
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'conversation.close', entity: 'conversation', entityId: id });
+    this.ai.analyzeInBackground(id, 'summary');
     if (conv.assignedUserId) await this.freeSlot(user.tenantId, conv.assignedUserId);
     return this.messaging.view(id);
   }
@@ -437,7 +450,7 @@ export class ConversationsService {
   // ================= Auxiliares =================
 
   /** Busca a conversa garantindo que o usuário pode vê-la (isolamento por empresa e por setor). */
-  private async findAccessible(user: AuthUser, id: string): Promise<Conversation> {
+  async findAccessible(user: AuthUser, id: string): Promise<Conversation> {
     const conv = await this.conversations.findOneBy({ id, tenantId: user.tenantId });
     if (!conv) throw new NotFoundException('Conversa não encontrada');
     if (isSupervisor(user) || conv.assignedUserId === user.id) return conv;

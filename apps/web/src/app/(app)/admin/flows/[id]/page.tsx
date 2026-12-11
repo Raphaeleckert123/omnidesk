@@ -352,6 +352,22 @@ function Inspector({ type, data, departments, onChange }: { type: BlockType; dat
         </>
       )}
 
+      {type === 'ai' && (
+        <>
+          {text('Mensagem de abertura (opcional)', 'text', 2, 'Enviada ao entrar no bloco. Se o cliente já fez uma pergunta, a IA responde em seguida.')}
+          {text('Instruções para esta etapa (opcional)', 'instructions', 4, 'Ex.: “Ajude apenas com dúvidas sobre pedidos e entregas.” Somam-se às instruções gerais da IA.')}
+          <Field label="Máximo de respostas da IA" hint="Ao atingir o limite, o cliente segue pela saída “Chamar atendente”.">
+            <Input type="number" min={1} max={20} value={data.maxTurns ?? 6} onChange={(e) => onChange({ maxTurns: Number(e.target.value) })} />
+          </Field>
+          {text('Mensagem ao atingir o limite (opcional)', 'limitText', 2)}
+          <p className="rounded-lg bg-fuchsia-50 p-2 text-xs text-fuchsia-900">
+            A IA responde só com o que está na <Link className="underline" href="/admin/knowledge">base de conhecimento</Link>. Quando não sabe, o cliente pede uma pessoa ou há erro,
+            segue por “Chamar atendente” (ligue a um bloco Transferir). “Resolvido” sem ligação encerra o atendimento.
+            Configure o provedor em <Link className="underline" href="/admin/ai">Inteligência artificial</Link>.
+          </p>
+        </>
+      )}
+
       {type === 'transfer' && (
         <>
           <Field label="Setor de destino">

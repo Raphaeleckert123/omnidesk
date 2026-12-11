@@ -1,5 +1,6 @@
 import type { SelectQueryBuilder } from 'typeorm';
 import type { Conversation } from '../entities/index.js';
+import type { AiInsights } from '../entities/conversation.entity.js';
 
 /** Formato de conversa enviado ao painel. */
 export interface ConversationView {
@@ -16,6 +17,7 @@ export interface ConversationView {
   lastMessageAt: Date;
   lastMessagePreview: string | null;
   lastInboundAt: Date | null;
+  aiInsights: AiInsights | null;
   createdAt: Date;
 }
 
@@ -50,6 +52,7 @@ export function toView(raw: Record<string, any>): ConversationView {
     lastMessageAt: raw.c_lastMessageAt,
     lastMessagePreview: raw.c_lastMessagePreview,
     lastInboundAt: raw.c_lastInboundAt,
+    aiInsights: raw.c_aiInsights ?? null,
     createdAt: raw.c_createdAt,
   };
 }

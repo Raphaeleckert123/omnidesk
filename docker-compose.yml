@@ -48,6 +48,10 @@ services:
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
       # Hosts internos que os blocos de integração dos fluxos podem chamar (ex.: ERP na rede local). Vazio = nenhum.
       FLOW_HTTP_ALLOWED_HOSTS: ${FLOW_HTTP_ALLOWED_HOSTS:-}
+      # Hosts internos liberados para modelo de IA local (ex.: ollama). Vazio = nenhum.
+      AI_ALLOWED_PRIVATE_HOSTS: ${AI_ALLOWED_PRIVATE_HOSTS:-}
+      # Chave do Claude do servidor (opcional; cada empresa pode cadastrar a sua no painel).
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes: [media:/app/storage]
     ports: ["3001:3001"]
 
