@@ -147,7 +147,7 @@ Com a API rodando e o seed aplicado num banco limpo:
 ```bash
 cd tests && npm install && npm test     # Fase 1: fluxo de atendimento + segurança (57 verificações)
 node fase2.test.mjs                     # Fase 2 (51 verificações)
-node fase3.test.mjs                     # Fase 3 (52 verificações)
+node fase3.test.mjs                     # Fase 3 (54 verificações)
 ```
 
 Para os testes da Fase 2, suba a API com `WHATSAPP_GRAPH_URL=http://localhost:4010 FLOW_HTTP_ALLOWED_HOSTS=localhost`:
@@ -188,6 +188,10 @@ oferece apenas templates.
 - No webchat, o visitante ainda não envia arquivos (só recebe).
 - IA: testada contra servidores falsos que imitam as APIs do Claude e da OpenAI, não contra os provedores reais.
   Faça um teste com sua chave na tela *Testar o assistente* antes de ligar o bloco *Assistente IA* em produção.
+- Servidor atrás de proxy: defina `OUTBOUND_PROXY_URL` para as integrações e a IA saírem por ele (a checagem de
+  endereços internos continua). Modelos lentos (ex.: modelo local em CPU): aumente a espera com `AI_TIMEOUT_MS`.
+- Simulação completa de um provedor de internet (base de conhecimento, ERP simulado e um teste por setor) em
+  [`simulacoes/provedor-rs`](simulacoes/provedor-rs/README.md).
 - IA: a busca na base é por palavras (busca textual do Postgres), sem embeddings; escreva artigos com as palavras que
   os clientes usam. A resposta do robô é gerada durante o processamento da mensagem (até ~45 s em provedores lentos).
 

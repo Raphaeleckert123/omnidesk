@@ -76,6 +76,7 @@ export async function setup() {
   // ---------- Fluxo ----------
   const N = (id, type, x, y, data = {}) => ({ id, type, position: { x, y }, data });
   const aiNode = (id, y, text, instructions) => N(id, 'ai', 1300, y, { text, instructions, maxTurns: 5 });
+  // Depois do Assistente IA, transferência e encerramento ficam sem texto: a própria IA já avisa o cliente.
   const nodes = [
     N('start', 'start', 0, 500),
     N('menu', 'menu', 320, 420, {
@@ -106,7 +107,7 @@ export async function setup() {
     aiNode('ia_suporte', 420, 'Certo! Me conta o que está acontecendo com a sua internet ou Wi-Fi.',
       'Ajude com internet lenta e Wi-Fi seguindo a base. Passe no máximo dois passos por vez e pergunte o resultado. ' +
       'Chame um atendente se o cliente já testou pelo cabo e a velocidade está abaixo de 80% do plano, se pedir troca de senha, ponto extra ou visita técnica.'),
-    N('tf_suporte', 'transfer', 1600, 420, { departmentId: suporte.id, text: 'Vou te passar para um técnico do Suporte. Só um instante!' }),
+    N('tf_suporte', 'transfer', 1600, 420, { departmentId: suporte.id }),
     // NOC
     N('cidade', 'question', 700, 620, { title: 'Cidade', text: 'Vou verificar se há alguma ocorrência na sua região. Em qual cidade você está?', variable: 'cidade', validation: 'text' }),
     N('api_rede', 'http', 1000, 620, { title: 'ERP: status da rede', method: 'GET', url: `${ERP}/v1/rede/status?cidade={{vars.cidade}}`, saveAs: 'rede', headers: [] }),
@@ -116,18 +117,18 @@ export async function setup() {
       'O cliente está sem internet e não há incidente conhecido na cidade dele. Use a base sobre luzes da ONU e sem internet. ' +
       'Se a luz LOS estiver vermelha, se houver cabo rompido ou vários vizinhos sem internet, chame um atendente imediatamente (a equipe de rede vai analisar o sinal). ' +
       'Se as luzes estiverem normais, oriente reiniciar e pergunte se voltou.'),
-    N('tf_noc', 'transfer', 1600, 740, { departmentId: noc.id, text: 'Vou encaminhar para a nossa equipe de rede (NOC) analisar o sinal da sua fibra. Só um instante!' }),
+    N('tf_noc', 'transfer', 1600, 740, { departmentId: noc.id }),
     // Comercial (IA)
     aiNode('ia_comercial', 920, 'Ótimo! Posso te ajudar com planos, preços e cidades atendidas. O que você gostaria de saber?',
       'Ajude com planos, preços, cidades atendidas e regras de contratação, sempre com os valores da base. ' +
       'Quando o cliente quiser contratar, consultar viabilidade de um endereço, mudar de endereço ou cancelar, chame um atendente do Comercial.'),
-    N('tf_comercial', 'transfer', 1600, 920, { departmentId: comercial.id, text: 'Vou te passar para um consultor do Comercial finalizar com você. Só um instante!' }),
+    N('tf_comercial', 'transfer', 1600, 920, { departmentId: comercial.id }),
     // Financeiro (IA)
     aiNode('ia_financeiro', 1100, 'Claro! Qual a sua dúvida sobre faturas e pagamentos?',
       'Responda dúvidas de vencimentos, formas de pagamento, atraso e bloqueio. ' +
       'Para trocar o vencimento, negociar dívida, contestar valor ou enviar comprovante, chame um atendente do Financeiro.'),
-    N('tf_financeiro', 'transfer', 1600, 1100, { departmentId: financeiro.id, text: 'Vou te passar para o Financeiro. Só um instante!' }),
-    N('fim_ia', 'end', 1900, 760, { title: 'Resolvido pela IA', text: 'Que bom que deu certo! Se precisar, é só chamar. 👋' }),
+    N('tf_financeiro', 'transfer', 1600, 1100, { departmentId: financeiro.id }),
+    N('fim_ia', 'end', 1900, 760, { title: 'Resolvido pela IA' }),
   ];
   const E = (source, sourceHandle, target) => ({ id: `${source}-${sourceHandle}`, source, sourceHandle, target });
   const edges = [

@@ -125,14 +125,24 @@ for (const c of CENARIOS) {
     if (m.meta?.ai) linhas.push(`<sub>decisão: ${m.meta.action}${m.meta.sources?.length ? ` · fontes: ${m.meta.sources.join(', ')}` : ''}${m.meta.reason ? ` · motivo: ${m.meta.reason}` : ''}</sub>`);
     linhas.push('');
   }
-  const ins = final.aiInsights;
-  if (ins) {
-    linhas.push('**Análise automática da IA (vista pela equipe):**', '');
-    if (ins.intent) linhas.push(`- Assunto: ${ins.intent} · sentimento: ${ins.sentiment ?? '—'} · urgência: ${ins.urgency ?? '—'}${ins.tags?.length ? ` · etiquetas: ${ins.tags.join(', ')}` : ''}`);
-    if (ins.summary) linhas.push(`- Resumo: ${ins.summary}`);
-    linhas.push('');
-  }
+  linhas.push(`@@ANALISE:${c.cliente}@@`);
   linhas.push('**Verificações:**', '', ...checks.map(([l, r]) => `- ${r ? '✅' : '❌'} ${l}`), '', '---', '');
+}
+
+// Classificação e resumo rodam em segundo plano: busca no final, quando já terminaram.
+await sleep(Math.max(PAUSA_IA_MS, 3000));
+for (let i = 0; i < linhas.length; i++) {
+  const m = linhas[i].match(/^@@ANALISE:(.+)@@$/);
+  if (!m) continue;
+  const ins = (await findConv(m[1])).aiInsights;
+  const out = [];
+  if (ins) {
+    out.push('**Análise automática da IA (vista pela equipe):**', '');
+    if (ins.intent) out.push(`- Assunto: ${ins.intent} · sentimento: ${ins.sentiment ?? '—'} · urgência: ${ins.urgency ?? '—'}${ins.tags?.length ? ` · etiquetas: ${ins.tags.join(', ')}` : ''}`);
+    if (ins.summary) out.push(`- Resumo: ${ins.summary}`);
+    out.push('');
+  }
+  linhas[i] = out.join('\n');
 }
 
 const usage = (await http('GET', '/api/settings/ai', null, T)).data.usage;

@@ -82,7 +82,8 @@ Se pelo cabo a velocidade ficar abaixo de 80% do plano contratado, é preciso ab
   },
   {
     title: 'Wi-Fi não alcança todos os cômodos',
-    content: `Paredes, lajes e distância enfraquecem o Wi-Fi. Opções:
+    content: `Wi-Fi fraco ou lento em alguns lugares da casa (quarto, fundos, andar de cima, garagem, pátio), mas bom perto do roteador:
+paredes, lajes e distância enfraquecem o sinal. Opções:
 - Usar a rede 2.4G nos cômodos mais distantes.
 - Reposicionar o roteador em um ponto central da casa.
 - Ponto extra de Wi-Fi (mesh): grátis no plano 1 Giga; para os outros planos custa R$ 15,00 por mês e é instalado pelo Suporte Técnico.

@@ -18,3 +18,14 @@ AI_PROVIDER=gemini AI_MODEL=gemini-2.5-flash AI_API_KEY=sua-chave node teste-set
 Outros provedores: `AI_PROVIDER=openai|anthropic|groq|...`; modelo local: `AI_PROVIDER=local AI_BASE_URL=http://localhost:11434/v1 AI_MODEL=llama3.1`
 (com `AI_ALLOWED_PRIVATE_HOSTS=localhost` na API). Planos gratuitos limitam chamadas por minuto: o teste espera
 `PAUSA_IA_MS` (padrão 7000) entre as mensagens para a IA.
+
+## Resultado da simulação
+
+`relatorio-simulacao.md` traz as 8 conversas completas, as decisões da IA, as fontes usadas, a classificação e o resumo,
+com **23/23 verificações OK**. Nessa execução as respostas da IA foram escritas pelo Claude da sessão de desenvolvimento
+por meio de `ponte-manual/` (uma API falsa compatível com a OpenAI que espera respostas em arquivos), porque não havia
+chave de API disponível. Para repetir com um provedor de verdade, use as variáveis `AI_PROVIDER`, `AI_MODEL` e `AI_API_KEY`.
+
+A simulação encontrou e ajudou a corrigir: mensagens fora de ordem quando cliente e robô escrevem na mesma transação,
+números longos (código de barras) confundidos com CNPJ na máscara de privacidade, mensagens repetidas depois do
+Assistente IA no fluxo e um artigo que a busca não encontrava por falta das palavras que os clientes usam.
