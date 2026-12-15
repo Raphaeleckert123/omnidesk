@@ -1,4 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import { encryptedText } from '../common/crypto.js';
 
 export type SenderType = 'contact' | 'agent' | 'bot' | 'system';
 export type MessageType = 'text' | 'image' | 'audio' | 'video' | 'document' | 'template';
@@ -15,7 +16,7 @@ export class Message {
   @Column({ type: 'varchar', length: 120, nullable: true }) senderName: string | null;
   @Column({ type: 'varchar', length: 10, default: 'text' }) type: MessageType;
   /** Texto da mensagem (ou legenda do anexo). */
-  @Column({ type: 'text' }) body: string;
+  @Column({ type: 'text', transformer: encryptedText }) body: string;
   @Column({ type: 'uuid', nullable: true }) mediaId: string | null;
   /** Dados extras (ex.: template do WhatsApp: nome, idioma e variáveis). */
   @Column({ type: 'jsonb', nullable: true }) meta: Record<string, any> | null;

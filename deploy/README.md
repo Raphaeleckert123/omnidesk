@@ -37,7 +37,9 @@ Preencha o `.env`. Gere cada segredo com o comando indicado ao lado dele. **Nunc
 |---|---|
 | `POSTGRES_PASSWORD` | `openssl rand -base64 24` |
 | `JWT_ACCESS_SECRET`, `WEBCHAT_JWT_SECRET` | `openssl rand -base64 48` (um diferente para cada) |
-| `DATA_ENCRYPTION_KEY` | `openssl rand -base64 32` — **guarde uma cópia fora do servidor**: sem ela, as chaves salvas no banco ficam ilegíveis |
+| `DATA_ENCRYPTION_KEY` | `openssl rand -base64 32` — cifra mensagens, anexos e segredos. **Guarde uma cópia fora do servidor** (cofre de senhas): sem ela, nem você lê os dados, nem os backups |
+| `REDIS_PASSWORD` | `openssl rand -hex 24` |
+| `BACKUP_AGE_RECIPIENT` | chave **pública** `age1...` para cifrar os backups (seção 5). Recomendado |
 | `DOMAIN` | `atendimento.suaempresa.com.br` |
 | `ACME_EMAIL` | seu e-mail (avisos do certificado) |
 | `ALLOW_SIGNUP` | deixe `false` (você cria os usuários pelo painel) |
@@ -89,14 +91,56 @@ O bloqueio é feito **duas vezes**: no Caddy e dentro da API. Se um dos dois for
 ## 5. Backup
 
 - O serviço `backup` faz, todo dia às `BACKUP_HOUR` horas, um dump do banco e um `.tar.gz` dos anexos em `./backups`, guardando `BACKUP_KEEP_DAYS` dias.
+- **Backups cifrados** (recomendado). No **seu computador**, não no servidor:
+  ```sh
+  age-keygen -o omnidesk-backup.key      # mostra "Public key: age1..."
+  ```
+  Coloque a chave pública em `BACKUP_AGE_RECIPIENT` no `.env` do servidor e guarde o arquivo `omnidesk-backup.key`
+  com você (cofre de senhas + uma cópia offline). Os backups passam a sair como `.dump.age` e `.tar.gz.age`: quem
+  copiar a pasta de backups, ou o servidor inteiro, não consegue abri-los. Pode mandá-los para qualquer nuvem.
 - Backup manual agora: `omni exec backup sh /backup.sh now`
 - **Copie a pasta `backups/` para fora do servidor** (outro servidor, Google Drive com `rclone`, S3...). Backup que fica só no mesmo disco não protege contra perda do servidor.
 - **Teste a restauração** pelo menos uma vez:
   ```sh
   sh deploy/restore.sh backups/omni_AAAA-MM-DD_HHMM.dump backups/media_AAAA-MM-DD_HHMM.tar.gz
+  # cifrados: leve a chave privada só durante a restauração e apague depois
+  AGE_KEY=/caminho/omnidesk-backup.key sh deploy/restore.sh backups/omni_...dump.age backups/media_...tar.gz.age
   ```
+- O backup também precisa da `DATA_ENCRYPTION_KEY` para ser útil: as mensagens e anexos dentro dele continuam
+  cifrados com ela. Guarde as duas chaves em lugares separados do servidor.
 
-## 6. Monitoramento
+## 6. Criptografia
+
+| Camada | O que protege | Como |
+|---|---|---|
+| Na rede (internet) | Tudo entre o navegador/WhatsApp e o servidor | HTTPS com TLS 1.2/1.3 e HTTP/3 (Caddy, certificado automático) + HSTS |
+| No banco | Texto das mensagens, prévia da última mensagem, nomes de anexos, análises da IA, estado do robô, tokens dos canais, chaves de IA, segredos do 2FA | AES-256-GCM, chave derivada da `DATA_ENCRYPTION_KEY` |
+| No disco | Arquivos de anexo (fotos, PDFs, áudios) | AES-256-GCM, chave própria derivada da mesma chave mestra |
+| Senhas | Senhas dos usuários e tokens de sessão | Hash (Argon2 / SHA-256), não dá para reverter |
+| Redis | Sessões, bloqueios de login | Senha obrigatória, só na rede interna do Docker |
+| Backups | Dump do banco e anexos | `age` com chave pública; a privada não fica no servidor |
+| Disco inteiro | Todo o resto (logs, cache, swap) | **LUKS** — recomendado, ver abaixo |
+
+**O que fica em claro de propósito:** nome, telefone e e-mail dos contatos (são usados na busca e na
+distribuição), datas e números de protocolo. Fluxos e configurações também.
+
+**Limite honesto:** a chave mestra precisa estar no servidor para o sistema funcionar. Isso protege contra
+cópia do banco, dump vazado, backup roubado, disco descartado e acesso só ao Postgres. **Não** protege contra
+alguém que tenha acesso de administrador (root) ao servidor ligado: essa pessoa consegue ler a chave. Por isso
+o acesso SSH, as atualizações e quem tem a senha do servidor continuam sendo a parte mais importante.
+
+**Criptografia do disco (LUKS):** instale o Linux com "criptografar o disco" marcado (Ubuntu/Debian oferecem
+na instalação). Protege se o servidor ou o HD for roubado ou descartado. Em servidor na nuvem, ative a criptografia
+do volume no painel do provedor. Sem LUKS, quem levar o disco ainda não lê mensagens nem anexos, mas lê o `.env`.
+
+**Trocar a chave mestra:** hoje não há rotação automática. Se a `DATA_ENCRYPTION_KEY` vazar, restaure um backup
+num servidor novo, troque as senhas e tokens dos canais e gere novas chaves de IA. A rotação automática fica
+como melhoria futura.
+
+**Dados que já existiam:** ao atualizar, a migração cifra sozinha as mensagens, prévias e anexos antigos (faça um
+backup antes). Pode demorar alguns minutos em bases grandes.
+
+## 7. Monitoramento
 
 - Docker reinicia sozinho qualquer serviço que cair (`restart: unless-stopped`) e confere a API a cada 30 s.
 - `GET /api/health` responde `200 {"status":"ok"}` se banco e Redis estiverem de pé, e `503` se não.
@@ -109,7 +153,7 @@ O bloqueio é feito **duas vezes**: no Caddy e dentro da API. Se um dos dois for
   Ele fica acessível só pelo túnel SSH, não pela internet.
 - Alternativa sem instalar nada: um monitor gratuito externo (UptimeRobot, Better Stack) apontando para o mesmo endereço.
 
-## 7. Atualizar
+## 8. Atualizar
 
 ```sh
 git pull

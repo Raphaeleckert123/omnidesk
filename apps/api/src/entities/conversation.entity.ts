@@ -1,4 +1,5 @@
 import { Column, CreateDateColumn, Entity, Generated, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
+import { encryptedJson, encryptedText } from '../common/crypto.js';
 
 /** bot = no menu automático; queued = aguardando atendente; open = em atendimento; closed = finalizado. */
 /** Estado do robô enquanto a conversa está no fluxo automático. */
@@ -45,9 +46,9 @@ export class Conversation {
   @Column({ type: 'timestamptz' }) lastMessageAt: Date;
   /** Última mensagem do cliente: define a janela de 24h do WhatsApp. */
   @Column({ type: 'timestamptz', nullable: true }) lastInboundAt: Date | null;
-  @Column({ type: 'jsonb', nullable: true }) botState: BotState | null;
-  @Column({ type: 'jsonb', nullable: true }) aiInsights: AiInsights | null;
-  @Column({ type: 'varchar', length: 300, nullable: true }) lastMessagePreview: string | null;
+  @Column({ type: 'jsonb', nullable: true, transformer: encryptedJson }) botState: BotState | null;
+  @Column({ type: 'jsonb', nullable: true, transformer: encryptedJson }) aiInsights: AiInsights | null;
+  @Column({ type: 'text', nullable: true, transformer: encryptedText }) lastMessagePreview: string | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updatedAt: Date;
 }

@@ -1,4 +1,5 @@
 import type { SelectQueryBuilder } from 'typeorm';
+import { openJson, openText } from '../common/crypto.js';
 import type { Conversation } from '../entities/index.js';
 import type { AiInsights } from '../entities/conversation.entity.js';
 
@@ -50,9 +51,9 @@ export function toView(raw: Record<string, any>): ConversationView {
     assignedAt: raw.c_assignedAt,
     closedAt: raw.c_closedAt,
     lastMessageAt: raw.c_lastMessageAt,
-    lastMessagePreview: raw.c_lastMessagePreview,
+    lastMessagePreview: raw.c_lastMessagePreview == null ? null : openText(raw.c_lastMessagePreview),
     lastInboundAt: raw.c_lastInboundAt,
-    aiInsights: raw.c_aiInsights ?? null,
+    aiInsights: openJson<AiInsights>(raw.c_aiInsights),
     createdAt: raw.c_createdAt,
   };
 }
