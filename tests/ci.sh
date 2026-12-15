@@ -37,6 +37,7 @@ node fase2.test.mjs
 node fase3.test.mjs
 node cripto.test.mjs
 node backup.test.mjs
+node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON notificacoes.test.mjs
 # Painel restrito à rede da empresa / VPN
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
 fresh

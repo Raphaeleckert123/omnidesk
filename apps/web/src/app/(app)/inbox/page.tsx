@@ -5,6 +5,7 @@ import { Avatar, Badge, Button, cx, ErrorText, Field, Input, Modal, Select, Text
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { clock, dateTime, timeAgo } from '@/lib/format';
+import { markSelfAssigned, OPEN_EVENT } from '@/lib/notifications';
 import { useSocketEvent } from '@/lib/socket';
 import { isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationView, type Department, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
 
@@ -68,6 +69,15 @@ export default function InboxPage() {
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { api.get<{ id: string; type: string; name: string }[]>('/channels/active').then(setChannels).catch(() => {}); }, []);
   const hasWhatsApp = channels.some((c) => c.type === 'whatsapp');
+  // Aberto por um aviso do navegador: /inbox?c=ID, ou evento quando o atendimento já está na tela.
+  useEffect(() => {
+    const open = (id: string) => setSelectedId(id);
+    const c = new URLSearchParams(window.location.search).get('c');
+    if (c) { open(c); window.history.replaceState(null, '', '/inbox'); }
+    const onOpen = (e: Event) => { const id = (e as CustomEvent<string>).detail; if (typeof id === 'string' && id) open(id); };
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_EVENT, onOpen);
+  }, []);
   useEffect(() => { document.title = lists.mine.length ? `(${lists.mine.length}) OmniDesk` : 'OmniDesk'; }, [lists.mine.length]);
 
   useSocketEvent('conversation', scheduleReload);
@@ -212,7 +222,7 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
             </p>
           </div>
           <div className="flex gap-2">
-            {canAccept && <Button onClick={() => act(() => api.post(`/conversations/${id}/accept`))}>{conv.status === 'open' ? 'Assumir' : 'Atender'}</Button>}
+            {canAccept && <Button onClick={() => act(() => { markSelfAssigned(id); return api.post(`/conversations/${id}/accept`); })}>{conv.status === 'open' ? 'Assumir' : 'Atender'}</Button>}
             {canManage && <Button variant="secondary" onClick={() => setTransferOpen(true)}>Transferir</Button>}
             {canManage && (
               <Button variant="secondary" onClick={() => confirm('Finalizar este atendimento?') && act(() => api.post(`/conversations/${id}/close`))}>

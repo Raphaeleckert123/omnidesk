@@ -15,6 +15,7 @@ WhatsApp Cloud API, editor visual de fluxos (chatbot/URA), mídias e painel em t
 | **Menu automático (URA de texto)** | Saudação configurável e menu numerado para o cliente escolher o setor. Opção inválida é tratada. |
 | **Fila e distribuição** | Conversas entram na fila do setor e vão para quem está online, disponível e com vaga. Quando alguém fica livre, puxa a próxima. Seguro com várias instâncias da API (trava no banco). |
 | **Painel do atendente** | Abas Meus / Fila / Todos / Finalizados, busca, chat em tempo real, notas internas, respostas rápidas com `/atalho`, transferência para setor ou pessoa (com observação), finalizar, dados do contato e histórico de atendimentos anteriores. Aviso sonoro de nova conversa. |
+| **Avisos no navegador** | Notificação do sistema (mesmo com o painel minimizado ou em outra aba) quando entra conversa na fila do setor, quando uma conversa é atribuída ao atendente e quando o cliente responde. Só pede permissão quando o atendente clica em *Ativar avisos*; cada um escolhe em *Minha conta* o que quer receber e se o texto da mensagem aparece. Clicar no aviso abre a conversa. Exige HTTPS (ou localhost). |
 | **Status do atendente** | Disponível / em pausa. Só quem está disponível recebe conversas automaticamente. |
 | **Webchat** | Widget para qualquer site, com uma linha de código. Cor e nome configuráveis. Reconecta sozinho e recupera o histórico. |
 | **WhatsApp (Cloud API oficial)** | Webhook com verificação da Meta e validação da assinatura HMAC; recebimento de texto, botões e respostas de listas; envio de texto; status de entrega (enviado/entregue/lido/falhou); eventos duplicados ignorados. |
@@ -160,6 +161,7 @@ node fase2.test.mjs                     # Fase 2 (51 verificações)
 node fase3.test.mjs                     # Fase 3 (54 verificações)
 node cripto.test.mjs                    # criptografia em repouso (depois da Fase 2/3; precisa de DATABASE_URL e MEDIA_DIR)
 node backup.test.mjs                    # backup completo e restauração (depois do cripto; precisa do age, LOG_DIR e BACKUP_DIR)
+node notificacoes.test.mjs              # regras dos avisos do navegador aplicadas aos eventos reais da API
 ```
 
 Para os testes da Fase 2, suba a API com `WHATSAPP_GRAPH_URL=http://localhost:4010 FLOW_HTTP_ALLOWED_HOSTS=localhost`:

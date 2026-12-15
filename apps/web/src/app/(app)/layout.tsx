@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
+import { NotificationInvite, NotificationWatcher } from '@/components/notifications';
 import { Avatar, cx } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -76,6 +77,7 @@ function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-full">
+      <NotificationWatcher />
       <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white">
         <div className="flex items-center gap-2 px-5 py-4">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 font-bold text-white">O</div>
@@ -112,6 +114,7 @@ function Shell({ children }: { children: ReactNode }) {
             </span>
             <span className="text-xs opacity-70">alterar</span>
           </button>
+          <NotificationInvite />
           {!connected && <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">Sem conexão em tempo real. Reconectando...</div>}
           <Link href="/account" className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100">
             <Avatar name={user.name} className="h-8 w-8 text-xs" />
