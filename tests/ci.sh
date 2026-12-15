@@ -129,7 +129,11 @@ node app-android.test.mjs
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
 fresh
 node rede.test.mjs
-unset PANEL_ALLOWED_NETWORKS
+# Acesso remoto pela VPN (ex.: Tailscale) só para contas liberadas e com 2FA
+export PANEL_REMOTE_NETWORKS="100.64.0.0/10 fd7a:115c:a1e0::/48"
+fresh
+node acesso-remoto.test.mjs
+unset PANEL_ALLOWED_NETWORKS PANEL_REMOTE_NETWORKS
 # PABX virtual: a API fala com um Asterisk falso (mock-ari.mjs), que imita a interface ARI e os ramais.
 export ARI_URL=http://localhost:4020 ARI_PASSWORD="ci-ari-$(openssl rand -hex 16)"
 export VOIP_CONFIG_DIR="$(mktemp -d)" VOIP_SOUNDS_DIR="$(mktemp -d)"

@@ -8,6 +8,7 @@ import { config } from '../config.js';
 import { User } from '../entities/index.js';
 import { API_SCOPE_KEY, CAN_KEY, IS_PUBLIC, ROLES_KEY } from './decorators.js';
 import { effectivePermissions } from './permissions.js';
+import { panelZone, REMOTE_DENIED } from './network.js';
 import { ApiKeysService, looksLikeApiKey } from '../integrations/api-keys.service.js';
 import { RedisService } from './redis.service.js';
 import { AbuseGuardService } from '../security/abuse-guard.service.js';
@@ -16,7 +17,10 @@ import type { AuthUser, Role } from './types.js';
 /** Chave no Redis que marca uma sessão encerrada (logout) até o token de acesso dela expirar. */
 export const revokedSessionKey = (sid: string) => `rv:sid:${sid}`;
 
-interface CachedState { tid: string; active: boolean; ver: number; role: Role; permissions: string[]; at: number }
+interface CachedState { tid: string; active: boolean; ver: number; role: Role; permissions: string[]; remote: boolean; at: number }
+
+/** Conta sem acesso remoto tentando entrar pela VPN de acesso remoto. */
+export class RemoteAccessDenied extends Error {}
 const STATE_TTL_MS = 10_000;
 
 /**
@@ -33,13 +37,20 @@ export class TokenVerifier {
     @InjectRepository(User) private readonly users: Repository<User>,
   ) {}
 
-  async verify(token: string): Promise<AuthUser> {
+  /** `ip`: de onde vem a requisição; pela VPN de acesso remoto, a conta precisa estar liberada e com 2FA. */
+  async verify(token: string, ip: string | undefined): Promise<AuthUser> {
     const payload = await this.jwt.verifyAsync(token, { secret: config.jwtAccessSecret });
     if (payload.typ !== 'access') throw new Error('tipo de token inválido');
-    const state = await this.state(payload.sub);
+    let state = await this.state(payload.sub);
     if (!state?.active || state.ver !== payload.ver) throw new Error('sessão revogada');
     if (payload.sid && (await this.redis.client.exists(revokedSessionKey(payload.sid)))) throw new Error('sessão encerrada');
     if (state.tid !== payload.tid) throw new Error('empresa do token não confere');
+    if (panelZone(ip) === 'remote' && !state.remote) {
+      // Pode ter acabado de ativar o 2FA ou de ganhar a liberação: confere no banco antes de recusar.
+      this.invalidate(payload.sub);
+      state = await this.state(payload.sub);
+      if (!state?.remote) throw new RemoteAccessDenied(REMOTE_DENIED);
+    }
     return { id: payload.sub, tenantId: state.tid, role: state.role, permissions: state.permissions, name: payload.name, sid: payload.sid };
   }
 
@@ -50,9 +61,9 @@ export class TokenVerifier {
   private async state(userId: string): Promise<CachedState | null> {
     const hit = this.cache.get(userId);
     if (hit && Date.now() - hit.at < STATE_TTL_MS) return hit;
-    const u = await this.users.findOne({ where: { id: userId }, select: sel<User>('id', 'tenantId', 'active', 'tokenVersion', 'role', 'permissionsExtra', 'permissionsRevoked') });
+    const u = await this.users.findOne({ where: { id: userId }, select: sel<User>('id', 'tenantId', 'active', 'tokenVersion', 'role', 'permissionsExtra', 'permissionsRevoked', 'remoteAccess', 'totpEnabled') });
     if (!u) return null;
-    const s = { tid: u.tenantId, active: u.active, ver: u.tokenVersion, role: u.role, permissions: effectivePermissions(u.role, u.permissionsExtra, u.permissionsRevoked), at: Date.now() };
+    const s = { tid: u.tenantId, active: u.active, ver: u.tokenVersion, role: u.role, permissions: effectivePermissions(u.role, u.permissionsExtra, u.permissionsRevoked), remote: u.remoteAccess && u.totpEnabled, at: Date.now() };
     this.cache.set(userId, s);
     if (this.cache.size > 10_000) this.cache.clear();
     return s;
@@ -78,6 +89,8 @@ export class JwtAuthGuard implements CanActivate {
       await this.abuse.trip('stale_key', req.ip, { path: req.path });
       throw new UnauthorizedException('Chave de API inválida, revogada ou fora dos IPs permitidos');
     }
+    // A VPN de acesso remoto é para pessoas com 2FA: chave de API continua só pela rede da empresa.
+    if (key && panelZone(req.ip) === 'remote') throw new ForbiddenException('Chave de API não vale pela VPN de acesso remoto.');
     const scope = this.reflector.getAllAndOverride<string>(API_SCOPE_KEY, [ctx.getHandler(), ctx.getClass()]);
     if (scope) {
       // API pública: só chave de API (nunca o login de um usuário do painel).
@@ -91,9 +104,10 @@ export class JwtAuthGuard implements CanActivate {
     if (key) throw new UnauthorizedException('Chave de API só vale na API pública (/api/v1)');
     if (!header?.startsWith('Bearer ')) throw new UnauthorizedException();
     try {
-      req.user = await this.tokens.verify(header.slice(7));
+      req.user = await this.tokens.verify(header.slice(7), req.ip);
       return true;
-    } catch {
+    } catch (e) {
+      if (e instanceof RemoteAccessDenied) throw new ForbiddenException(e.message);
       throw new UnauthorizedException();
     }
   }

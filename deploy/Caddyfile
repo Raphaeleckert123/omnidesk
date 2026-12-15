@@ -23,9 +23,10 @@
 
 	# Todo o resto (painel, login, API interna) só para a rede da empresa e a VPN.
 	# PANEL_ALLOWED_NETWORKS: faixas separadas por espaço; "private_ranges" = redes locais.
+	# PANEL_REMOTE_NETWORKS: VPN de acesso remoto (ex.: Tailscale); a API ainda exige conta liberada e 2FA.
 	@restrito {
 		not path /api/public/* /api/webhooks/* /api/media/* /api/health /widget.js /socket.io/*
-		not remote_ip {$PANEL_ALLOWED_NETWORKS:private_ranges}
+		not remote_ip {$PANEL_ALLOWED_NETWORKS:private_ranges} {$PANEL_REMOTE_NETWORKS:}
 	}
 
 	route {

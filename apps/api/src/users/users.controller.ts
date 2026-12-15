@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
+import { remoteAccessEnabled } from '../common/network.js';
 import { PERMISSION_KEYS, PERMISSIONS } from '../common/permissions.js';
 import { isSupervisor, type AuthUser } from '../common/types.js';
 import { AgentStatusDto, CreateUserDto, UpdateUserDto } from './users.dto.js';
@@ -23,6 +24,13 @@ export class UsersController {
   @Get('permissions')
   catalog() {
     return PERMISSION_KEYS.map((key) => ({ key, label: PERMISSIONS[key].label, roles: PERMISSIONS[key].roles }));
+  }
+
+  /** O servidor tem rede de acesso remoto (VPN) configurada? A tela de usuários só mostra a opção nesse caso. */
+  @Roles('admin')
+  @Get('remote-access')
+  remoteAccess() {
+    return { enabled: remoteAccessEnabled };
   }
 
   @Patch('me/status')

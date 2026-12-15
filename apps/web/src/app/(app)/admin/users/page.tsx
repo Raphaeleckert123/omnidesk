@@ -6,8 +6,8 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { ROLE_LABEL, type Department, type Role, type PermissionInfo, type UserRow } from '@/lib/types';
 
-interface FormState { permissions: string[]; id?: string; name: string; email: string; password: string; role: Role; maxConcurrent: number; departmentIds: string[]; active: boolean }
-const EMPTY: FormState = { permissions: [], name: '', email: '', password: '', role: 'agent', maxConcurrent: 5, departmentIds: [], active: true };
+interface FormState { permissions: string[]; id?: string; name: string; email: string; password: string; role: Role; maxConcurrent: number; departmentIds: string[]; active: boolean; remoteAccess: boolean; totpEnabled: boolean }
+const EMPTY: FormState = { permissions: [], name: '', email: '', password: '', role: 'agent', maxConcurrent: 5, departmentIds: [], active: true, remoteAccess: false, totpEnabled: false };
 
 export default function UsersPage() {
   const { user: me } = useAuth();
@@ -16,6 +16,9 @@ export default function UsersPage() {
   const [form, setForm] = useState<FormState | null>(null);
   const [error, setError] = useState('');
   const [catalog, setCatalog] = useState<PermissionInfo[]>([]);
+  // A opção de acesso remoto só aparece se o servidor tiver a VPN configurada (PANEL_REMOTE_NETWORKS).
+  const [remoteEnabled, setRemoteEnabled] = useState(false);
+  useEffect(() => { api.get<{ enabled: boolean }>('/users/remote-access').then((r) => setRemoteEnabled(r.enabled)).catch(() => {}); }, []);
   const defaultsOf = (role: Role) => catalog.filter((p) => p.roles.includes(role)).map((p) => p.key);
 
   const load = useCallback(() => {
@@ -34,12 +37,14 @@ export default function UsersPage() {
       if (form.id) {
         await api.patch(`/users/${form.id}`, {
           name: form.name, role: form.role, maxConcurrent: form.maxConcurrent, departmentIds: form.departmentIds, active: form.active,
+          ...(remoteEnabled ? { remoteAccess: form.remoteAccess } : {}),
           ...(form.role !== 'admin' && catalog.length ? { permissions: form.permissions } : {}),
           ...(form.password ? { password: form.password } : {}),
         });
       } else {
         await api.post('/users', {
           name: form.name, email: form.email, password: form.password, role: form.role, maxConcurrent: form.maxConcurrent, departmentIds: form.departmentIds,
+          ...(remoteEnabled ? { remoteAccess: form.remoteAccess } : {}),
           ...(form.role !== 'admin' && catalog.length ? { permissions: form.permissions } : {}),
         });
       }
@@ -76,12 +81,13 @@ export default function UsersPage() {
                   <div className="flex flex-wrap gap-1">
                     {!u.active ? <Badge color="red">Desativado</Badge> : u.online ? <Badge color="green">Online</Badge> : <Badge>Offline</Badge>}
                     {u.totpEnabled && <Badge color="blue">2FA</Badge>}
+                    {remoteEnabled && u.remoteAccess && <Badge color={u.totpEnabled ? 'green' : 'yellow'}>{u.totpEnabled ? 'Acesso remoto' : 'Remoto sem 2FA'}</Badge>}
                   </div>
                 </td>
                 <td className="px-4 py-3 text-right">
                   <Button variant="ghost" onClick={() => {
                     setError('');
-                    setForm({ permissions: u.permissions ?? [], id: u.id, name: u.name, email: u.email ?? '', password: '', role: u.role ?? 'agent', maxConcurrent: u.maxConcurrent ?? 5, departmentIds: u.departmentIds, active: u.active ?? true });
+                    setForm({ permissions: u.permissions ?? [], id: u.id, name: u.name, email: u.email ?? '', password: '', role: u.role ?? 'agent', maxConcurrent: u.maxConcurrent ?? 5, departmentIds: u.departmentIds, active: u.active ?? true, remoteAccess: u.remoteAccess ?? false, totpEnabled: u.totpEnabled ?? false });
                   }}>Editar</Button>
                 </td>
               </tr>
@@ -137,6 +143,19 @@ export default function UsersPage() {
               <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} />
               Usuário ativo (desmarque para bloquear o acesso imediatamente)
             </label>
+          )}
+          {remoteEnabled && (
+            <div className="rounded-lg border border-slate-200 p-3">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={form.remoteAccess} onChange={(e) => setForm({ ...form, remoteAccess: e.target.checked })} />
+                Acesso remoto (VPN)
+              </label>
+              <p className="mt-1 text-xs text-slate-500">
+                Permite entrar fora da empresa, pelo celular ou de casa, conectado à VPN. Só vale com a verificação em duas etapas (2FA) ativa,
+                que a pessoa ativa em Minha conta estando na rede da empresa.
+                {form.id && (form.totpEnabled ? ' O 2FA desta conta está ativo.' : ' Esta conta ainda não ativou o 2FA.')}
+              </p>
+            </div>
           )}
           <ErrorText>{error}</ErrorText>
         </Modal>

@@ -153,7 +153,7 @@ export interface VoiceCallRow {
 
 export interface UserRow {
   id: string; name: string; email?: string; role?: Role; active?: boolean; maxConcurrent?: number;
-  agentStatus: 'available' | 'paused'; totpEnabled?: boolean; online: boolean; openConversations?: number; departmentIds: string[];
+  agentStatus: 'available' | 'paused'; totpEnabled?: boolean; remoteAccess?: boolean; online: boolean; openConversations?: number; departmentIds: string[];
   permissions?: string[];
 }
 

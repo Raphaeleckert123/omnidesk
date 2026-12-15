@@ -45,6 +45,7 @@ Preencha o `.env`. Gere cada segredo com o comando indicado ao lado dele. **Nunc
 | `ACME_EMAIL` | seu e-mail (avisos do certificado) |
 | `ALLOW_SIGNUP` | deixe `false` (você cria os usuários pelo painel) |
 | `PANEL_ALLOWED_NETWORKS` | quem pode abrir o painel; padrão `private_ranges` (rede local e VPN). Veja a seção 4 |
+| `PANEL_REMOTE_NETWORKS` | opcional: faixas da VPN de acesso remoto (celular, home office). Só entra quem o admin liberou e tem 2FA. Seção 4 |
 
 ## 3. Subir
 
@@ -85,12 +86,53 @@ O bloqueio é feito **duas vezes**: no Caddy e dentro da API. Se um dos dois for
 | Situação | Valor |
 |---|---|
 | Rede local e VPN WireGuard (10.x) | `private_ranges` (padrão) |
-| + Tailscale | `private_ranges 100.64.0.0/10 fd7a:115c:a1e0::/48` |
+| + Tailscale sem regra extra (todos da VPN entram) | `private_ranges 100.64.0.0/10 fd7a:115c:a1e0::/48` |
 | + uma filial com IP fixo | `private_ranges 203.0.113.10` |
 
 **VPN para os funcionários** (escolha uma):
 - **WireGuard** no próprio servidor (ex.: `wg-easy`): os funcionários recebem IPs `10.x`, já cobertos por `private_ranges`.
 - **Tailscale**: instala nos computadores e no servidor, sem abrir portas; acrescente as faixas do Tailscale acima.
+
+### Acesso remoto pelo celular ou de casa (recomendado: com 2FA obrigatório)
+
+Para atendentes trabalharem fora da empresa sem abrir o painel para a internet, use uma **zona remota**:
+as faixas da VPN vão em `PANEL_REMOTE_NETWORKS` (e **não** em `PANEL_ALLOWED_NETWORKS`). Por ela o painel só abre para
+quem o administrador liberou em *Usuários > Editar > Acesso remoto (VPN)* **e** tem a verificação em duas etapas ativa.
+Quem não cumpre isso recebe *"Acesso remoto não liberado para esta conta"*, mesmo com a senha certa (e a tentativa fica na auditoria).
+
+Regras que valem pela VPN:
+- O 2FA é ativado em *Minha conta* **estando na rede da empresa**; pela VPN não dá para desligá-lo.
+- Tirar a liberação ou desativar a conta derruba a pessoa na hora (inclusive o tempo real).
+- `PANEL_REMOTE_NETWORKS` não aceita `*` nem `private_ranges`: a API se recusa a subir assim.
+
+**Passo a passo com Tailscale (sem abrir portas):**
+1. Crie uma conta no Tailscale e gere uma *auth key* em *Settings > Keys* (marque *Reusable* só se for reinstalar o servidor).
+2. No `.env`:
+   ```sh
+   PANEL_REMOTE_NETWORKS=100.64.0.0/10 fd7a:115c:a1e0::/48
+   TS_AUTHKEY=tskey-auth-...
+   TS_ROUTES=203.0.113.10/32     # o IP PÚBLICO do servidor, com /32
+   ```
+3. Suba com o perfil do Tailscale:
+   ```sh
+   docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml --profile tailscale up -d
+   ```
+4. No painel do Tailscale (*Machines*), aprove a rota anunciada pelo servidor (`omnidesk`).
+5. Instale o app do Tailscale no celular, entre na mesma conta (ou convide o atendente) e ligue a VPN.
+   O celular passa a chegar em `https://SEU_DOMINIO` pelo túnel, com o certificado normal.
+
+`TS_ROUTES` faz o celular mandar para o túnel o tráfego do IP público do servidor; assim o endereço do painel é o mesmo de
+sempre e quem chega pelo túnel aparece com IP `100.x`. **Teste antes de liberar para a equipe:**
+- com a VPN do celular **desligada**, no 4G, `https://SEU_DOMINIO/login` deve recusar;
+- com a VPN **ligada**, a conta liberada e com 2FA entra; uma conta não liberada recebe a mensagem acima.
+
+Se o login com a VPN ligada ainda recusar, o tráfego não está passando pelo túnel: confira se a rota foi aprovada
+e se o app do celular está com *Use Tailscale subnets* ativo. Com WireGuard próprio, use a faixa dele em `PANEL_REMOTE_NETWORKS`.
+
+**Instalar no celular:** com a VPN ligada, abra o painel no navegador e use *Adicionar à tela inicial*
+(Safari no iPhone: botão Compartilhar; Chrome no Android: menu ⋮). O OmniDesk abre em tela cheia, direto nos atendentes,
+Os avisos do navegador aparecem enquanto o painel está aberto; com o celular bloqueado ou o app fechado
+há muito tempo, o sistema do celular encerra a conexão e os avisos param até abrir de novo.
 
 **Atenção, confira depois de subir:**
 1. **Pelo 4G do celular (fora da rede)**, abra `https://SEU_DOMINIO/login`: tem que aparecer *"Acesso permitido apenas pela rede da empresa ou pela VPN"*.

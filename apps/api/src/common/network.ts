@@ -47,10 +47,34 @@ export function buildAllowList(raw: string | undefined, label = 'PANEL_ALLOWED_N
 const allowList = buildAllowList(process.env.PANEL_ALLOWED_NETWORKS);
 export const panelRestricted = allowList !== null;
 
+/**
+ * Redes de acesso remoto (VPN dos atendentes em casa ou no celular). Por elas o painel só abre para quem o
+ * administrador liberou E tem 2FA ativo. Vazio = sem acesso remoto.
+ */
+const remoteList = (() => {
+  const raw = process.env.PANEL_REMOTE_NETWORKS ?? '';
+  if (/(^|[\s,])(\*|all|private_ranges|private)([\s,]|$)/.test(raw)) {
+    throw new Error('PANEL_REMOTE_NETWORKS: informe só as faixas da VPN (ex.: 100.64.0.0/10), não "*" nem private_ranges');
+  }
+  return buildAllowList(raw, 'PANEL_REMOTE_NETWORKS');
+})();
+export const remoteAccessEnabled = remoteList !== null;
+
+/**
+ * De onde vem o acesso ao painel: 'local' (rede da empresa), 'remote' (VPN de acesso remoto) ou null (bloqueado).
+ * Sem PANEL_ALLOWED_NETWORKS, tudo conta como local (instalação sem restrição de rede).
+ */
+export function panelZone(ip: string | undefined): 'local' | 'remote' | null {
+  if (ipInList(allowList, ip)) return 'local';
+  return remoteList && ipInList(remoteList, ip) ? 'remote' : null;
+}
+
 /** O IP pode usar o painel (login, API interna, tempo real dos atendentes)? */
 export function isPanelAllowed(ip: string | undefined): boolean {
-  return ipInList(allowList, ip);
+  return panelZone(ip) !== null;
 }
+
+export const REMOTE_DENIED = 'Acesso remoto não liberado para esta conta. Peça ao administrador para liberar e ative a verificação em duas etapas (2FA) na rede da empresa.';
 
 /** O IP está na lista? (lista nula = sem restrição). Aceita IPv4 escrito como IPv6 (::ffff:1.2.3.4). */
 export function ipInList(allowList: BlockList | null, ip: string | undefined): boolean {

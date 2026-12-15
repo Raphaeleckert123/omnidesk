@@ -29,10 +29,11 @@ export class AgentsGateway implements OnGatewayInit, OnGatewayConnection {
 
   async handleConnection(socket: Socket) {
     try {
-      if (!isPanelAllowed(clientIpOf(socket.request))) throw new Error('rede não autorizada');
+      const ip = clientIpOf(socket.request);
+      if (!isPanelAllowed(ip)) throw new Error('rede não autorizada');
       const token = socket.handshake.auth?.token;
       if (typeof token !== 'string') throw new Error('sem token');
-      const user = await this.tokens.verify(token);
+      const user = await this.tokens.verify(token, ip);
       socket.data.user = user;
 
       const deptIds = (await this.members.findBy({ userId: user.id, tenantId: user.tenantId })).map((m) => m.departmentId);

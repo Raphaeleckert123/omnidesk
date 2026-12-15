@@ -39,7 +39,7 @@ export class UsersService {
     return users.map((u) => ({
       id: u.id, name: u.name, email: u.email, role: u.role, active: u.active, maxConcurrent: u.maxConcurrent,
       permissions: effectivePermissions(u.role, u.permissionsExtra, u.permissionsRevoked),
-      agentStatus: u.agentStatus, totpEnabled: u.totpEnabled, online: online.has(u.id), openConversations: open.get(u.id) ?? 0,
+      agentStatus: u.agentStatus, totpEnabled: u.totpEnabled, remoteAccess: u.remoteAccess, online: online.has(u.id), openConversations: open.get(u.id) ?? 0,
       departmentIds: members.filter((m) => m.userId === u.id).map((m) => m.departmentId),
     }));
   }
@@ -51,7 +51,7 @@ export class UsersService {
     const passwordHash = await AuthService.hashPassword(dto.password);
     const user = await this.ds.transaction(async (em) => {
       const u = await em.save(User, em.create(User, {
-        tenantId: actor.tenantId, name: dto.name, email, passwordHash, role: dto.role, maxConcurrent: dto.maxConcurrent ?? 5,
+        tenantId: actor.tenantId, name: dto.name, email, passwordHash, role: dto.role, maxConcurrent: dto.maxConcurrent ?? 5, remoteAccess: dto.remoteAccess ?? false,
         ...(dto.permissions && dto.role !== 'admin' ? (({ extra, revoked }) => ({ permissionsExtra: extra, permissionsRevoked: revoked }))(diffFromRole(dto.role, dto.permissions as Permission[])) : {}),
       }));
       if (dto.departmentIds?.length) {
@@ -85,6 +85,7 @@ export class UsersService {
       if (dto.role !== undefined) patch.role = dto.role;
       if (dto.active !== undefined) patch.active = dto.active;
       if (dto.maxConcurrent !== undefined) patch.maxConcurrent = dto.maxConcurrent;
+      if (dto.remoteAccess !== undefined) patch.remoteAccess = dto.remoteAccess;
       // Permissões: guarda só a diferença em relação ao perfil final (se o perfil mudar sem lista nova, zera os ajustes).
       const finalRole = (dto.role ?? user.role) as Role;
       if (dto.permissions !== undefined || (dto.role !== undefined && dto.role !== user.role)) {
@@ -111,6 +112,10 @@ export class UsersService {
     if (revokeSessions) {
       await this.auth.revokeAllSessions(id);
       this.realtime.disconnectUser(id);
+    } else if (dto.remoteAccess === false && user.remoteAccess) {
+      // Acesso remoto retirado: derruba o tempo real; quem estiver na rede da empresa reconecta sozinho.
+      this.realtime.disconnectUser(id);
+      if (added.length || removed.length) await this.routing.routeForUser(actor.tenantId, id);
     } else if (added.length || removed.length) {
       await this.realtime.syncUserDepartments(id, added, removed);
       await this.routing.routeForUser(actor.tenantId, id);

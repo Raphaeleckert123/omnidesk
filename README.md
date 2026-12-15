@@ -160,6 +160,7 @@ Em *Configurações → Integrações (API)* (só administrador):
 - **Webchat:** limite de mensagens por visitante (não só por IP).
 - **IA protegida contra falas forjadas:** cada mensagem vai ao modelo marcada com quem a enviou, e o cliente não consegue se passar por atendente dentro do texto.
 - **Painel só pela rede da empresa ou VPN** (`PANEL_ALLOWED_NETWORKS`): da internet, só o webchat, o webhook oficial do WhatsApp e links de mídia assinados respondem. Conferido no Caddy e na API.
+- **Acesso remoto só com liberação e 2FA** (`PANEL_REMOTE_NETWORKS`): pela VPN de acesso remoto (Tailscale ou WireGuard), o painel só abre para contas que o administrador liberou e que têm 2FA ativo; o 2FA não pode ser desligado de fora da empresa, e chaves de API não valem por ali. Passo a passo em [deploy/README.md](deploy/README.md), seção 4.
 - **IPv6 e HTTP/3** em produção; limites de tentativa contam a faixa /64 inteira, e a proteção SSRF reconhece IPv4 escondido em formatos IPv6.
 - **Logout encerra o token de acesso na hora** (não só a renovação) e derruba o tempo real daquela sessão.
 - **Painel com Content-Security-Policy (nonce por requisição) e HSTS**; a API recusa subir com segredos de exemplo.
@@ -279,6 +280,7 @@ node canais.test.mjs                    # Telegram, Messenger, Instagram e e-mai
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
+node acesso-remoto.test.mjs             # zona remota (VPN; PANEL_* de teste em tests/ci.sh): só contas liberadas e com 2FA, nada de desligar o 2FA de fora
 ```
 
 `tests/ci.sh` roda tudo isso em sequência com banco limpo, como no GitHub Actions.

@@ -16,6 +16,8 @@ services:
       ACME_EMAIL: "${ACME_EMAIL:?defina ACME_EMAIL no .env para os avisos do certificado HTTPS}"
       # Redes que podem usar o painel (rede local + VPN). O resto da internet só alcança webchat e webhook.
       PANEL_ALLOWED_NETWORKS: "${PANEL_ALLOWED_NETWORKS:-private_ranges}"
+      # VPN de acesso remoto (atendentes em casa ou no celular). Vazio = desligado.
+      PANEL_REMOTE_NETWORKS: "${PANEL_REMOTE_NETWORKS:-}"
       # WebSocket dos ramais: Asterisk (padrão) ou Kamailio (172.31.255.1:8080).
       VOIP_SIP_WS_UPSTREAM: "${VOIP_SIP_WS_UPSTREAM:-172.31.255.1:8088}"
     volumes:
@@ -32,6 +34,8 @@ services:
       TRUST_PROXY: loopback, uniquelocal
       # Segunda camada: a API também recusa o painel fora destas redes, mesmo se o Caddy for mal configurado.
       PANEL_ALLOWED_NETWORKS: "${PANEL_ALLOWED_NETWORKS:-private_ranges}"
+      # Pela VPN de acesso remoto só entra quem o administrador liberou e tem 2FA ativo.
+      PANEL_REMOTE_NETWORKS: "${PANEL_REMOTE_NETWORKS:-}"
       CORS_ORIGINS: https://${DOMAIN}
       PUBLIC_API_URL: https://${DOMAIN}
       # A API só lê a pasta de backups: mostra no painel o que está no servidor e envia para a nuvem configurada.
@@ -89,6 +93,26 @@ services:
       # Só para registrar no manifesto qual versão da aplicação gerou o backup (o código não entra no backup).
       - ./:/project:ro
     entrypoint: ["/bin/sh", "/backup.sh", "loop"]
+
+  # Acesso remoto pelo Tailscale (opcional): docker compose ... --profile tailscale up -d
+  # Atendentes instalam o app do Tailscale no celular ou notebook e entram no painel como se estivessem na empresa,
+  # mas só com conta liberada e 2FA (PANEL_REMOTE_NETWORKS). Passo a passo no deploy/README.md, seção 4.
+  tailscale:
+    image: tailscale/tailscale:stable
+    profiles: [tailscale]
+    restart: unless-stopped
+    network_mode: host
+    cap_add: [NET_ADMIN, NET_RAW]
+    devices: [/dev/net/tun:/dev/net/tun]
+    environment:
+      TS_AUTHKEY: "${TS_AUTHKEY:-}"
+      TS_HOSTNAME: "${TS_HOSTNAME:-omnidesk}"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false"
+      # Rota só para o IP público deste servidor: o celular chega em https://DOMAIN pelo túnel, com o IP da VPN.
+      TS_ROUTES: "${TS_ROUTES:-}"
+    volumes:
+      - tailscale_state:/var/lib/tailscale
 
   # Monitoramento (opcional): docker compose ... --profile monitor up -d
   # Acesse pelo túnel SSH: ssh -L 3002:localhost:3002 servidor  →  http://localhost:3002
@@ -183,3 +207,4 @@ volumes:
   caddy_logs:
   kuma:
   fail2ban_data:
+  tailscale_state:
