@@ -15,6 +15,7 @@ const LABELS: Record<string, string> = {
   'department.create': 'Setor criado', 'department.update': 'Setor alterado', 'department.delete': 'Setor excluído',
   'channel.create': 'Canal criado', 'channel.update': 'Canal alterado',
   'conversation.accept': 'Atendimento assumido', 'conversation.transfer': 'Atendimento transferido', 'conversation.close': 'Atendimento finalizado',
+  'backup.requested': 'Backup pedido pelo painel',
 };
 
 export default function AuditPage() {

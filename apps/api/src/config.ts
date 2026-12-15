@@ -86,4 +86,12 @@ export const config = {
     /** Servidores STUN/TURN para o navegador (JSON). Na rede local/VPN normalmente não precisa. */
     iceServers: (() => { try { return JSON.parse(process.env.VOIP_ICE_SERVERS || '[]'); } catch { return []; } })() as unknown[],
   },
+  /** Quem pode ver e pedir backups do servidor. Vazio = administradores da primeira empresa cadastrada. */
+  backupAdminEmails: (process.env.BACKUP_ADMIN_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+  /** Pasta de backups vista pela API (só leitura), para mostrar no painel se os arquivos ainda existem. */
+  backupDir: process.env.BACKUP_DIR || null,
+  /** Pasta onde a API grava os próprios logs (um arquivo por dia). Vazio = só na saída padrão. */
+  logDir: process.env.LOG_DIR || null,
+  /** Dias de logs guardados em LOG_DIR. */
+  logKeepDays: Math.max(1, Number(process.env.LOG_KEEP_DAYS ?? 30) || 30),
 };

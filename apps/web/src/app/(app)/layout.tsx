@@ -11,7 +11,7 @@ import { PhoneProvider } from '@/lib/phone';
 import { SocketProvider, useSocket, useSocketEvent } from '@/lib/socket';
 import { ROLE_LABEL, type Role } from '@/lib/types';
 
-interface NavItem { href: string; label: string; roles?: Role[] }
+interface NavItem { href: string; label: string; roles?: Role[]; platform?: boolean }
 
 const NAV: { section?: string; items: NavItem[] }[] = [
   { items: [
@@ -30,6 +30,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     { href: '/admin/knowledge', label: 'Base de conhecimento', roles: ['admin', 'supervisor'] },
     { href: '/admin/quick-replies', label: 'Respostas rápidas', roles: ['admin', 'supervisor'] },
     { href: '/admin/audit', label: 'Auditoria', roles: ['admin'] },
+    { href: '/admin/backups', label: 'Backups', roles: ['admin'], platform: true },
   ] },
 ];
 
@@ -57,6 +58,12 @@ function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  // Backups cobrem o servidor inteiro: o menu só aparece para o administrador da plataforma.
+  const [platformAdmin, setPlatformAdmin] = useState(false);
+  useEffect(() => {
+    if (user?.role !== 'admin') return;
+    api.get<{ canManage: boolean }>('/backups/access').then((r) => setPlatformAdmin(r.canManage)).catch(() => {});
+  }, [user?.role]);
 
   useSocketEvent<{ status: 'available' | 'paused' }>('agent_status', ({ status }) => user && setUser({ ...user, agentStatus: status }));
 
@@ -86,7 +93,7 @@ function Shell({ children }: { children: ReactNode }) {
 
         <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-2">
           {NAV.map((group, i) => {
-            const items = group.items.filter((it) => !it.roles || it.roles.includes(user.role));
+            const items = group.items.filter((it) => (!it.roles || it.roles.includes(user.role)) && (!it.platform || platformAdmin));
             if (!items.length) return null;
             return (
               <div key={i}>

@@ -64,8 +64,8 @@ jobs:
           cache-dependency-path: |
             apps/api/package-lock.json
             tests/package-lock.json
-      - name: Ferramentas do Postgres e Redis
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client redis-tools
+      - name: Ferramentas do Postgres, Redis e age (backups)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client redis-tools age
       - name: Segredos descartáveis só para este teste
         run: |
           echo "JWT_ACCESS_SECRET=$(openssl rand -base64 48)" >> "$GITHUB_ENV"
