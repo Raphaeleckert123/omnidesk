@@ -10,7 +10,8 @@ import { useAuth } from '@/lib/auth';
 import { SocketProvider, useSocket, useSocketEvent } from '@/lib/socket';
 import { ROLE_LABEL, type Role } from '@/lib/types';
 
-interface NavItem { href: string; label: string; roles?: Role[]; platform?: boolean }
+/** fullLoad: abre com recarga da página, para valerem os cabeçalhos de segurança próprios daquela tela. */
+interface NavItem { href: string; label: string; roles?: Role[]; platform?: boolean; fullLoad?: boolean }
 
 const NAV: { section?: string; items: NavItem[] }[] = [
   { items: [
@@ -20,7 +21,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
   { section: 'Configurações', items: [
     { href: '/admin/users', label: 'Usuários', roles: ['admin'] },
     { href: '/admin/departments', label: 'Setores', roles: ['admin'] },
-    { href: '/admin/channels', label: 'Canais', roles: ['admin'] },
+    { href: '/admin/channels', label: 'Canais', roles: ['admin'], fullLoad: true },
     { href: '/admin/flows', label: 'Fluxos (chatbot/URA)', roles: ['admin'] },
     { href: '/admin/business-hours', label: 'Horário de atendimento', roles: ['admin'] },
     { href: '/admin/ai', label: 'Inteligência artificial', roles: ['admin'] },
@@ -94,12 +95,13 @@ function Shell({ children }: { children: ReactNode }) {
             return (
               <div key={i}>
                 {group.section && <div className="mb-1 px-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{group.section}</div>}
-                {items.map((it) => (
-                  <Link key={it.href} href={it.href}
-                    className={cx('block rounded-lg px-3 py-2 text-sm', pathname.startsWith(it.href) ? 'bg-brand-50 font-medium text-brand-700' : 'text-slate-600 hover:bg-slate-100')}>
-                    {it.label}
-                  </Link>
-                ))}
+                {items.map((it) => {
+                  const cls = cx('block rounded-lg px-3 py-2 text-sm', pathname.startsWith(it.href) ? 'bg-brand-50 font-medium text-brand-700' : 'text-slate-600 hover:bg-slate-100');
+                  // Canais usa a janela da Meta, que só é liberada nos cabeçalhos daquela página.
+                  return it.fullLoad
+                    ? <a key={it.href} href={it.href} className={cls}>{it.label}</a>
+                    : <Link key={it.href} href={it.href} className={cls}>{it.label}</Link>;
+                })}
               </div>
             );
           })}

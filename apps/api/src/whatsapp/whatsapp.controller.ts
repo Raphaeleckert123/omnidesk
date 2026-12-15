@@ -6,6 +6,7 @@ import type { Request } from 'express';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Repository } from 'typeorm';
 import { Public } from '../common/decorators.js';
+import { config } from '../config.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { Channel, Contact, Message } from '../entities/index.js';
 import type { DeliveryStatus } from '../entities/message.entity.js';
@@ -34,6 +35,41 @@ export class WhatsAppController {
     @InjectRepository(Message) private readonly messages: Repository<Message>,
   ) {}
 
+  /**
+   * Webhook do app da Meta do servidor (conexão rápida): /api/webhooks/whatsapp/app.
+   * Cada número conectado pelo Facebook já tem a URL do próprio canal; este endereço é o padrão do app
+   * (configurado uma vez no painel da Meta) e encaminha cada evento para o canal do número certo.
+   */
+  @Get('app')
+  verifyApp(@Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string) {
+    const expected = config.meta.webhookVerifyToken;
+    if (mode === 'subscribe' && expected && typeof token === 'string' && safeEqual(token, expected)) return challenge;
+    throw new ForbiddenException();
+  }
+
+  @Post('app')
+  @HttpCode(200)
+  async receiveApp(@Req() req: RawBodyRequest<Request>) {
+    const secret = config.meta.appSecret;
+    const signature = req.headers['x-hub-signature-256'];
+    if (!secret || typeof signature !== 'string' || !req.rawBody) throw new ForbiddenException();
+    const expected = 'sha256=' + createHmac('sha256', secret).update(req.rawBody).digest('hex');
+    if (!safeEqual(signature, expected)) throw new ForbiddenException();
+
+    const body = req.body as WebhookBody;
+    for (const entry of body.entry ?? []) {
+      for (const change of entry.changes ?? []) {
+        const id = change.value?.metadata?.phone_number_id;
+        if (!change.value || typeof id !== 'string') continue;
+        const channel = await this.channels.createQueryBuilder('c')
+          .where(`c.type = 'whatsapp' AND c.active = true AND c.settings->>'phoneNumberId' = :id AND c.settings->>'onboarding' = 'embedded'`, { id })
+          .getOne();
+        if (channel) await this.process(channel, change.value);
+      }
+    }
+    return 'ok';
+  }
+
   /** Verificação do webhook feita pela Meta ao configurar o app. */
   @Get(':key')
   async verify(@Param('key') key: string, @Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string) {
@@ -51,8 +87,10 @@ export class WhatsAppController {
 
     // Confere a assinatura HMAC da Meta: garante que a requisição veio mesmo do WhatsApp.
     const signature = req.headers['x-hub-signature-256'];
-    if (!secrets.appSecret || typeof signature !== 'string' || !req.rawBody) throw new ForbiddenException();
-    const expected = 'sha256=' + createHmac('sha256', secrets.appSecret).update(req.rawBody).digest('hex');
+    // Canais da conexão rápida usam o app da Meta do servidor; os manuais, o app secret do próprio cliente.
+    const appSecret = secrets.appSecret || (channel.settings?.onboarding === 'embedded' ? config.meta.appSecret : null);
+    if (!appSecret || typeof signature !== 'string' || !req.rawBody) throw new ForbiddenException();
+    const expected = 'sha256=' + createHmac('sha256', appSecret).update(req.rawBody).digest('hex');
     if (!safeEqual(signature, expected)) throw new ForbiddenException();
 
     const body = req.body as WebhookBody;
@@ -61,18 +99,21 @@ export class WhatsAppController {
         const value = change.value;
         if (!value) continue;
         if (channel.settings?.phoneNumberId && value.metadata?.phone_number_id !== channel.settings.phoneNumberId) continue;
-
-        for (const m of value.messages ?? []) {
-          try {
-            await this.handleMessage(channel, m, value.contacts ?? []);
-          } catch (err) {
-            this.logger.error(`Erro ao processar mensagem WhatsApp ${m.id}: ${(err as Error).message}`);
-          }
-        }
-        for (const s of value.statuses ?? []) await this.handleStatus(channel, s);
+        await this.process(channel, value);
       }
     }
     return 'ok';
+  }
+
+  private async process(channel: Channel, value: WebhookValue) {
+    for (const m of value.messages ?? []) {
+      try {
+        await this.handleMessage(channel, m, value.contacts ?? []);
+      } catch (err) {
+        this.logger.error(`Erro ao processar mensagem WhatsApp ${m.id}: ${(err as Error).message}`);
+      }
+    }
+    for (const s of value.statuses ?? []) await this.handleStatus(channel, s);
   }
 
   private async handleMessage(channel: Channel, m: WaMessage, waContacts: WaContact[]) {
@@ -139,6 +180,7 @@ interface WaMessage {
   interactive?: { button_reply?: { title: string }; list_reply?: { title: string } };
 }
 interface WaStatus { id: string; status: string }
+interface WebhookValue { metadata?: { phone_number_id?: string }; contacts?: WaContact[]; messages?: WaMessage[]; statuses?: WaStatus[] }
 interface WebhookBody {
-  entry?: { changes?: { value?: { metadata?: { phone_number_id?: string }; contacts?: WaContact[]; messages?: WaMessage[]; statuses?: WaStatus[] } }[] }[];
+  entry?: { changes?: { value?: WebhookValue }[] }[];
 }

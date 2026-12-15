@@ -3,11 +3,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select, Textarea } from '@/components/ui';
 import { api } from '@/lib/api';
+import { loadFacebookSdk, startWhatsAppSignup, type SignupConfig } from '@/lib/meta-signup';
 import type { Department } from '@/lib/types';
 
 interface Channel {
   id: string; type: 'webchat' | 'whatsapp'; name: string; active: boolean; publicKey: string;
-  settings: { greeting?: string; departmentMenu?: boolean; defaultDepartmentId?: string | null; phoneNumberId?: string; wabaId?: string; color?: string; flowId?: string | null };
+  settings: {
+    greeting?: string; departmentMenu?: boolean; defaultDepartmentId?: string | null; phoneNumberId?: string; wabaId?: string; color?: string; flowId?: string | null;
+    onboarding?: 'manual' | 'embedded'; displayPhone?: string; setupPending?: ('register' | 'subscribe')[];
+  };
   embedSnippet?: string; webhookUrl?: string; verifyToken?: string; hasAccessToken?: boolean; hasAppSecret?: boolean;
 }
 
@@ -23,6 +27,32 @@ export default function ChannelsPage() {
   const [flows, setFlows] = useState<{ id: string; name: string; publishedAt: string | null }[]>([]);
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState('');
+  const [signup, setSignup] = useState<SignupConfig>({ enabled: false });
+  const [connecting, setConnecting] = useState(false);
+  const [result, setResult] = useState<{ name: string; warnings: string[] } | { error: string } | null>(null);
+
+  useEffect(() => {
+    api.get<SignupConfig>('/channels/whatsapp/signup-config').then((cfg) => {
+      setSignup(cfg);
+      // Carrega o Facebook antes do clique: a janela da Meta só abre se for chamada direto no clique.
+      if (cfg.enabled) loadFacebookSdk(cfg).catch(() => {});
+    }).catch(() => {});
+  }, []);
+
+  function connectWhatsApp() {
+    const fb = window.FB;
+    if (!fb) {
+      setResult({ error: 'O Facebook ainda está carregando ou foi bloqueado pela rede. Aguarde alguns segundos e tente de novo.' });
+      loadFacebookSdk(signup).catch((e: Error) => setResult({ error: e.message }));
+      return;
+    }
+    setConnecting(true);
+    startWhatsAppSignup(fb, signup)
+      .then((r) => api.post<{ channel: Channel; warnings: string[] }>('/channels/whatsapp/embedded-signup', r))
+      .then(({ channel, warnings }) => { setResult({ name: channel.name, warnings }); load(); })
+      .catch((e: Error) => setResult({ error: e.message }))
+      .finally(() => setConnecting(false));
+  }
 
   const load = useCallback(() => {
     api.get<Channel[]>('/channels').then(setItems).catch(() => {});
@@ -62,7 +92,16 @@ export default function ChannelsPage() {
   return (
     <div className="max-w-4xl">
       <PageHeader title="Canais" description="Por onde seus clientes falam com a empresa."
-        actions={<><Button variant="secondary" onClick={() => edit(undefined, 'whatsapp')}>+ WhatsApp</Button><Button onClick={() => edit(undefined, 'webchat')}>+ Webchat</Button></>} />
+        actions={<>
+          {signup.enabled && <Button onClick={connectWhatsApp} disabled={connecting}>{connecting ? 'Conectando...' : 'Conectar WhatsApp'}</Button>}
+          <Button variant="secondary" onClick={() => edit(undefined, 'whatsapp')}>{signup.enabled ? 'WhatsApp manual' : '+ WhatsApp'}</Button>
+          <Button variant={signup.enabled ? 'secondary' : 'primary'} onClick={() => edit(undefined, 'webchat')}>+ Webchat</Button>
+        </>} />
+      {signup.enabled && items.every((c) => c.type !== 'whatsapp') && (
+        <Card className="mb-4 p-4 text-sm text-slate-600">
+          <b>Conectar WhatsApp</b> abre a janela da Meta: entre com o Facebook da empresa, escolha (ou crie) a conta do WhatsApp Business e o número, e pronto. Não precisa copiar tokens nem configurar webhook.
+        </Card>
+      )}
       <div className="space-y-4">
         {items.map((c) => (
           <Card key={c.id} className="space-y-3 p-5">
@@ -87,7 +126,13 @@ export default function ChannelsPage() {
                 </div>
               </div>
             )}
-            {c.type === 'whatsapp' && (
+            {c.type === 'whatsapp' && c.settings.onboarding === 'embedded' && (
+              <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+                <div>Conectado pelo Facebook{c.settings.displayPhone ? ` · ${c.settings.displayPhone}` : ''} · ID do número {c.settings.phoneNumberId}</div>
+                {c.settings.setupPending?.length ? <PendingSetup channel={c} onDone={load} /> : <div className="text-emerald-700">Recebendo e enviando mensagens ✓</div>}
+              </div>
+            )}
+            {c.type === 'whatsapp' && c.settings.onboarding !== 'embedded' && (
               <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
                 <div><b>URL do webhook:</b> <code>{c.webhookUrl}</code></div>
                 <div><b>Token de verificação:</b> <code>{c.verifyToken}</code></div>
@@ -100,6 +145,19 @@ export default function ChannelsPage() {
         ))}
         {items.length === 0 && <p className="text-sm text-slate-500">Nenhum canal ainda.</p>}
       </div>
+
+      {result && (
+        <Modal open title={'error' in result ? 'Não foi possível conectar' : 'WhatsApp conectado'} onClose={() => setResult(null)}
+          footer={<Button onClick={() => setResult(null)}>Fechar</Button>}>
+          {'error' in result ? <ErrorText>{result.error}</ErrorText> : (
+            <div className="space-y-2 text-sm">
+              <p>O canal <b>{result.name}</b> foi criado.{result.warnings.length ? ' Falta uma etapa:' : ' Já pode receber e enviar mensagens.'}</p>
+              {result.warnings.map((w) => <p key={w} className="rounded-lg bg-amber-50 p-2 text-amber-800">{w}</p>)}
+              {!result.warnings.length && <p className="text-slate-500">Edite o canal para escolher o fluxo ou o menu de setores.</p>}
+            </div>
+          )}
+        </Modal>
+      )}
 
       {form && (
         <Modal open title={`${form.id ? 'Editar' : 'Novo'} canal ${form.type === 'whatsapp' ? 'WhatsApp' : 'Webchat'}`} onClose={() => setForm(null)}
@@ -151,6 +209,36 @@ export default function ChannelsPage() {
           <ErrorText>{error}</ErrorText>
         </Modal>
       )}
+    </div>
+  );
+}
+
+/** Etapa da conexão rápida que falhou: normalmente o número já tinha PIN de confirmação em duas etapas. */
+function PendingSetup({ channel, onDone }: { channel: Channel; onDone: () => void }) {
+  const [pin, setPin] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const needsPin = channel.settings.setupPending?.includes('register');
+
+  async function retry() {
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await api.post<{ warnings: string[] }>(`/channels/${channel.id}/whatsapp/retry-setup`, pin ? { pin } : {});
+      if (r.warnings.length) setMsg(r.warnings.join(' ')); else onDone();
+    } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg bg-amber-50 p-2 text-amber-800">
+      <div>
+        {needsPin ? 'Falta ativar o número na Meta. Se ele já tinha PIN de confirmação em duas etapas, informe o PIN.' : 'Falta ligar o recebimento de mensagens (webhook).'}
+      </div>
+      <div className="flex gap-2">
+        {needsPin && <Input className="max-w-32 bg-white" inputMode="numeric" maxLength={6} placeholder="PIN (6 dígitos)" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />}
+        <Button variant="secondary" onClick={retry} disabled={busy || (pin.length > 0 && pin.length !== 6)}>{busy ? 'Tentando...' : 'Tentar de novo'}</Button>
+      </div>
+      {msg && <div>{msg}</div>}
     </div>
   );
 }

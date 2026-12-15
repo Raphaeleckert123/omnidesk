@@ -38,6 +38,7 @@ import { UsersController } from './users/users.controller.js';
 import { UsersService } from './users/users.service.js';
 import { VisitorTokenService } from './webchat/visitor-token.service.js';
 import { VisitorGuard, WebchatController } from './webchat/webchat.controller.js';
+import { EmbeddedSignupService } from './whatsapp/embedded-signup.service.js';
 import { WhatsAppClient } from './whatsapp/whatsapp.client.js';
 import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
 
@@ -59,7 +60,7 @@ import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
     { provide: APP_GUARD, useClass: RolesGuard },
     RedisService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
-    FlowEngine, MediaService, AiService, KnowledgeService, BackupsService,
+    FlowEngine, MediaService, AiService, KnowledgeService, BackupsService, EmbeddedSignupService,
   ],
 })
 export class AppModule {}

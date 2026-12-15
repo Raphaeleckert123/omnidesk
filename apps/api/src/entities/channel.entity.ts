@@ -17,6 +17,12 @@ export interface ChannelSettings {
   phoneNumberId?: string;
   /** Webchat: cor principal do widget. */
   color?: string;
+  /** WhatsApp: 'embedded' quando conectado pelo botão "Conectar com o Facebook" (usa o app da Meta do servidor). */
+  onboarding?: 'manual' | 'embedded';
+  /** WhatsApp: número exibido (ex.: +55 51 99999-0000), preenchido na conexão rápida. */
+  displayPhone?: string;
+  /** WhatsApp: etapas da conexão rápida que ainda falharam (registro do número, inscrição do webhook). */
+  setupPending?: ('register' | 'subscribe')[];
 }
 
 @Entity('channels')

@@ -27,6 +27,8 @@ const config: NextConfig = {
       { source: '/:path*', headers: securityHeaders },
       // O navegador confere sempre se há versão nova do service worker (avisos do painel).
       { source: '/sw.js', headers: [{ key: 'Cache-Control', value: 'no-cache' }] },
+      // A janela de conexão do WhatsApp (Facebook) precisa conversar com esta aba.
+      { source: '/admin/channels', headers: [{ key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' }] },
     ];
   },
 };

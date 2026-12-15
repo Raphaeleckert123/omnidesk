@@ -20,15 +20,19 @@ function wsOrigins(): string {
 export function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
   const isDev = process.env.NODE_ENV === 'development';
+  // Só a tela de canais fala com o Facebook (janela de conexão do WhatsApp).
+  const meta = request.nextUrl.pathname.startsWith('/admin/channels');
+  const fb = meta ? ' https://*.facebook.com https://connect.facebook.net' : '';
   const csp = [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ''}`,
     // Atributos style="" (editor de fluxos, Tailwind) não aceitam nonce.
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' blob: data:",
+    `img-src 'self' blob: data:${meta ? ' https://*.facebook.com https://*.fbcdn.net' : ''}`,
     "media-src 'self' blob:",
     "font-src 'self' data:",
-    `connect-src 'self' ${wsOrigins()}${isDev ? ' ws://localhost:* http://localhost:*' : ''}`,
+    `connect-src 'self' ${wsOrigins()}${fb}${isDev ? ' ws://localhost:* http://localhost:*' : ''}`,
+    ...(meta ? [`frame-src${fb}`] : []),
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",

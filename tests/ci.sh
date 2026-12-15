@@ -7,7 +7,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 : "${DATABASE_URL:?defina DATABASE_URL (banco descartável: será apagado)}"
 DB="${DATABASE_URL##*/}"; ADMIN_URL="${DATABASE_URL%/*}/postgres"
 export DB_SYNC=false ALLOW_SIGNUP=true FLOW_HTTP_ALLOWED_HOSTS=localhost AI_ALLOWED_PRIVATE_HOSTS=localhost \
-  WHATSAPP_GRAPH_URL=http://localhost:4010 ANTHROPIC_BASE_URL=http://localhost:4010
+  WHATSAPP_GRAPH_URL=http://localhost:4010 ANTHROPIC_BASE_URL=http://localhost:4010 \
+  META_APP_ID=meta-app-teste META_APP_SECRET=meta-secret-teste META_SIGNUP_CONFIG_ID=cfg-teste \
+  META_WEBHOOK_VERIFY_TOKEN=verifica-app-teste
 export MEDIA_DIR="${MEDIA_DIR:-$(mktemp -d)}"
 # Logs da API em arquivo e pasta de backups (o teste de backup confere os dois)
 export LOG_DIR="${LOG_DIR:-$(mktemp -d)}" BACKUP_DIR="${BACKUP_DIR:-$(mktemp -d)}"
@@ -38,6 +40,7 @@ node fase3.test.mjs
 node cripto.test.mjs
 node backup.test.mjs
 node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON notificacoes.test.mjs
+node whatsapp-conexao.test.mjs
 # Painel restrito à rede da empresa / VPN
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
 fresh

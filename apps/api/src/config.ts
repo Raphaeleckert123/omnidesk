@@ -66,4 +66,15 @@ export const config = {
   logDir: process.env.LOG_DIR || null,
   /** Dias de logs guardados em LOG_DIR. */
   logKeepDays: Math.max(1, Number(process.env.LOG_KEEP_DAYS ?? 30) || 30),
+  /**
+   * App da Meta do provedor (Vision Networks) para a conexão rápida do WhatsApp (Embedded Signup).
+   * Com os três definidos, o painel mostra o botão "Conectar com o Facebook".
+   */
+  meta: {
+    appId: process.env.META_APP_ID?.trim() || null,
+    appSecret: process.env.META_APP_SECRET?.trim() || null,
+    signupConfigId: process.env.META_SIGNUP_CONFIG_ID?.trim() || null,
+    /** Token que você inventa e cola no painel da Meta ao configurar o webhook do app (/api/webhooks/whatsapp/app). */
+    webhookVerifyToken: process.env.META_WEBHOOK_VERIFY_TOKEN?.trim() || null,
+  },
 };

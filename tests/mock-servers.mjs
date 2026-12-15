@@ -41,6 +41,8 @@ export function aiBrain(system, prompt) {
   return insights;
 }
 export const aiCalls = [];
+export const subscriptions = [];
+export const registrations = [];
 
 const json = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
 
@@ -51,6 +53,7 @@ export function startMock(port = 4010) {
     const body = Buffer.concat(chunks);
     const url = new URL(req.url, `http://localhost:${port}`);
     const auth = req.headers.authorization;
+    let m;
     calls.push({ method: req.method, path: url.pathname, auth, contentType: req.headers['content-type'], size: body.length, body: body.toString('utf8').slice(0, 2000) });
 
     // Claude simulado (API de Mensagens da Anthropic)
@@ -88,8 +91,46 @@ export function startMock(port = 4010) {
       return json(res, 404, { erro: 'não encontrado' });
     }
 
-    if (auth !== 'Bearer token-teste') return json(res, 401, { error: { message: 'token inválido' } });
-    let m;
+    // ---------- Conexão rápida (Embedded Signup) ----------
+    // Troca do código de uso único por token: exige o app secret do servidor, como a Meta.
+    if (req.method === 'GET' && /^\/v[\d.]+\/oauth\/access_token$/.test(url.pathname)) {
+      const q = url.searchParams;
+      if (q.get('client_id') === 'meta-app-teste' && q.get('client_secret') === 'meta-secret-teste' && q.get('code') === 'codigo-bom-123456') {
+        return json(res, 200, { access_token: 'token-es-teste', token_type: 'bearer' });
+      }
+      return json(res, 400, { error: { message: 'Invalid verification code format.' } });
+    }
+    if (auth === 'Bearer token-es-teste') {
+      if (req.method === 'GET' && url.pathname.endsWith('/209900000001/phone_numbers')) {
+        return json(res, 200, { data: [
+          { id: '109900000001', display_phone_number: '+55 51 99999-0001', verified_name: 'Vision Teste' },
+          { id: '109900000002', display_phone_number: '+55 51 99999-0002', verified_name: 'Vision Teste PIN' },
+        ] });
+      }
+      if (req.method === 'POST' && (m = url.pathname.match(/^\/v[\d.]+\/(\d+)\/subscribed_apps$/))) {
+        // Como a Meta: chama a URL do webhook na hora e confere se ela devolve o desafio.
+        const b = JSON.parse(body.toString('utf8') || '{}');
+        const challenge = `desafio-${++n}`;
+        const check = new URL(b.override_callback_uri);
+        check.searchParams.set('hub.mode', 'subscribe');
+        check.searchParams.set('hub.verify_token', b.verify_token ?? '');
+        check.searchParams.set('hub.challenge', challenge);
+        const r = await fetch(check).catch(() => null);
+        const echoed = r?.ok ? await r.text() : '';
+        subscriptions.push({ waba: m[1], callback: b.override_callback_uri, verified: echoed === challenge });
+        if (echoed !== challenge) return json(res, 400, { error: { message: 'Callback verification failed' } });
+        return json(res, 200, { success: true });
+      }
+      if (req.method === 'POST' && (m = url.pathname.match(/^\/v[\d.]+\/(\d+)\/register$/))) {
+        const b = JSON.parse(body.toString('utf8') || '{}');
+        registrations.push({ phone: m[1], pin: b.pin });
+        // O segundo número já tinha PIN de confirmação em duas etapas: só aceita o PIN certo.
+        if (m[1] === '109900000002' && b.pin !== '123456') return json(res, 400, { error: { message: 'Two-step verification PIN mismatch' } });
+        return json(res, 200, { success: true });
+      }
+    }
+
+    if (auth !== 'Bearer token-teste' && auth !== 'Bearer token-es-teste') return json(res, 401, { error: { message: 'token inválido' } });
     if (req.method === 'POST' && (m = url.pathname.match(/^\/v[\d.]+\/([^/]+)\/messages$/))) return json(res, 200, { messages: [{ id: `wamid.out.${++n}` }] });
     if (req.method === 'POST' && (m = url.pathname.match(/^\/v[\d.]+\/([^/]+)\/media$/))) return json(res, 200, { id: `media-up-${++n}` });
     if (req.method === 'GET' && (m = url.pathname.match(/^\/v[\d.]+\/([^/]+)\/message_templates$/))) {

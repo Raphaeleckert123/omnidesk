@@ -11,6 +11,8 @@ import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
 import { Channel, Department, Flow } from '../entities/index.js';
 import type { ChannelType } from '../entities/channel.entity.js';
+import { Throttle } from '@nestjs/throttler';
+import { EmbeddedSignupService } from '../whatsapp/embedded-signup.service.js';
 import { WhatsAppClient, type WhatsAppSecrets } from '../whatsapp/whatsapp.client.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -29,6 +31,18 @@ class SecretsDto {
   @IsOptional() @IsString() @MaxLength(1000) accessToken?: string;
   @IsOptional() @IsString() @MaxLength(200) appSecret?: string;
   @IsOptional() @IsString() @MaxLength(200) verifyToken?: string;
+}
+
+class EmbeddedSignupDto {
+  @IsString() @MinLength(10) @MaxLength(2000) code: string;
+  @Transform(trim) @Matches(/^\d{5,30}$/, { message: 'phoneNumberId inválido' }) phoneNumberId: string;
+  @Transform(trim) @Matches(/^\d{5,30}$/, { message: 'WABA ID inválido' }) wabaId: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(80) name?: string;
+  @IsOptional() @Matches(/^\d{6}$/, { message: 'O PIN tem 6 dígitos' }) pin?: string;
+}
+
+class RetrySetupDto {
+  @IsOptional() @Matches(/^\d{6}$/, { message: 'O PIN tem 6 dígitos' }) pin?: string;
 }
 
 class CreateChannelDto {
@@ -54,7 +68,33 @@ export class ChannelsController {
     @InjectRepository(Department) private readonly departments: Repository<Department>,
     @InjectRepository(Flow) private readonly flows: Repository<Flow>,
     private readonly whatsapp: WhatsAppClient,
+    private readonly signup: EmbeddedSignupService,
   ) {}
+
+  /** O painel usa para mostrar (ou não) o botão "Conectar com o Facebook". */
+  @Get('whatsapp/signup-config')
+  signupConfig() {
+    return this.signup.publicConfig();
+  }
+
+  /** Conexão rápida: recebe o código da janela da Meta e cria o canal já configurado. */
+  @Post('whatsapp/embedded-signup')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async embeddedSignup(@CurrentUser() user: AuthUser, @Body() dto: EmbeddedSignupDto, @ClientIp() ip: string) {
+    const { channelId, warnings } = await this.signup.connect(user, dto, ip);
+    const ch = await this.repo.findOneOrFail({
+      where: { id: channelId },
+      select: sel<Channel>('id', 'tenantId', 'type', 'name', 'active', 'publicKey', 'settings', 'secrets', 'createdAt'),
+    });
+    return { channel: this.present(ch), warnings };
+  }
+
+  /** Refaz as etapas da conexão rápida que falharam (webhook ou registro do número). */
+  @Post(':id/whatsapp/retry-setup')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async retrySetup(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RetrySetupDto, @ClientIp() ip: string) {
+    return this.signup.retry(user, id, dto.pin, ip);
+  }
 
   /** Templates aprovados do WhatsApp. Liberado para todos os perfis (atendentes usam no painel). */
   @Roles('admin', 'supervisor', 'agent')
@@ -135,7 +175,7 @@ export class ChannelsController {
       webhookUrl: `${config.publicApiUrl}/api/webhooks/whatsapp/${c.publicKey}`,
       verifyToken: secrets.verifyToken,
       hasAccessToken: !!secrets.accessToken,
-      hasAppSecret: !!secrets.appSecret,
+      hasAppSecret: !!secrets.appSecret || (c.settings?.onboarding === 'embedded' && !!config.meta.appSecret),
     };
   }
 
