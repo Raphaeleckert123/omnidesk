@@ -88,6 +88,9 @@ Segurança e LGPD da Fase 3:
 - Desativar um usuário, mudar o perfil ou trocar a senha **derruba o acesso em até 10 segundos**, inclusive a conexão em tempo real.
 - **Isolamento por empresa e por setor** em todas as consultas. Atendente só vê conversas dele ou da fila dos seus setores. Eventos em tempo real só vão para quem pode ver.
 - Segredos dos canais (tokens da Meta) **criptografados com AES-256-GCM** e nunca devolvidos pela API.
+- **Conteúdo criptografado em repouso**: texto das mensagens, prévias, nomes e arquivos de anexo, análises da IA
+  e estado do robô ficam cifrados (AES-256-GCM) no banco e no disco. Redis com senha; backups cifrados com `age`.
+  Detalhes e limites em [deploy/README.md](deploy/README.md#6-criptografia).
 - Validação estrita de todas as entradas (campos extras são recusados), limites de tamanho, cabeçalhos de segurança (Helmet/CSP), CORS restrito no painel.
 - Tokens de visitante do webchat usam um segredo separado e não acessam o painel (e vice-versa).
 
@@ -155,6 +158,7 @@ Com a API rodando e o seed aplicado num banco limpo:
 cd tests && npm install && npm test     # Fase 1: fluxo de atendimento + segurança (57 verificações)
 node fase2.test.mjs                     # Fase 2 (51 verificações)
 node fase3.test.mjs                     # Fase 3 (54 verificações)
+node cripto.test.mjs                    # criptografia em repouso (depois da Fase 2/3; precisa de DATABASE_URL e MEDIA_DIR)
 ```
 
 Para os testes da Fase 2, suba a API com `WHATSAPP_GRAPH_URL=http://localhost:4010 FLOW_HTTP_ALLOWED_HOSTS=localhost`:

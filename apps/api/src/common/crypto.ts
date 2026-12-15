@@ -1,4 +1,5 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
+import type { ValueTransformer } from 'typeorm';
 import { config } from '../config.js';
 
 /** Criptografa texto com AES-256-GCM. Formato: v1.<iv>.<tag>.<dados> (base64url). */
@@ -24,4 +25,68 @@ export function randomToken(bytes = 32): string {
 
 export function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
+}
+
+// =============================================================================================
+// Criptografia do conteúdo dos atendimentos (mensagens, prévias, análises da IA, estado do robô,
+// anexos). Usa chaves DERIVADAS da DATA_ENCRYPTION_KEY (HKDF), uma para cada finalidade, para que
+// a mesma chave nunca seja usada em dois contextos. Dados gravados antes desta camada continuam
+// legíveis (sem o prefixo, são devolvidos como estão) e são convertidos pela migração.
+// =============================================================================================
+
+const derive = (info: string) => Buffer.from(hkdfSync('sha256', config.encryptionKey, Buffer.alloc(0), info, 32));
+const DATA_KEY = derive('omnidesk:conteudo:v1');
+const FILE_KEY = derive('omnidesk:arquivos:v1');
+const TEXT_PREFIX = 'enc1:';
+const FILE_MAGIC = Buffer.from('OMNIENC1');
+
+export const isSealed = (v: unknown): v is string => typeof v === 'string' && v.startsWith(TEXT_PREFIX);
+
+/** Texto → "enc1:<iv><tag><dados>" (base64url). */
+export function sealText(plain: string): string {
+  const iv = randomBytes(12);
+  const c = createCipheriv('aes-256-gcm', DATA_KEY, iv);
+  const data = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
+  return TEXT_PREFIX + Buffer.concat([iv, c.getAuthTag(), data]).toString('base64url');
+}
+
+export function openText(v: string): string {
+  if (!isSealed(v)) return v;
+  const raw = Buffer.from(v.slice(TEXT_PREFIX.length), 'base64url');
+  const d = createDecipheriv('aes-256-gcm', DATA_KEY, raw.subarray(0, 12));
+  d.setAuthTag(raw.subarray(12, 28));
+  return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
+}
+
+/** Para colunas texto: grava cifrado, lê em claro. */
+export const encryptedText: ValueTransformer = {
+  to: (v: string | null | undefined) => (v == null || isSealed(v) ? v : sealText(v)),
+  from: (v: string | null) => (v == null ? v : openText(v)),
+};
+
+/** Para colunas jsonb: guarda um texto cifrado dentro do jsonb; lê o objeto original. */
+export const encryptedJson: ValueTransformer = {
+  to: (v: unknown) => (v == null || isSealed(v) ? v : sealText(JSON.stringify(v))),
+  from: (v: unknown) => openJson(v),
+};
+export function openJson<T = unknown>(v: unknown): T | null {
+  if (v == null) return null;
+  if (isSealed(v)) return JSON.parse(openText(v)) as T;
+  if (typeof v === 'string') { try { return JSON.parse(v) as T; } catch { return v as T; } }
+  return v as T;
+}
+
+/** Arquivo → "OMNIENC1" + iv + tag + dados. */
+export function sealFile(plain: Buffer): Buffer {
+  const iv = randomBytes(12);
+  const c = createCipheriv('aes-256-gcm', FILE_KEY, iv);
+  const data = Buffer.concat([c.update(plain), c.final()]);
+  return Buffer.concat([FILE_MAGIC, iv, c.getAuthTag(), data]);
+}
+
+export function openFile(stored: Buffer): Buffer {
+  if (stored.length < 36 || !stored.subarray(0, 8).equals(FILE_MAGIC)) return stored; // anexo antigo, sem cifra
+  const d = createDecipheriv('aes-256-gcm', FILE_KEY, stored.subarray(8, 20));
+  d.setAuthTag(stored.subarray(20, 36));
+  return Buffer.concat([d.update(stored.subarray(36)), d.final()]);
 }

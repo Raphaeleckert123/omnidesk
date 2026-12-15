@@ -1,4 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { openFile, sealFile } from '../common/crypto.js';
+import { Readable } from 'node:stream';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -60,7 +62,8 @@ export class MediaService {
     const key = `${input.tenantId}/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}/${randomUUID()}`;
     const path = join(this.root, key);
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, input.buffer, { mode: 0o600 });
+    // Anexo cifrado no disco (AES-256-GCM); só a API, com a chave, consegue abrir.
+    await writeFile(path, sealFile(input.buffer), { mode: 0o600 });
 
     const manager = em ?? this.repo.manager;
     const media = await manager.save(Media, manager.create(Media, {
@@ -104,13 +107,13 @@ export class MediaService {
   async open(id: string) {
     const m = await this.repo.findOneBy({ id });
     if (!m) return null;
-    return { media: m, stream: createReadStream(join(this.root, m.storageKey)) };
+    return { media: m, stream: Readable.from([await this.read(m)]) };
   }
 
   async read(m: Media): Promise<Buffer> {
     const chunks: Buffer[] = [];
     for await (const c of createReadStream(join(this.root, m.storageKey))) chunks.push(c as Buffer);
-    return Buffer.concat(chunks);
+    return openFile(Buffer.concat(chunks));
   }
 
   private sign(id: string, exp: number) {
