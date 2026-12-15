@@ -11,6 +11,20 @@ function required(name: string, minLength = 1): string {
   return v;
 }
 
+const isProd = process.env.NODE_ENV === 'production';
+
+/** Recusa segredos copiados do arquivo de exemplo ou fracos demais (em produção). */
+function secret(name: string): string {
+  const v = required(name, 32);
+  if (/troque|change-?me|exemplo|example|^(.)\1+$/i.test(v)) {
+    throw new Error(`${name} parece um valor de exemplo. Gere um novo com: openssl rand -base64 48`);
+  }
+  if (isProd && new Set(v).size < 16) {
+    throw new Error(`${name} tem pouca variação de caracteres. Gere um novo com: openssl rand -base64 48`);
+  }
+  return v;
+}
+
 const encryptionKey = Buffer.from(required('DATA_ENCRYPTION_KEY'), 'base64');
 if (encryptionKey.length !== 32) {
   throw new Error('DATA_ENCRYPTION_KEY deve ser 32 bytes em base64 (openssl rand -base64 32)');
@@ -18,19 +32,24 @@ if (encryptionKey.length !== 32) {
 
 export const config = {
   env: process.env.NODE_ENV ?? 'development',
-  isProd: process.env.NODE_ENV === 'production',
+  isProd,
   port: Number(process.env.PORT ?? 3001),
   corsOrigins: (process.env.CORS_ORIGINS ?? 'http://localhost:3000').split(',').map((s) => s.trim()).filter(Boolean),
   publicApiUrl: process.env.PUBLIC_API_URL ?? 'http://localhost:3001',
   databaseUrl: required('DATABASE_URL'),
   redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
   dbSync: process.env.DB_SYNC === 'true',
-  jwtAccessSecret: required('JWT_ACCESS_SECRET', 32),
-  webchatJwtSecret: required('WEBCHAT_JWT_SECRET', 32),
+  jwtAccessSecret: secret('JWT_ACCESS_SECRET'),
+  webchatJwtSecret: secret('WEBCHAT_JWT_SECRET'),
   accessTokenTtlSeconds: 15 * 60,
   refreshTokenTtlDays: 7,
   encryptionKey,
   allowSignup: process.env.ALLOW_SIGNUP === 'true',
+  /** Senhas erradas seguidas de um mesmo IP numa conta até bloquear esse IP. */
   maxLoginAttempts: 5,
   lockMinutes: 15,
+  /** Falhas por conta (todos os IPs, 1 h) até exigir aparelho já conectado. */
+  accountFailLimit: Number(process.env.LOGIN_ACCOUNT_FAIL_LIMIT ?? 30),
+  /** Falhas somadas na empresa (15 min) até exigir aparelho já conectado. */
+  tenantFailLimit: Number(process.env.LOGIN_TENANT_FAIL_LIMIT ?? 100),
 };

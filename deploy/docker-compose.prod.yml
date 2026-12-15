@@ -1,0 +1,71 @@
+# Produção: use junto com o docker-compose.yml da raiz.
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
+# (Caminhos relativos valem a partir da raiz do projeto, onde está o primeiro arquivo.)
+# Só o Caddy (portas 80/443) fica aberto para a internet. API, painel, banco e Redis
+# ficam apenas na rede interna do Docker.
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api, web]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: "${DOMAIN:?defina DOMAIN no .env, por exemplo atendimento.suaempresa.com.br}"
+      ACME_EMAIL: "${ACME_EMAIL:?defina ACME_EMAIL no .env para os avisos do certificado HTTPS}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  api:
+    ports: !reset []
+    environment:
+      # O único proxy que fala com a API é o Caddy/painel, na rede interna do Docker.
+      TRUST_PROXY: uniquelocal
+      CORS_ORIGINS: https://${DOMAIN}
+      PUBLIC_API_URL: https://${DOMAIN}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  web:
+    ports: !reset []
+    build:
+      args:
+        NEXT_PUBLIC_WS_URL: https://${DOMAIN}
+
+  # Backup diário do banco e dos anexos, guardando os últimos BACKUP_KEEP_DAYS dias.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      PGHOST: postgres
+      PGUSER: omni
+      PGDATABASE: omni
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+      - media:/media:ro
+    entrypoint: ["/bin/sh", "/backup.sh", "loop"]
+
+  # Monitoramento (opcional): docker compose ... --profile monitor up -d
+  # Acesse pelo túnel SSH: ssh -L 3002:localhost:3002 servidor  →  http://localhost:3002
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    profiles: [monitor]
+    restart: unless-stopped
+    ports: ["127.0.0.1:3002:3001"]
+    volumes: [kuma:/app/data]
+
+volumes:
+  caddy_data:
+  caddy_config:
+  kuma:

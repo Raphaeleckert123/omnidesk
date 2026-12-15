@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compilação e dependências
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            apps/api/package-lock.json
+            apps/web/package-lock.json
+      - name: API — instalar e compilar
+        working-directory: apps/api
+        run: npm ci && npm run build
+      - name: Painel — instalar e compilar
+        working-directory: apps/web
+        run: npm ci && npm run build
+      - name: Vulnerabilidades conhecidas (altas e críticas)
+        run: |
+          (cd apps/api && npm audit --omit=dev --audit-level=high)
+          (cd apps/web && npm audit --omit=dev --audit-level=high)
+
+  e2e:
+    name: Testes de ponta a ponta
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: omni
+          POSTGRES_PASSWORD: omni-ci
+          POSTGRES_DB: omni_ci
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U omni" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://omni:omni-ci@localhost:5432/omni_ci
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            apps/api/package-lock.json
+            tests/package-lock.json
+      - name: Ferramentas do Postgres e Redis
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client redis-tools
+      - name: Segredos descartáveis só para este teste
+        run: |
+          echo "JWT_ACCESS_SECRET=$(openssl rand -base64 48)" >> "$GITHUB_ENV"
+          echo "WEBCHAT_JWT_SECRET=$(openssl rand -base64 48)" >> "$GITHUB_ENV"
+          echo "DATA_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+      - name: Compilar a API
+        working-directory: apps/api
+        run: npm ci && npm run build
+      - name: Dependências dos testes
+        working-directory: tests
+        run: npm ci
+      - name: Rodar testes
+        env:
+          API_LOG: ${{ runner.temp }}/api.log
+        run: tests/ci.sh
+      - name: Log da API (se falhar)
+        if: failure()
+        run: tail -200 "${{ runner.temp }}/api.log" || true

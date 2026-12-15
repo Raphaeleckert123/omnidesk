@@ -76,7 +76,9 @@ Segurança e LGPD da Fase 3:
 
 - Senhas com **Argon2id**; política de senha forte; tempo de resposta igual para e-mail existente ou não.
 - **2FA (TOTP)** com QR Code; segredo criptografado no banco.
-- **Bloqueio de conta** após 5 tentativas erradas (15 min) e **limite de requisições** por IP (mais restrito no login).
+- **Proteção contra força bruta sem permitir que estranhos tranquem contas:** 5 senhas erradas bloqueiam só o par conta + IP por 15 min; ataques distribuídos (muitas falhas na conta ou na empresa) passam a exigir um aparelho já conectado, e quem já está logado naquele navegador continua entrando. Contadores no Redis. Mais **limite de requisições** por IP (mais restrito no login).
+- **Logout encerra o token de acesso na hora** (não só a renovação) e derruba o tempo real daquela sessão.
+- **Painel com Content-Security-Policy (nonce por requisição) e HSTS**; a API recusa subir com segredos de exemplo.
 - **Access token** de 15 minutos, guardado só na memória do navegador. **Refresh token** em cookie `HttpOnly` + `SameSite=Strict`, guardado no banco só como hash e **trocado a cada uso**. Se um token antigo for reutilizado (sinal de roubo), a sessão inteira é revogada.
 - Desativar um usuário, mudar o perfil ou trocar a senha **derruba o acesso em até 10 segundos**, inclusive a conexão em tempo real.
 - **Isolamento por empresa e por setor** em todas as consultas. Atendente só vê conversas dele ou da fila dos seus setores. Eventos em tempo real só vão para quem pode ver.
@@ -214,6 +216,10 @@ oferece apenas templates.
 | GET/POST | `/api/public/webchat/...` | Widget (público) |
 | GET/POST | `/api/webhooks/whatsapp/:chave` | Webhook da Meta |
 
+## Produção
+
+Para colocar no ar em um servidor próprio, com HTTPS automático, backup diário e monitoramento, siga **[deploy/README.md](deploy/README.md)**.
+
 ## Próximas fases
 
 | Fase | Entrega |
@@ -222,4 +228,4 @@ oferece apenas templates.
 | ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...) |
 | 4. Integrações | Chaves de API por empresa, webhooks de saída, documentação OpenAPI, integrações com CRM/ERP |
 | 5. Voz e gestão | URA de voz (Asterisk/Twilio), relatórios exportáveis, pesquisa de satisfação (CSAT/NPS), Instagram/Messenger/e-mail |
-| 6. Endurecimento | Ferramentas de LGPD (exportar/anonimizar dados), retenção de dados, testes de carga, monitoramento, pentest |
+| 6. Endurecimento | Ferramentas de LGPD (exportar/anonimizar dados), retenção de dados, testes de carga, pentest externo |

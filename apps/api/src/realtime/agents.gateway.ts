@@ -35,6 +35,7 @@ export class AgentsGateway implements OnGatewayInit, OnGatewayConnection {
 
       const deptIds = (await this.members.findBy({ userId: user.id, tenantId: user.tenantId })).map((m) => m.departmentId);
       const join = [rooms.tenant(user.tenantId), rooms.user(user.id), ...deptIds.map(rooms.dept)];
+      if (user.sid) join.push(rooms.session(user.sid));
       if (isSupervisor(user)) join.push(rooms.supervisors(user.tenantId));
       await socket.join(join);
 

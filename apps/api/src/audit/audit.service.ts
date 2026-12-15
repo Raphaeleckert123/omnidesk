@@ -35,7 +35,7 @@ export class AuditService {
     }
   }
 
-  list(tenantId: string, limit = 100, before?: string) {
+  list(tenantId: string, limit = 100, before?: string, action?: string) {
     const qb = this.repo
       .createQueryBuilder('a')
       .leftJoin('users', 'u', 'u.id = a.userId')
@@ -43,7 +43,11 @@ export class AuditService {
       .where('a.tenantId = :tenantId', { tenantId })
       .orderBy('a.createdAt', 'DESC')
       .limit(Math.min(limit, 500));
-    if (before) qb.andWhere('a.createdAt < :before', { before: new Date(before) });
+    if (before) {
+      const d = new Date(before);
+      if (!Number.isNaN(d.getTime())) qb.andWhere('a.createdAt < :before', { before: d });
+    }
+    if (action) qb.andWhere('a.action = :action', { action });
     return qb.getRawMany().then((rows) =>
       rows.map((r) => ({
         id: r.a_id, action: r.a_action, entity: r.a_entity, entityId: r.a_entityId,

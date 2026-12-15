@@ -13,6 +13,10 @@ import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
 import { Department, DepartmentMember, RefreshToken, Tenant, User } from '../entities/index.js';
 import type { SignupDto } from './auth.dto.js';
+import { LoginGuardService } from './login-guard.service.js';
+import { RedisService } from '../common/redis.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
+import { revokedSessionKey } from '../common/guards.js';
 
 export interface SessionMeta { ip?: string; userAgent?: string }
 
@@ -35,6 +39,9 @@ export class AuthService {
   constructor(
     private readonly jwt: JwtService,
     private readonly audit: AuditService,
+    private readonly loginGuard: LoginGuardService,
+    private readonly redis: RedisService,
+    private readonly realtime: RealtimeService,
     @InjectDataSource() private readonly ds: DataSource,
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
@@ -63,36 +70,41 @@ export class AuthService {
     return this.issueSession(user, meta);
   }
 
-  /** Primeira etapa do login. Se o usuário tiver 2FA, devolve um token temporário de MFA. */
-  async login(emailRaw: string, password: string, meta: SessionMeta) {
+  /**
+   * Primeira etapa do login. Se o usuário tiver 2FA, devolve um token temporário de MFA.
+   * `deviceToken` é o refresh token (cookie) que o navegador já tiver: prova de aparelho conhecido.
+   */
+  async login(emailRaw: string, password: string, meta: SessionMeta, deviceToken?: string) {
     const email = emailRaw.toLowerCase().trim();
+    const ip = meta.ip ?? 'desconhecido';
     const user = await this.users.findOne({
       where: { email },
-      select: sel<User>('id', 'tenantId', 'name', 'email', 'role', 'active', 'passwordHash', 'totpEnabled', 'agentStatus', 'failedLogins', 'lockedUntil', 'tokenVersion'),
+      select: sel<User>('id', 'tenantId', 'name', 'email', 'role', 'active', 'passwordHash', 'totpEnabled', 'agentStatus', 'tokenVersion'),
     });
 
     if (!user) {
       await argon2.verify(DUMMY_HASH, password);
       throw new UnauthorizedException('E-mail ou senha inválidos');
     }
-    if (user.lockedUntil && user.lockedUntil > new Date()) {
-      throw new ForbiddenException('Conta bloqueada temporariamente por excesso de tentativas. Tente novamente mais tarde.');
+    const knownDevice = await this.isKnownDevice(user.id, deviceToken);
+    const block = await this.loginGuard.blocked(user.id, user.tenantId, ip, knownDevice);
+    if (block) {
+      throw new ForbiddenException(
+        block === 'pair'
+          ? 'Muitas tentativas erradas a partir deste local. Tente novamente em alguns minutos.'
+          : 'Login temporariamente restrito por excesso de tentativas. Entre por um aparelho já conectado ou tente mais tarde.',
+      );
     }
 
     const ok = await argon2.verify(user.passwordHash, password);
     if (!ok || !user.active) {
       if (ok && !user.active) throw new UnauthorizedException('Usuário desativado');
-      const failed = (user.failedLogins ?? 0) + 1;
-      const lock = failed >= config.maxLoginAttempts;
-      await this.users.update(user.id, {
-        failedLogins: lock ? 0 : failed,
-        lockedUntil: lock ? new Date(Date.now() + config.lockMinutes * 60_000) : null,
-      });
-      await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: lock ? 'auth.locked' : 'auth.login_failed', ip: meta.ip });
+      const lockedNow = await this.loginGuard.fail(user.id, user.tenantId, ip);
+      await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: lockedNow ? 'auth.locked' : 'auth.login_failed', ip: meta.ip });
       throw new UnauthorizedException('E-mail ou senha inválidos');
     }
 
-    if (user.failedLogins > 0) await this.users.update(user.id, { failedLogins: 0, lockedUntil: null });
+    await this.loginGuard.success(user.id, user.tenantId, ip);
 
     if (user.totpEnabled) {
       const mfaToken = await this.jwt.signAsync(
@@ -134,6 +146,7 @@ export class AuthService {
     if (stored.revokedAt) {
       // Token já utilizado: possível roubo. Revoga toda a família.
       await this.refreshTokens.update({ familyId: stored.familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
+      await this.endSession(stored.familyId);
       await this.audit.log({ userId: stored.userId, action: 'auth.refresh_reuse_detected', ip: meta.ip });
       throw new UnauthorizedException();
     }
@@ -149,7 +162,22 @@ export class AuthService {
   async logout(rawToken: string | undefined) {
     if (!rawToken) return;
     const stored = await this.refreshTokens.findOneBy({ tokenHash: sha256(rawToken) });
-    if (stored) await this.refreshTokens.update({ familyId: stored.familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
+    if (!stored) return;
+    await this.refreshTokens.update({ familyId: stored.familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
+    await this.endSession(stored.familyId);
+  }
+
+  /** Invalida na hora o token de acesso desta sessão (não só o refresh) e derruba o tempo real dela. */
+  private async endSession(familyId: string) {
+    await this.redis.client.set(revokedSessionKey(familyId), '1', 'EX', config.accessTokenTtlSeconds + 60);
+    this.realtime.disconnectSession(familyId);
+  }
+
+  /** O navegador apresentou um refresh token válido deste mesmo usuário? */
+  private async isKnownDevice(userId: string, raw?: string) {
+    if (!raw || raw.length > 200) return false;
+    const t = await this.refreshTokens.findOneBy({ tokenHash: sha256(raw) });
+    return !!t && t.userId === userId && !t.revokedAt && t.expiresAt > new Date();
   }
 
   /** Revoga todas as sessões do usuário (troca de senha, desativação). */
@@ -209,7 +237,7 @@ export class AuthService {
 
   private async issueSession(user: User, meta: SessionMeta, familyId: string = randomUUID()): Promise<IssuedSession> {
     const accessToken = await this.jwt.signAsync(
-      { sub: user.id, tid: user.tenantId, role: user.role, name: user.name, typ: 'access', ver: user.tokenVersion },
+      { sub: user.id, tid: user.tenantId, role: user.role, name: user.name, typ: 'access', ver: user.tokenVersion, sid: familyId },
       { secret: config.jwtAccessSecret, expiresIn: config.accessTokenTtlSeconds },
     );
     const refreshToken = randomToken(48);
