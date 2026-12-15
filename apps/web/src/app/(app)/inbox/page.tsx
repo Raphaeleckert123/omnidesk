@@ -70,10 +70,13 @@ export default function InboxPage() {
   }, [load]);
 
   useEffect(() => { void load(); }, [load]);
-  // Aberto a partir do telefone (chamada em curso): seleciona a conversa da ligação.
+  // Aberto a partir do telefone (chamada em curso) ou de um aviso do navegador: seleciona a conversa.
   useEffect(() => {
     const open = (id: string | null) => { if (id) { setSelectedId(id); sessionStorage.removeItem(OPEN_KEY); } };
-    open(sessionStorage.getItem(OPEN_KEY));
+    // ?c=ID: a janela foi aberta por um aviso do navegador.
+    const fromLink = new URLSearchParams(window.location.search).get('c');
+    if (fromLink) window.history.replaceState(null, '', '/inbox');
+    open(fromLink ?? sessionStorage.getItem(OPEN_KEY));
     const onOpen = (e: Event) => open((e as CustomEvent<string>).detail);
     window.addEventListener(OPEN_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_EVENT, onOpen);

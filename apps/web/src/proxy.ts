@@ -41,6 +41,8 @@ export function proxy(request: NextRequest) {
     // Atributos style="" (editor de fluxos, Tailwind) não aceitam nonce.
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' blob: data:",
+    // Service worker dos avisos (sw.js). Sem isto o navegador cairia na regra de script-src e recusaria o registro.
+    "worker-src 'self' blob:",
     "media-src 'self' blob:",
     "font-src 'self' data:",
     `connect-src 'self' ${wsOrigins(request.headers.get('host'))}${sipOrigin()}${isDev ? ' ws://localhost:* http://localhost:*' : ''}`,

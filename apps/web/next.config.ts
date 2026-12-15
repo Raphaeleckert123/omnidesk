@@ -23,7 +23,11 @@ const config: NextConfig = {
     return [{ source: '/api/:path*', destination: `${API_URL}/api/:path*` }];
   },
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    return [
+      { source: '/:path*', headers: securityHeaders },
+      // O navegador confere sempre se há versão nova do service worker (avisos do painel).
+      { source: '/sw.js', headers: [{ key: 'Cache-Control', value: 'no-cache' }] },
+    ];
   },
 };
 

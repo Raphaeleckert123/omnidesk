@@ -44,6 +44,7 @@ node fase2.test.mjs
 node fase3.test.mjs
 node cripto.test.mjs
 node backup.test.mjs
+node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON notificacoes.test.mjs
 # Clientes, etiquetas e campanhas (disparos com a rotina rodando a cada 0,5 s)
 fresh
 node clientes-campanhas.test.mjs

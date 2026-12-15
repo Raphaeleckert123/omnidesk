@@ -23,6 +23,7 @@ WhatsApp Cloud API, editor visual de fluxos (chatbot/URA), mídias e painel em t
 | **Menu automático (URA de texto)** | Saudação configurável e menu numerado para o cliente escolher o setor. Opção inválida é tratada. |
 | **Fila e distribuição** | Conversas entram na fila do setor e vão para quem está online, disponível e com vaga. Quando alguém fica livre, puxa a próxima. Seguro com várias instâncias da API (trava no banco). |
 | **Painel do atendente** | Abas Meus / Fila / Todos / Finalizados, busca, chat em tempo real, notas internas, respostas rápidas com `/atalho`, transferência para setor ou pessoa (com observação), finalizar, dados do contato e histórico de atendimentos anteriores. Avisos sonoros em qualquer tela: conversa nova na fila, mensagem do cliente nos seus atendimentos e conversa atribuída a você (cada um com seu som; liga e desliga no menu lateral). |
+| **Avisos no navegador** | Notificação do sistema (mesmo com o painel minimizado ou em outra aba) quando entra conversa na fila do setor, quando uma conversa é atribuída ao atendente e quando o cliente responde. Só pede permissão quando o atendente clica em ativar; escolhas em *Minha conta*; o texto da mensagem pode ficar de fora. Exige HTTPS (ou `localhost`). |
 | **Status do atendente** | Disponível / em pausa. Só quem está disponível recebe conversas automaticamente. |
 | **Webchat** | Widget para qualquer site, com uma linha de código. Cor e nome configuráveis. Reconecta sozinho e recupera o histórico. |
 | **WhatsApp (Cloud API oficial)** | Webhook com verificação da Meta e validação da assinatura HMAC; recebimento de texto, botões e respostas de listas; envio de texto; status de entrega (enviado/entregue/lido/falhou); eventos duplicados ignorados. |
@@ -267,6 +268,7 @@ node fase2.test.mjs                     # Fase 2 (51 verificações)
 node fase3.test.mjs                     # Fase 3 (54 verificações)
 node cripto.test.mjs                    # criptografia em repouso (depois da Fase 2/3; precisa de DATABASE_URL e MEDIA_DIR)
 node backup.test.mjs                    # backup completo e restauração (depois do cripto; precisa do age, LOG_DIR e BACKUP_DIR)
+node notificacoes.test.mjs              # regras dos avisos do navegador aplicadas aos eventos reais da API
 node clientes-campanhas.test.mjs        # clientes, etiquetas e campanhas (API com CAMPAIGN_TICK_MS=500; precisa de DATABASE_URL)
 node csat-ia-canal.test.mjs             # pesquisa de satisfação e IA por canal (API como na fase 3; precisa de DATABASE_URL)
 node ia-modulo.test.mjs                 # transcrição, avaliação do atendente e melhoria de escrita (API como na fase 3)

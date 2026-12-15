@@ -10,6 +10,7 @@ import {
 import { PhoneDock, PhoneStatusButton } from '@/components/PhoneWidget';
 import { WaCallDock } from '@/components/WaCallDock';
 import { CodeCallCenter } from '@/components/code-call';
+import { NotificationInvite, NotificationWatcher } from '@/components/notifications';
 import { SoundAlerts } from '@/components/sound-alerts';
 import { Avatar, cx } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -112,6 +113,7 @@ function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="print-shell flex h-full flex-col md:flex-row">
+      <NotificationWatcher />
       <header className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-3 py-2 md:hidden">
         <button type="button" onClick={() => setDrawer(true)} aria-label="Abrir menu" className="rounded-md p-1.5 text-xl leading-none text-slate-700 hover:bg-slate-100">☰</button>
         <div className="rgb-flow flex h-6 w-6 items-center justify-center rounded-md text-xs font-bold text-on-brand">O</div>
@@ -166,6 +168,7 @@ function Shell({ children }: { children: ReactNode }) {
               {collapsed ? '⚠' : 'Sem conexão em tempo real. Reconectando...'}
             </div>
           )}
+          {!collapsed && <NotificationInvite />}
           <div className={cx('flex gap-1', collapsed && 'flex-col')}>
             <button onClick={toggleStatus} disabled={busy} title={available ? 'Disponível (clique para pausar)' : 'Em pausa (clique para ficar disponível)'}
               className={cx('flex flex-1 items-center gap-2 rounded-md py-1.5 text-[13px] font-medium transition', collapsed ? 'justify-center px-2' : 'px-2.5',

@@ -8,6 +8,7 @@ import { Badge, Button, ErrorText, Modal, Select } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { dateTime } from '@/lib/format';
+import { markSelfAssigned } from '@/lib/notifications';
 import { usePhone } from '@/lib/phone';
 import { useSocketEvent } from '@/lib/socket';
 import { isSupervisor, PRIORITY_LABEL, STATUS_LABEL, type ConversationEventRow, type ConversationView, type Message } from '@/lib/types';
@@ -136,7 +137,7 @@ export function ConversationPanel({ id, onChanged, onGone }: { id: string; onCha
                 📞 Ligar
               </Button>
             )}
-            {canAccept && <Button onClick={() => act(() => api.post(`/conversations/${id}/accept`))}>{conv.status === 'open' ? 'Assumir' : 'Atender'}</Button>}
+            {canAccept && <Button onClick={() => act(() => { markSelfAssigned(id); return api.post(`/conversations/${id}/accept`); })}>{conv.status === 'open' ? 'Assumir' : 'Atender'}</Button>}
             {canManage && (
               <Select className="w-28 text-sm" value={conv.priority} aria-label="Prioridade" title="Prioridade do atendimento"
                 onChange={(e) => act(() => api.patch(`/conversations/${id}/priority`, { priority: Number(e.target.value) }))}>
