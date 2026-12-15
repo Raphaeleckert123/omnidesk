@@ -80,6 +80,8 @@ Segurança e LGPD da Fase 3:
 - **2FA resistente a força bruta e reuso:** no máximo 5 códigos por login e 15 por conta a cada 15 min; cada etapa de verificação e cada código valem uma única vez.
 - **Webchat:** limite de mensagens por visitante (não só por IP).
 - **IA protegida contra falas forjadas:** cada mensagem vai ao modelo marcada com quem a enviou, e o cliente não consegue se passar por atendente dentro do texto.
+- **Painel só pela rede da empresa ou VPN** (`PANEL_ALLOWED_NETWORKS`): da internet, só o webchat, o webhook oficial do WhatsApp e links de mídia assinados respondem. Conferido no Caddy e na API.
+- **IPv6 e HTTP/3** em produção; limites de tentativa contam a faixa /64 inteira, e a proteção SSRF reconhece IPv4 escondido em formatos IPv6.
 - **Logout encerra o token de acesso na hora** (não só a renovação) e derruba o tempo real daquela sessão.
 - **Painel com Content-Security-Policy (nonce por requisição) e HSTS**; a API recusa subir com segredos de exemplo.
 - **Access token** de 15 minutos, guardado só na memória do navegador. **Refresh token** em cookie `HttpOnly` + `SameSite=Strict`, guardado no banco só como hash e **trocado a cada uso**. Se um token antigo for reutilizado (sinal de roubo), a sessão inteira é revogada.
@@ -221,7 +223,7 @@ oferece apenas templates.
 
 ## Produção
 
-Para colocar no ar em um servidor próprio, com HTTPS automático, backup diário e monitoramento, siga **[deploy/README.md](deploy/README.md)**.
+Para colocar no ar em um servidor próprio, com HTTPS automático (IPv4, IPv6 e HTTP/3), painel restrito à rede da empresa ou VPN, backup diário e monitoramento, siga **[deploy/README.md](deploy/README.md)**.
 
 ## Próximas fases
 

@@ -129,7 +129,12 @@ const lead = (await http('GET', '/api/conversations?view=all&search=Rafael', nul
 check(lead?.department?.name === 'Comercial' && lead.contact.email === 'rafael@empresa.com.br', 'fluxo: setor Comercial e e-mail salvo no cadastro do contato');
 
 // Cenário 3: proteção contra SSRF no bloco HTTP
-for (const url of ['http://127.0.0.1:4010/api/boleto?cpf={{vars.cpf}}', 'http://169.254.169.254/latest/meta-data/']) {
+for (const url of [
+  'http://127.0.0.1:4010/api/boleto?cpf={{vars.cpf}}', 'http://169.254.169.254/latest/meta-data/',
+  // IPv6 que embute endereço interno: mapeado, "compatível", 6to4 e NAT64 local
+  'http://[::ffff:127.0.0.1]:4010/api/boleto', 'http://[::127.0.0.1]:4010/api/boleto',
+  'http://[2002:7f00:1::]:4010/api/boleto', 'http://[64:ff9b:1::7f00:1]:4010/api/boleto',
+]) {
   await http('PATCH', `/api/flows/${flowId}`, { draft: graph(url) }, T);
   await http('POST', `/api/flows/${flowId}/publish`, null, T);
   const before = calls.filter((c) => c.path === '/api/boleto').length;

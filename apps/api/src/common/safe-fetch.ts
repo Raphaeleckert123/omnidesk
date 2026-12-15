@@ -1,4 +1,5 @@
 import { BlockList, isIP } from 'node:net';
+import { embeddedIpv4, ipv6Bytes } from './ip.js';
 import { lookup } from 'node:dns';
 import { lookup as lookupAsync } from 'node:dns/promises';
 import { Agent, ProxyAgent, fetch as undiciFetch } from 'undici';
@@ -12,19 +13,30 @@ import { Agent, ProxyAgent, fetch as undiciFetch } from 'undici';
 const blocked = new BlockList();
 for (const [net, prefix] of [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
-  ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
+  ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15],
+  ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ] as const) blocked.addSubnet(net, prefix, 'ipv4');
-for (const [net, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['64:ff9b::', 96]] as const) {
+// IPv6: não especificado/loopback/compatível (::/96), privado (ULA), link-local, site-local (obsoleto),
+// multicast, NAT64 (global e local), descarte, Teredo, documentação, ORCHID e 6to4.
+for (const [net, prefix] of [
+  ['::', 96], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8], ['64:ff9b::', 96], ['64:ff9b:1::', 48],
+  ['100::', 64], ['2001::', 32], ['2001:db8::', 32], ['2001:10::', 28], ['2001:20::', 28], ['2002::', 16],
+] as const) {
   blocked.addSubnet(net, prefix, 'ipv6');
 }
 
 export function isBlockedAddress(address: string): boolean {
-  const mapped = address.toLowerCase().match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) return blocked.check(mapped[1]!, 'ipv4');
-  const family = isIP(address);
+  const family = isIP(address.split('%')[0]!);
   if (family === 4) return blocked.check(address, 'ipv4');
-  if (family === 6) return blocked.check(address, 'ipv6');
-  return true;
+  if (family !== 6) return true;
+  const bytes = ipv6Bytes(address);
+  if (!bytes) return true;
+  // Qualquer formato que embuta um IPv4 (mapeado, em hexadecimal, 6to4, NAT64) é julgado pelo IPv4.
+  const v4 = embeddedIpv4(bytes);
+  if (v4 && blocked.check(v4, 'ipv4')) return true;
+  if (bytes[0] === 0 && bytes[1] === 0 && bytes.slice(2, 10).every((b) => b === 0) && bytes[10] === 0xff && bytes[11] === 0xff) return false;
+  const canonical = Array.from({ length: 8 }, (_, i) => ((bytes[i * 2]! << 8) | bytes[i * 2 + 1]!).toString(16)).join(':');
+  return blocked.check(canonical, 'ipv6');
 }
 
 /** Lê uma lista de hosts de uma variável de ambiente (separados por vírgula). */

@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { RedisService } from '../common/redis.service.js';
 import { config } from '../config.js';
+import { clientKey } from '../common/ip.js';
 
 /**
  * Proteção contra força bruta SEM permitir que um estranho tranque a conta de outra pessoa.
  *
- * - Conta + IP: após N senhas erradas, só AQUELE IP fica bloqueado para AQUELA conta.
+ * - Conta + IP: após N senhas erradas, só AQUELE IP (ou faixa /64, em IPv6) fica bloqueado para AQUELA conta.
  *   O dono da conta, entrando de outro lugar, continua conseguindo.
  * - Conta (todos os IPs): muitas falhas na mesma conta (ataque distribuído) bloqueiam a conta
  *   apenas para aparelhos desconhecidos. Quem já tem sessão válida neste navegador entra normalmente.
@@ -18,7 +19,7 @@ export class LoginGuardService {
   constructor(private readonly redis: RedisService) {}
 
   private keys(userId: string, tenantId: string, ip: string) {
-    return { pair: `lg:pair:${userId}:${ip}`, acct: `lg:acct:${userId}`, tenant: `lg:tenant:${tenantId}` };
+    return { pair: `lg:pair:${userId}:${clientKey(ip)}`, acct: `lg:acct:${userId}`, tenant: `lg:tenant:${tenantId}` };
   }
 
   /** Motivo do bloqueio, ou null se pode tentar. */

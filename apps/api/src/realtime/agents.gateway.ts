@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { OnGatewayConnection, OnGatewayInit, WebSocketGateway } from '@nestjs/websockets';
 import type { Namespace, Socket } from 'socket.io';
 import { Repository } from 'typeorm';
+import { clientIpOf, isPanelAllowed } from '../common/network.js';
 import { TokenVerifier } from '../common/guards.js';
 import { isSupervisor } from '../common/types.js';
 import { config } from '../config.js';
@@ -28,6 +29,7 @@ export class AgentsGateway implements OnGatewayInit, OnGatewayConnection {
 
   async handleConnection(socket: Socket) {
     try {
+      if (!isPanelAllowed(clientIpOf(socket.request))) throw new Error('rede não autorizada');
       const token = socket.handshake.auth?.token;
       if (typeof token !== 'string') throw new Error('sem token');
       const user = await this.tokens.verify(token);
