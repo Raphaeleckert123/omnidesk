@@ -1,5 +1,6 @@
 import { AiUsage } from './ai-usage.entity.js';
 import { AuditLog } from './audit-log.entity.js';
+import { BackupRun } from './backup-run.entity.js';
 import { Channel } from './channel.entity.js';
 import { Contact } from './contact.entity.js';
 import { Conversation } from './conversation.entity.js';
@@ -13,8 +14,8 @@ import { RefreshToken } from './refresh-token.entity.js';
 import { Tenant } from './tenant.entity.js';
 import { User } from './user.entity.js';
 
-export { AiUsage, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User };
+export { AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User };
 
 export const ENTITIES = [
-  AiUsage, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User,
+  AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User,
 ];

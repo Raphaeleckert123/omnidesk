@@ -159,6 +159,7 @@ cd tests && npm install && npm test     # Fase 1: fluxo de atendimento + seguran
 node fase2.test.mjs                     # Fase 2 (51 verificações)
 node fase3.test.mjs                     # Fase 3 (54 verificações)
 node cripto.test.mjs                    # criptografia em repouso (depois da Fase 2/3; precisa de DATABASE_URL e MEDIA_DIR)
+node backup.test.mjs                    # backup completo e restauração (depois do cripto; precisa do age, LOG_DIR e BACKUP_DIR)
 ```
 
 Para os testes da Fase 2, suba a API com `WHATSAPP_GRAPH_URL=http://localhost:4010 FLOW_HTTP_ALLOWED_HOSTS=localhost`:
@@ -227,7 +228,12 @@ oferece apenas templates.
 
 ## Produção
 
-Para colocar no ar em um servidor próprio, com HTTPS automático (IPv4, IPv6 e HTTP/3), painel restrito à rede da empresa ou VPN, backup diário e monitoramento, siga **[deploy/README.md](deploy/README.md)**.
+Para colocar no ar em um servidor próprio, com HTTPS automático (IPv4, IPv6 e HTTP/3), painel restrito à rede da empresa ou VPN, backup e monitoramento, siga **[deploy/README.md](deploy/README.md)**.
+
+**Backup completo:** todo dia e quando pedido no painel (*Configurações → Backups*), com conversas e dados, anexos,
+chaves (só em backup cifrado), logs e a própria aplicação. Cifrado com `age`, com conferência de integridade, teste de
+restauração numa base temporária (`sh deploy/restore.sh --teste ROTULO`) e passo a passo para montar um servidor novo
+só com o backup. Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 
 ## Próximas fases
 

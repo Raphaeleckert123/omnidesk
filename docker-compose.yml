@@ -55,7 +55,12 @@ services:
       AI_ALLOWED_PRIVATE_HOSTS: ${AI_ALLOWED_PRIVATE_HOSTS:-}
       # Chave do Claude do servidor (opcional; cada empresa pode cadastrar a sua no painel).
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-    volumes: [media:/app/storage]
+      # Logs da API também em arquivo (um por dia), que entram no backup.
+      LOG_DIR: /app/logs
+      LOG_KEEP_DAYS: ${LOG_KEEP_DAYS:-30}
+      # Quem vê e pede backups no painel. Vazio = administradores da primeira empresa cadastrada.
+      BACKUP_ADMIN_EMAILS: ${BACKUP_ADMIN_EMAILS:-}
+    volumes: [media:/app/storage, api_logs:/app/logs]
     ports: ["3001:3001"]
 
   web:
@@ -72,3 +77,4 @@ volumes:
   pgdata:
   redisdata:
   media:
+  api_logs:
