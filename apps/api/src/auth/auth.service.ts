@@ -108,7 +108,7 @@ export class AuthService {
 
     if (user.totpEnabled) {
       const mfaToken = await this.jwt.signAsync(
-        { sub: user.id, typ: 'mfa' },
+        { sub: user.id, typ: 'mfa', jti: randomUUID() },
         { secret: config.jwtAccessSecret, expiresIn: 300 },
       );
       return { mfaRequired: true as const, mfaToken };
@@ -118,13 +118,21 @@ export class AuthService {
   }
 
   async verifyMfa(mfaToken: string, code: string, meta: SessionMeta): Promise<IssuedSession> {
-    let payload: { sub: string; typ: string };
+    let payload: { sub: string; typ: string; jti?: string };
     try {
       payload = await this.jwt.verifyAsync(mfaToken, { secret: config.jwtAccessSecret });
     } catch {
       throw new UnauthorizedException('Sessão de verificação expirada. Faça login novamente.');
     }
-    if (payload.typ !== 'mfa') throw new UnauthorizedException();
+    if (payload.typ !== 'mfa' || !payload.jti) throw new UnauthorizedException();
+    // Cada etapa de verificação aceita poucas tentativas; a conta inteira também tem um teto,
+    // então trocar de IP ou refazer o login não permite chutar os 1 milhão de códigos.
+    const perToken = await this.redis.hit(`mfa:try:${payload.jti}`, 600);
+    const perUser = await this.redis.hit(`mfa:user:${payload.sub}`, config.lockMinutes * 60);
+    if (perToken > config.mfaAttemptsPerLogin) throw new UnauthorizedException('Muitas tentativas. Faça login novamente.');
+    if (perUser > config.mfaAttemptsPerAccount) {
+      throw new ForbiddenException('Verificação em duas etapas bloqueada temporariamente por excesso de tentativas.');
+    }
     const user = await this.users.findOne({
       where: { id: payload.sub, active: true },
       select: sel<User>('id', 'tenantId', 'name', 'email', 'role', 'totpSecret', 'totpEnabled', 'agentStatus', 'tokenVersion'),
@@ -133,6 +141,11 @@ export class AuthService {
       if (user) await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.mfa_failed', ip: meta.ip });
       throw new UnauthorizedException('Código inválido');
     }
+    // Uso único: a mesma etapa de verificação e o mesmo código não abrem uma segunda sessão.
+    if (!(await this.redis.once(`mfa:used:${payload.jti}`, 600)) || !(await this.redis.once(`totp:used:${user.id}:${code}`, 120))) {
+      throw new UnauthorizedException('Código já utilizado. Aguarde o próximo código.');
+    }
+    await this.redis.client.del(`mfa:user:${user.id}`);
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.login', meta: { mfa: true }, ip: meta.ip });
     return this.issueSession(user, meta);
   }

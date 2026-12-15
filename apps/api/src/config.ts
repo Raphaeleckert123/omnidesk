@@ -48,6 +48,12 @@ export const config = {
   /** Senhas erradas seguidas de um mesmo IP numa conta até bloquear esse IP. */
   maxLoginAttempts: 5,
   lockMinutes: 15,
+  /** Códigos 2FA errados aceitos por login (depois, é preciso digitar a senha de novo). */
+  mfaAttemptsPerLogin: 5,
+  /** Códigos 2FA errados por conta em lockMinutes, somando todos os logins. */
+  mfaAttemptsPerAccount: 15,
+  /** Mensagens por minuto de um mesmo visitante do webchat. */
+  visitorMessagesPerMinute: 20,
   /** Falhas por conta (todos os IPs, 1 h) até exigir aparelho já conectado. */
   accountFailLimit: Number(process.env.LOGIN_ACCOUNT_FAIL_LIMIT ?? 30),
   /** Falhas somadas na empresa (15 min) até exigir aparelho já conectado. */

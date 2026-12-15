@@ -77,6 +77,9 @@ Segurança e LGPD da Fase 3:
 - Senhas com **Argon2id**; política de senha forte; tempo de resposta igual para e-mail existente ou não.
 - **2FA (TOTP)** com QR Code; segredo criptografado no banco.
 - **Proteção contra força bruta sem permitir que estranhos tranquem contas:** 5 senhas erradas bloqueiam só o par conta + IP por 15 min; ataques distribuídos (muitas falhas na conta ou na empresa) passam a exigir um aparelho já conectado, e quem já está logado naquele navegador continua entrando. Contadores no Redis. Mais **limite de requisições** por IP (mais restrito no login).
+- **2FA resistente a força bruta e reuso:** no máximo 5 códigos por login e 15 por conta a cada 15 min; cada etapa de verificação e cada código valem uma única vez.
+- **Webchat:** limite de mensagens por visitante (não só por IP).
+- **IA protegida contra falas forjadas:** cada mensagem vai ao modelo marcada com quem a enviou, e o cliente não consegue se passar por atendente dentro do texto.
 - **Logout encerra o token de acesso na hora** (não só a renovação) e derruba o tempo real daquela sessão.
 - **Painel com Content-Security-Policy (nonce por requisição) e HSTS**; a API recusa subir com segredos de exemplo.
 - **Access token** de 15 minutos, guardado só na memória do navegador. **Refresh token** em cookie `HttpOnly` + `SameSite=Strict`, guardado no banco só como hash e **trocado a cada uso**. Se um token antigo for reutilizado (sinal de roubo), a sessão inteira é revogada.

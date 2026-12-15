@@ -1,5 +1,5 @@
 import {
-  Body, CanActivate, Controller, ExecutionContext, Get, Injectable, NotFoundException, Param, Post, Req, UnauthorizedException, UseGuards,
+  HttpException, HttpStatus, Body, CanActivate, Controller, ExecutionContext, Get, Injectable, NotFoundException, Param, Post, Req, UnauthorizedException, UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -14,6 +14,8 @@ import { ConversationsService } from '../conversations/conversations.service.js'
 import { MessagingService } from '../conversations/messaging.service.js';
 import { Channel, Contact, Conversation, Message } from '../entities/index.js';
 import { VisitorTokenService } from './visitor-token.service.js';
+import { RedisService } from '../common/redis.service.js';
+import { config } from '../config.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -48,6 +50,7 @@ class VisitorGuard implements CanActivate {
 export class WebchatController {
   constructor(
     private readonly tokens: VisitorTokenService,
+    private readonly redis: RedisService,
     private readonly conversations: ConversationsService,
     private readonly messaging: MessagingService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
@@ -97,6 +100,10 @@ export class WebchatController {
   @Post('messages')
   async send(@Req() req: { visitor: VisitorAuth }, @Body() dto: VisitorMessageDto) {
     const v = req.visitor;
+    // Limite por visitante (não só por IP): trocar de IP não permite inundar a fila de atendimento.
+    if ((await this.redis.hit(`wc:msg:${v.contactId}`, 60)) > config.visitorMessagesPerMinute) {
+      throw new HttpException('Muitas mensagens em pouco tempo. Aguarde um instante.', HttpStatus.TOO_MANY_REQUESTS);
+    }
     const channel = await this.channels.findOneByOrFail({ id: v.channelId, tenantId: v.tenantId });
     const contact = await this.contacts.findOneByOrFail({ id: v.contactId, tenantId: v.tenantId });
     const msg = await this.conversations.handleInbound({ channel, contact, body: dto.body });

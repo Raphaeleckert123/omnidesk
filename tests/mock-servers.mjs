@@ -10,8 +10,8 @@ let n = 0;
 // Decide a resposta como um modelo "bem-comportado" faria, a partir do prompt montado pela API do OmniDesk.
 function lastCustomerLine(prompt) {
   const conv = prompt.split('<conversa>')[1]?.split('</conversa>')[0] ?? '';
-  const lines = conv.trim().split('\n').filter((l) => l.startsWith('Cliente:'));
-  return (lines.at(-1) ?? '').replace(/^Cliente:\s*/, '');
+  const msgs = [...conv.matchAll(/<mensagem de="Cliente">([\s\S]*?)<\/mensagem>/g)].map((m) => m[1]);
+  return msgs.at(-1) ?? '';
 }
 function articles(prompt) {
   return [...prompt.matchAll(/<artigo titulo="([^"]*)">\n([\s\S]*?)\n<\/artigo>/g)].map((m) => ({ title: m[1], content: m[2] }));
