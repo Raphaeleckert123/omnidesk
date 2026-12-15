@@ -48,8 +48,13 @@
 		reverse_proxy 127.0.0.1:3000
 	}
 
+	# Log de acesso em arquivo (entra no backup). Ver: omni exec caddy tail -f /var/log/caddy/access.log
 	log {
-		output stdout
-		format console
+		output file /var/log/caddy/access.log {
+			roll_size 20MiB
+			roll_keep 10
+			roll_keep_for 720h
+		}
+		format json
 	}
 }

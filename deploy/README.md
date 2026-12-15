@@ -91,24 +91,92 @@ O bloqueio é feito **duas vezes**: no Caddy e dentro da API. Se um dos dois for
 
 ## 5. Backup
 
-- O serviço `backup` faz, todo dia às `BACKUP_HOUR` horas, um dump do banco e um `.tar.gz` dos anexos em `./backups`, guardando `BACKUP_KEEP_DAYS` dias.
-- **Backups cifrados** (recomendado). No **seu computador**, não no servidor:
-  ```sh
-  age-keygen -o omnidesk-backup.key      # mostra "Public key: age1..."
-  ```
-  Coloque a chave pública em `BACKUP_AGE_RECIPIENT` no `.env` do servidor e guarde o arquivo `omnidesk-backup.key`
-  com você (cofre de senhas + uma cópia offline). Os backups passam a sair como `.dump.age` e `.tar.gz.age`: quem
-  copiar a pasta de backups, ou o servidor inteiro, não consegue abri-los. Pode mandá-los para qualquer nuvem.
-- Backup manual agora: `omni exec backup sh /backup.sh now`
-- **Copie a pasta `backups/` para fora do servidor** (outro servidor, Google Drive com `rclone`, S3...). Backup que fica só no mesmo disco não protege contra perda do servidor.
-- **Teste a restauração** pelo menos uma vez:
-  ```sh
-  sh deploy/restore.sh backups/omni_AAAA-MM-DD_HHMM.dump backups/media_AAAA-MM-DD_HHMM.tar.gz
-  # cifrados: leve a chave privada só durante a restauração e apague depois
-  AGE_KEY=/caminho/omnidesk-backup.key sh deploy/restore.sh backups/omni_...dump.age backups/media_...tar.gz.age
-  ```
-- O backup também precisa da `DATA_ENCRYPTION_KEY` para ser útil: as mensagens e anexos dentro dele continuam
-  cifrados com ela. Guarde as duas chaves em lugares separados do servidor.
+O serviço `backup` faz um **backup completo** todo dia às `BACKUP_HOUR` horas (horário do container, UTC) e sempre que
+o administrador pede no painel (**Configurações → Backups → Fazer backup agora**). Os arquivos ficam em `./backups`
+por `BACKUP_KEEP_DAYS` dias, todos com o mesmo rótulo de data e hora (ex.: `2026-12-15_030000`):
+
+| Arquivo | O que tem |
+|---|---|
+| `omni_*.dump` | Banco inteiro: conversas, mensagens, contatos, usuários, setores, fluxos, configurações e auditoria |
+| `media_*.tar.gz` | Anexos (fotos, áudios, documentos) |
+| `keys_*.tar.gz` | **Chaves**: o `.env` do servidor, com a `DATA_ENCRYPTION_KEY` e os demais segredos. **Só em backup cifrado** |
+| `logs_*.tar.gz` | Logs da API (um arquivo por dia), log de acesso do Caddy, log dos backups e a auditoria em CSV |
+| `app_*.tar.gz` | A aplicação: código, `docker-compose`, `Caddyfile` e scripts (sem `.env`, dependências nem compilados) |
+| `manifest_*.json` | Versão da aplicação, tamanhos e contagens (sem segredos, nunca cifrado) |
+| `checksums_*.sha256` | Conferência de integridade de cada arquivo |
+
+No painel aparecem o último backup, se está cifrado, se as chaves foram incluídas, a versão e o histórico (inclusive
+falhas, com o motivo). Os backups cobrem **o servidor inteiro** (todas as empresas), então só o administrador da
+plataforma vê essa tela: os e-mails em `BACKUP_ADMIN_EMAILS` ou, se vazio, os administradores da primeira empresa
+cadastrada. A tela não baixa arquivos: eles só saem do servidor por quem tem acesso a ele.
+
+### Cifrar os backups (recomendado, e obrigatório para levar as chaves)
+
+No **seu computador**, não no servidor:
+
+```sh
+age-keygen -o omnidesk-backup.key      # mostra "Public key: age1..."
+```
+
+Coloque a chave pública em `BACKUP_AGE_RECIPIENT` no `.env` do servidor e guarde `omnidesk-backup.key` com você
+(cofre de senhas + uma cópia offline). Todos os arquivos de dados passam a sair como `.age`: quem copiar a pasta de
+backups, ou o servidor inteiro, não consegue abri-los. Pode mandá-los para qualquer nuvem.
+
+**Como as chaves ficam protegidas:** o `.env` só entra em backup **cifrado** (sem `BACKUP_AGE_RECIPIENT`, ele nunca
+entra, e o painel avisa). Assim, com o backup e a chave privada do age você monta um servidor novo do zero. A
+contrapartida: **a chave privada do age passa a abrir tudo**, então ela não pode ficar no servidor nem junto dos
+backups. Se preferir guardar as chaves só no cofre de senhas, use `BACKUP_INCLUDE_KEYS=false`.
+
+### Comandos
+
+```sh
+omni exec backup sh /backup.sh now                 # backup agora (ou pelo painel)
+omni exec backup sh /backup.sh verify 2026-12-15_030000   # confere a integridade de um backup
+```
+
+- **Copie a pasta `backups/` para fora do servidor** (outro servidor, Google Drive com `rclone`, S3...). Backup que
+  fica só no mesmo disco não protege contra perda do servidor.
+
+### Testar a restauração (faça pelo menos uma vez por mês)
+
+```sh
+AGE_KEY=/caminho/omnidesk-backup.key sh deploy/restore.sh --teste 2026-12-15_030000
+```
+
+Não mexe em nada: confere a integridade, abre cada arquivo e restaura o banco numa base temporária, comparando
+o número de empresas, usuários, contatos, conversas, mensagens e registros de auditoria com o do momento do backup.
+Leve a chave privada para o servidor só durante o teste e apague depois.
+
+### Restaurar no mesmo servidor
+
+```sh
+AGE_KEY=/caminho/omnidesk-backup.key sh deploy/restore.sh 2026-12-15_030000
+```
+
+Pede confirmação, para a API, o painel e o serviço de backup, troca o banco e os anexos pelos do backup e sobe tudo
+de novo. O `.env` precisa ter a mesma `DATA_ENCRYPTION_KEY` do backup. Backups antigos (só banco e anexos) também
+restauram: `sh deploy/restore.sh backups/omni_....dump.age backups/media_....tar.gz.age`.
+
+### Servidor novo (perdi o servidor)
+
+Com os arquivos do backup e a chave privada do age:
+
+```sh
+mkdir omnidesk && age -d -i omnidesk-backup.key app_2026-12-15_030000.tar.gz.age | tar -xz -C omnidesk
+cd omnidesk && mkdir backups && cp /onde/estao/os/backups/*2026-12-15_030000* backups/
+AGE_KEY=../omnidesk-backup.key sh deploy/restore.sh --chaves 2026-12-15_030000 .env   # recupera o .env
+docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
+AGE_KEY=../omnidesk-backup.key sh deploy/restore.sh 2026-12-15_030000
+```
+
+Ajuste `DOMAIN` no `.env` se mudou e aponte o DNS para o servidor novo. Logs e aplicação de um backup podem ser
+abertos para consulta com `sh deploy/restore.sh --extrair ROTULO pasta`.
+
+### Logs
+
+- API: `omni logs -f api` e, em arquivo, um por dia no volume `api_logs` (guardados por `LOG_KEEP_DAYS` dias).
+- Caddy (acessos): `omni exec caddy tail -f /var/log/caddy/access.log` (gira a cada 20 MB, até 30 dias).
+- Backups: `omni logs backup` e `backups/backup.log`.
 
 ## 6. Criptografia
 
@@ -119,7 +187,7 @@ O bloqueio é feito **duas vezes**: no Caddy e dentro da API. Se um dos dois for
 | No disco | Arquivos de anexo (fotos, PDFs, áudios) | AES-256-GCM, chave própria derivada da mesma chave mestra |
 | Senhas | Senhas dos usuários e tokens de sessão | Hash (Argon2 / SHA-256), não dá para reverter |
 | Redis | Sessões, bloqueios de login | Senha obrigatória, só na rede interna do Docker |
-| Backups | Dump do banco e anexos | `age` com chave pública; a privada não fica no servidor |
+| Backups | Banco, anexos, chaves, logs e aplicação | `age` com chave pública; a privada não fica no servidor. As chaves só entram em backup cifrado |
 | Disco inteiro | Todo o resto (logs, cache, swap) | **LUKS** — recomendado, ver abaixo |
 
 **O que fica em claro de propósito:** nome, telefone e e-mail dos contatos (são usados na busca e na
@@ -161,7 +229,7 @@ git pull
 omni up -d --build
 ```
 
-As migrações do banco rodam sozinhas quando a API sobe. Faça um backup manual antes de atualizar.
+As migrações do banco rodam sozinhas quando a API sobe. Faça um backup antes de atualizar (painel ou `omni exec backup sh /backup.sh now`).
 
 ## 9. PABX virtual (telefone)
 

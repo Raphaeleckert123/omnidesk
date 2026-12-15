@@ -56,6 +56,11 @@ services:
       AI_ALLOWED_PRIVATE_HOSTS: ${AI_ALLOWED_PRIVATE_HOSTS:-}
       # Chave do Claude do servidor (opcional; cada empresa pode cadastrar a sua no painel).
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Logs da API também em arquivo (um por dia), que entram no backup.
+      LOG_DIR: /app/logs
+      LOG_KEEP_DAYS: ${LOG_KEEP_DAYS:-30}
+      # Quem vê e pede backups no painel. Vazio = administradores da primeira empresa cadastrada.
+      BACKUP_ADMIN_EMAILS: ${BACKUP_ADMIN_EMAILS:-}
       # PABX virtual: sem ARI_URL o canal de voz fica desligado.
       ARI_URL: ${ARI_URL:-}
       ARI_PASSWORD: ${ARI_PASSWORD:-}
@@ -63,6 +68,7 @@ services:
       VOIP_ICE_SERVERS: ${VOIP_ICE_SERVERS:-}
     volumes:
       - media:/app/storage
+      - api_logs:/app/logs
       # Pastas compartilhadas com o Asterisk: troncos/ramais gerados pela API e áudios da URA.
       - voip_config:/app/voip/config
       - voip_sounds:/app/voip/sounds
@@ -106,6 +112,7 @@ volumes:
   pgdata:
   redisdata:
   media:
+  api_logs:
   voip_config:
   voip_sounds:
   voip_rec:

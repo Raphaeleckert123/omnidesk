@@ -9,10 +9,17 @@ import { isPanelAllowed, isPublicPath, PANEL_DENIED, panelRestricted, trustProxy
 import helmet from 'helmet';
 import { join } from 'node:path';
 import { AppModule } from './app.module.js';
+import { FileLogger } from './common/file-logger.js';
 import { RedisIoAdapter } from './realtime/redis-io.adapter.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true, bodyParser: true });
+  // Com LOG_DIR, os logs também vão para arquivos diários (entram no backup).
+  const fileLogger = config.logDir ? new FileLogger(config.logDir, config.logKeepDays) : undefined;
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    rawBody: true,
+    bodyParser: true,
+    ...(fileLogger ? { logger: fileLogger } : {}),
+  });
   const logger = new Logger('Bootstrap');
 
   // Confia apenas em proxies da rede local (Caddy, Next.js) para obter o IP real do cliente.

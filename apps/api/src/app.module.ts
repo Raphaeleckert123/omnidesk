@@ -8,6 +8,8 @@ import { AiService } from './ai/ai.service.js';
 import { KnowledgeService } from './ai/knowledge.service.js';
 import { AuditController } from './audit/audit.controller.js';
 import { AuditService } from './audit/audit.service.js';
+import { BackupsController } from './backups/backups.controller.js';
+import { BackupsService } from './backups/backups.service.js';
 import { AuthController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
 import { LoginGuardService } from './auth/login-guard.service.js';
@@ -54,7 +56,7 @@ import { VoiceService } from './voice/voice.service.js';
   controllers: [
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, DashboardController, AuditController, WebchatController, WhatsAppController,
-    FlowsController, SettingsController, MediaController, AiController, VoiceController,
+    FlowsController, SettingsController, MediaController, AiController, VoiceController, BackupsController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ClientThrottlerGuard },
@@ -62,7 +64,7 @@ import { VoiceService } from './voice/voice.service.js';
     { provide: APP_GUARD, useClass: RolesGuard },
     RedisService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
-    FlowEngine, MediaService, AiService, KnowledgeService,
+    FlowEngine, MediaService, AiService, KnowledgeService, BackupsService,
     AriClient, AcdStore, AsteriskConfigService, VoiceService,
   ],
 })
