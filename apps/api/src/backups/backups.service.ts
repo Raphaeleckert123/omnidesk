@@ -1,0 +1,79 @@
+import { ForbiddenException, Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { In, Repository } from 'typeorm';
+import { AuditService } from '../audit/audit.service.js';
+import { config } from '../config.js';
+import { BackupRun, Tenant, User } from '../entities/index.js';
+import { sel, type AuthUser } from '../common/types.js';
+
+/** Pedido parado na fila há mais que isso: o serviço de backup provavelmente não está rodando. */
+const STALLED_MS = 3 * 60_000;
+
+/**
+ * Backups do servidor inteiro (todas as empresas). Por isso só o administrador da plataforma vê e pede:
+ * os e-mails em BACKUP_ADMIN_EMAILS ou, se a lista estiver vazia, os administradores da primeira empresa
+ * cadastrada no servidor (a dona da instalação).
+ */
+@Injectable()
+export class BackupsService {
+  constructor(
+    @InjectRepository(BackupRun) private readonly runs: Repository<BackupRun>,
+    @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
+    private readonly audit: AuditService,
+  ) {}
+
+  async canManage(user: AuthUser): Promise<boolean> {
+    if (user.role !== 'admin') return false;
+    if (config.backupAdminEmails.length) {
+      const u = await this.users.findOne({ where: { id: user.id }, select: sel<User>('id', 'email') });
+      return !!u && config.backupAdminEmails.includes(u.email.toLowerCase());
+    }
+    const [first] = await this.tenants.find({ select: sel<Tenant>('id'), order: { createdAt: 'ASC' }, take: 1 });
+    return first?.id === user.tenantId;
+  }
+
+  private async assertCanManage(user: AuthUser) {
+    if (!(await this.canManage(user))) {
+      throw new ForbiddenException('Os backups do servidor são gerenciados pelo administrador da plataforma');
+    }
+  }
+
+  async list(user: AuthUser) {
+    await this.assertCanManage(user);
+    const rows = await this.runs.find({ order: { createdAt: 'DESC' }, take: 30 });
+    const now = Date.now();
+    const runs = rows.map((r) => ({
+      id: r.id,
+      status: r.status,
+      trigger: r.trigger,
+      label: r.label,
+      encrypted: r.encrypted,
+      keysIncluded: r.keysIncluded,
+      appVersion: r.appVersion,
+      components: (r.components ?? []).map(({ name, bytes }) => ({ name, bytes })),
+      totalBytes: (r.components ?? []).reduce((s, c) => s + (Number(c.bytes) || 0), 0),
+      error: r.error,
+      createdAt: r.createdAt,
+      startedAt: r.startedAt,
+      finishedAt: r.finishedAt,
+      // Arquivos ainda no servidor? (só quando a API enxerga a pasta de backups)
+      available: r.status === 'ok' && r.label && config.backupDir ? existsSync(join(config.backupDir, `manifest_${r.label}.json`)) : null,
+      stalled: r.status === 'requested' && now - r.createdAt.getTime() > STALLED_MS,
+    }));
+    const lastOk = runs.find((r) => r.status === 'ok') ?? null;
+    return { runs, lastOk };
+  }
+
+  /** Pede um backup agora. Se já houver um na fila ou em andamento, devolve esse em vez de criar outro. */
+  async request(user: AuthUser, ip?: string) {
+    await this.assertCanManage(user);
+    const pending = await this.runs.findOne({ where: { status: In(['requested', 'running']) }, order: { createdAt: 'DESC' } });
+    if (pending) return { id: pending.id, status: pending.status, alreadyPending: true };
+    const run = await this.runs.save(this.runs.create({ status: 'requested', trigger: 'manual', requestedBy: user.id }));
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'backup.requested', entity: 'backup', entityId: run.id, ip });
+    return { id: run.id, status: run.status, alreadyPending: false };
+  }
+}

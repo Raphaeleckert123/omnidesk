@@ -58,4 +58,12 @@ export const config = {
   accountFailLimit: Number(process.env.LOGIN_ACCOUNT_FAIL_LIMIT ?? 30),
   /** Falhas somadas na empresa (15 min) até exigir aparelho já conectado. */
   tenantFailLimit: Number(process.env.LOGIN_TENANT_FAIL_LIMIT ?? 100),
+  /** Quem pode ver e pedir backups do servidor. Vazio = administradores da primeira empresa cadastrada. */
+  backupAdminEmails: (process.env.BACKUP_ADMIN_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+  /** Pasta de backups vista pela API (só leitura), para mostrar no painel se os arquivos ainda existem. */
+  backupDir: process.env.BACKUP_DIR || null,
+  /** Pasta onde a API grava os próprios logs (um arquivo por dia). Vazio = só na saída padrão. */
+  logDir: process.env.LOG_DIR || null,
+  /** Dias de logs guardados em LOG_DIR. */
+  logKeepDays: Math.max(1, Number(process.env.LOG_KEEP_DAYS ?? 30) || 30),
 };

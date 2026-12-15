@@ -13,7 +13,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
 COPY public ./public
-RUN mkdir -p /app/storage && chown node:node /app/storage
+RUN mkdir -p /app/storage /app/logs && chown node:node /app/storage /app/logs
 ENV MEDIA_DIR=/app/storage
 USER node
 EXPOSE 3001
