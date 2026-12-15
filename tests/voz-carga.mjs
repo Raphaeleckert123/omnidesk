@@ -29,6 +29,8 @@ function api(method, path, body, token, localAddress) {
     const u = new URL(API + path);
     const data = body ? JSON.stringify(body) : undefined;
     const req = request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method, localAddress,
+      // O endereço de origem é IPv4: força IPv4 também no destino (localhost pode resolver para ::1 primeiro).
+      family: localAddress ? 4 : undefined,
       headers: { ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) } }, (res) => {
       let t = '';
       res.on('data', (c) => (t += c));
