@@ -7,13 +7,17 @@ import { Repository } from 'typeorm';
 import { config } from '../config.js';
 import { User } from '../entities/index.js';
 import { IS_PUBLIC, ROLES_KEY } from './decorators.js';
+import { panelZone, REMOTE_DENIED } from './network.js';
 import { RedisService } from './redis.service.js';
 import type { AuthUser, Role } from './types.js';
 
 /** Chave no Redis que marca uma sessão encerrada (logout) até o token de acesso dela expirar. */
 export const revokedSessionKey = (sid: string) => `rv:sid:${sid}`;
 
-interface CachedState { active: boolean; ver: number; role: Role; at: number }
+interface CachedState { active: boolean; ver: number; role: Role; remote: boolean; at: number }
+
+/** Conta sem acesso remoto tentando entrar pela VPN de acesso remoto. */
+export class RemoteAccessDenied extends Error {}
 const STATE_TTL_MS = 10_000;
 
 /**
@@ -30,12 +34,19 @@ export class TokenVerifier {
     @InjectRepository(User) private readonly users: Repository<User>,
   ) {}
 
-  async verify(token: string): Promise<AuthUser> {
+  /** ip: de onde vem a requisição; pela VPN de acesso remoto, a conta precisa estar liberada e com 2FA. */
+  async verify(token: string, ip?: string): Promise<AuthUser> {
     const payload = await this.jwt.verifyAsync(token, { secret: config.jwtAccessSecret });
     if (payload.typ !== 'access') throw new Error('tipo de token inválido');
-    const state = await this.state(payload.sub);
+    let state = await this.state(payload.sub);
     if (!state?.active || state.ver !== payload.ver) throw new Error('sessão revogada');
     if (payload.sid && (await this.redis.client.exists(revokedSessionKey(payload.sid)))) throw new Error('sessão encerrada');
+    if (ip !== undefined && panelZone(ip) === 'remote' && !state.remote) {
+      // Pode ter acabado de ativar o 2FA ou ganhar a liberação: confere no banco antes de recusar.
+      this.cache.delete(payload.sub);
+      state = await this.state(payload.sub);
+      if (!state?.remote) throw new RemoteAccessDenied(REMOTE_DENIED);
+    }
     return { id: payload.sub, tenantId: payload.tid, role: state.role, name: payload.name, sid: payload.sid };
   }
 
@@ -46,9 +57,9 @@ export class TokenVerifier {
   private async state(userId: string): Promise<CachedState | null> {
     const hit = this.cache.get(userId);
     if (hit && Date.now() - hit.at < STATE_TTL_MS) return hit;
-    const u = await this.users.findOne({ where: { id: userId }, select: sel<User>('id', 'active', 'tokenVersion', 'role') });
+    const u = await this.users.findOne({ where: { id: userId }, select: sel<User>('id', 'active', 'tokenVersion', 'role', 'remoteAccess', 'totpEnabled') });
     if (!u) return null;
-    const s = { active: u.active, ver: u.tokenVersion, role: u.role, at: Date.now() };
+    const s = { active: u.active, ver: u.tokenVersion, role: u.role, remote: u.remoteAccess && u.totpEnabled, at: Date.now() };
     this.cache.set(userId, s);
     if (this.cache.size > 10_000) this.cache.clear();
     return s;
@@ -68,9 +79,10 @@ export class JwtAuthGuard implements CanActivate {
     const header: string | undefined = req.headers.authorization;
     if (!header?.startsWith('Bearer ')) throw new UnauthorizedException();
     try {
-      req.user = await this.tokens.verify(header.slice(7));
+      req.user = await this.tokens.verify(header.slice(7), req.ip ?? '');
       return true;
-    } catch {
+    } catch (e) {
+      if (e instanceof RemoteAccessDenied) throw new ForbiddenException(e.message);
       throw new UnauthorizedException();
     }
   }

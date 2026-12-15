@@ -54,6 +54,9 @@ function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  // No celular o menu vira uma gaveta, que fecha sozinha ao trocar de tela.
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => { setMenuOpen(false); }, [pathname]);
   // Backups cobrem o servidor inteiro: o menu só aparece para o administrador da plataforma.
   const [platformAdmin, setPlatformAdmin] = useState(false);
   useEffect(() => {
@@ -76,10 +79,25 @@ function Shell({ children }: { children: ReactNode }) {
     }
   }
 
+  const current = NAV.flatMap((g) => g.items).find((it) => pathname.startsWith(it.href))?.label ?? (pathname.startsWith('/account') ? 'Minha conta' : 'OmniDesk');
+
   return (
-    <div className="flex h-full">
+    <div className="flex h-full flex-col md:flex-row">
       <NotificationWatcher />
-      <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white">
+      {/* Barra do topo, só no celular */}
+      <header className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
+        <button onClick={() => setMenuOpen(true)} aria-label="Abrir menu" className="rounded-lg p-2 text-slate-600 hover:bg-slate-100">
+          <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+        </button>
+        <div className="min-w-0 flex-1 truncate font-semibold">{current}</div>
+        <span title={available ? 'Disponível' : 'Em pausa'} className={cx('h-2.5 w-2.5 rounded-full', available ? 'bg-emerald-500' : 'bg-amber-500')} />
+        {!connected && <span title="Sem conexão em tempo real" className="h-2.5 w-2.5 rounded-full bg-red-500" />}
+      </header>
+      {menuOpen && <div className="fixed inset-0 z-30 bg-slate-900/40 md:hidden" onClick={() => setMenuOpen(false)} aria-hidden />}
+      <aside className={cx(
+        'fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white transition-transform md:static md:z-auto md:w-60 md:translate-x-0 md:transition-none',
+        menuOpen ? 'translate-x-0 shadow-xl' : '-translate-x-full',
+      )}>
         <div className="flex items-center gap-2 px-5 py-4">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 font-bold text-white">O</div>
           <div className="min-w-0">
@@ -130,7 +148,7 @@ function Shell({ children }: { children: ReactNode }) {
           </button>
         </div>
       </aside>
-      <main className={cx('min-w-0 flex-1', pathname.startsWith('/inbox') || /^\/admin\/flows\/[^/]+/.test(pathname) ? 'overflow-hidden' : 'overflow-y-auto p-8')}>
+      <main className={cx('min-h-0 min-w-0 flex-1', pathname.startsWith('/inbox') || /^\/admin\/flows\/[^/]+/.test(pathname) ? 'overflow-hidden' : 'overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:p-8')}>
         {children}
       </main>
     </div>

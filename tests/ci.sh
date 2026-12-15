@@ -43,6 +43,9 @@ node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON notificacoes.test.mjs
 node whatsapp-conexao.test.mjs
 # Painel restrito à rede da empresa / VPN
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
+# Acesso remoto pela VPN (ex.: Tailscale) só para contas liberadas e com 2FA
+export PANEL_REMOTE_NETWORKS="100.64.0.0/10 fd7a:115c:a1e0::/48"
 fresh
 node rede.test.mjs
+node acesso-remoto.test.mjs
 echo "Todos os testes de ponta a ponta passaram."

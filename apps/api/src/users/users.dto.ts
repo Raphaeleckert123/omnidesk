@@ -12,6 +12,7 @@ export class CreateUserDto {
   @IsIn(ROLES) role: Role;
   @IsOptional() @IsInt() @Min(1) @Max(50) maxConcurrent?: number;
   @IsOptional() @IsArray() @ArrayMaxSize(100) @IsUUID('all', { each: true }) departmentIds?: string[];
+  @IsOptional() @IsBoolean() remoteAccess?: boolean;
 }
 
 export class UpdateUserDto {
@@ -21,6 +22,8 @@ export class UpdateUserDto {
   @IsOptional() @IsInt() @Min(1) @Max(50) maxConcurrent?: number;
   @IsOptional() @IsArray() @ArrayMaxSize(100) @IsUUID('all', { each: true }) departmentIds?: string[];
   @IsOptional() @IsString() @Matches(PASSWORD_RULE, { message: PASSWORD_MESSAGE }) password?: string;
+  /** Liberar entrada pela VPN de acesso remoto (a pessoa também precisa ativar o 2FA). */
+  @IsOptional() @IsBoolean() remoteAccess?: boolean;
 }
 
 export class AgentStatusDto {

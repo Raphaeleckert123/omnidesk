@@ -47,14 +47,45 @@ function buildAllowList(raw: string | undefined): BlockList | null {
 const allowList = buildAllowList(process.env.PANEL_ALLOWED_NETWORKS);
 export const panelRestricted = allowList !== null;
 
-/** O IP pode usar o painel (login, API interna, tempo real dos atendentes)? */
-export function isPanelAllowed(ip: string | undefined): boolean {
-  if (!allowList) return true;
-  if (!ip) return false;
+/**
+ * Redes de acesso remoto (ex.: VPN dos atendentes em casa ou no celular). Por elas o painel só abre para
+ * quem o administrador liberou o acesso remoto E tem 2FA ativo. Vazio = sem acesso remoto.
+ */
+const remoteList = (() => {
+  const raw = process.env.PANEL_REMOTE_NETWORKS ?? '';
+  if (!raw.trim()) return null;
+  if (/(^|[\s,])(\*|all|private_ranges|private)([\s,]|$)/.test(raw)) {
+    throw new Error('PANEL_REMOTE_NETWORKS: informe só as faixas da VPN (ex.: 100.64.0.0/10), não "*" nem private_ranges');
+  }
+  return buildAllowList(raw);
+})();
+export const remoteAccessEnabled = remoteList !== null;
+
+function normalize(ip: string) {
   const v4 = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i)?.[1];
   const addr = v4 ?? ip.split('%')[0]!;
   const family = isIP(addr);
-  return family !== 0 && allowList.check(addr, family === 4 ? 'ipv4' : 'ipv6');
+  return family ? { addr, type: (family === 4 ? 'ipv4' : 'ipv6') as 'ipv4' | 'ipv6' } : null;
 }
+
+/**
+ * De onde vem o acesso ao painel: 'local' (rede da empresa), 'remote' (VPN de acesso remoto) ou null (bloqueado).
+ * Sem PANEL_ALLOWED_NETWORKS, tudo conta como local (instalação sem restrição de rede).
+ */
+export function panelZone(ip: string | undefined): 'local' | 'remote' | null {
+  const n = ip ? normalize(ip) : null;
+  if (!allowList) return 'local';
+  if (!n) return null;
+  if (allowList.check(n.addr, n.type)) return 'local';
+  if (remoteList?.check(n.addr, n.type)) return 'remote';
+  return null;
+}
+
+/** O IP pode usar o painel (login, API interna, tempo real dos atendentes)? */
+export function isPanelAllowed(ip: string | undefined): boolean {
+  return panelZone(ip) !== null;
+}
+
+export const REMOTE_DENIED = 'Acesso remoto não liberado para esta conta. Peça ao administrador para liberar e ative a verificação em duas etapas (2FA) na rede da empresa.';
 
 export const PANEL_DENIED = 'Acesso permitido apenas pela rede da empresa ou pela VPN.';

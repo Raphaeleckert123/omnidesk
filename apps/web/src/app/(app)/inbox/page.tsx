@@ -90,8 +90,8 @@ export default function InboxPage() {
 
   return (
     <div className="flex h-full">
-      {/* Lista de conversas */}
-      <section className="flex w-80 shrink-0 flex-col border-r border-slate-200 bg-white">
+      {/* Lista de conversas. No celular aparece a lista ou a conversa, uma de cada vez. */}
+      <section className={cx('w-full flex-col border-r border-slate-200 bg-white md:flex md:w-80 md:shrink-0', selectedId ? 'hidden' : 'flex')}>
         <div className="space-y-3 border-b border-slate-200 p-3">
           {hasWhatsApp && (
             <Button variant="secondary" className="w-full" onClick={() => setOutboundOpen(true)}>+ Nova conversa (WhatsApp)</Button>
@@ -143,15 +143,15 @@ export default function InboxPage() {
       )}
 
       {selectedId ? (
-        <ConversationPanel key={selectedId} id={selectedId} onChanged={scheduleReload} onGone={onGone} />
+        <ConversationPanel key={selectedId} id={selectedId} onChanged={scheduleReload} onGone={onGone} onBack={() => setSelectedId(null)} />
       ) : (
-        <div className="flex flex-1 items-center justify-center text-sm text-slate-400">Selecione uma conversa</div>
+        <div className="hidden flex-1 items-center justify-center text-sm text-slate-400 md:flex">Selecione uma conversa</div>
       )}
     </div>
   );
 }
 
-function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged(): void; onGone(): void }) {
+function ConversationPanel({ id, onChanged, onGone, onBack }: { id: string; onChanged(): void; onGone(): void; onBack(): void }) {
   const { user } = useAuth();
   const sup = isSupervisor(user?.role);
   const [conv, setConv] = useState<ConversationView | null>(null);
@@ -210,7 +210,11 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
   return (
     <>
       <section className="flex min-w-0 flex-1 flex-col bg-slate-50">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-3 py-3 md:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+          <button onClick={onBack} aria-label="Voltar para a lista" className="-ml-1 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 md:hidden">
+            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 18l-6-6 6-6" /></svg>
+          </button>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 className="truncate font-semibold">{conv.contact.name}</h2>
@@ -221,7 +225,8 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
               {conv.assignedUser && ` · ${conv.assignedUser.name}`}
             </p>
           </div>
-          <div className="flex gap-2">
+          </div>
+          <div className="flex flex-wrap gap-2">
             {canAccept && <Button onClick={() => act(() => { markSelfAssigned(id); return api.post(`/conversations/${id}/accept`); })}>{conv.status === 'open' ? 'Assumir' : 'Atender'}</Button>}
             {canManage && <Button variant="secondary" onClick={() => setTransferOpen(true)}>Transferir</Button>}
             {canManage && (
@@ -231,10 +236,10 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
             )}
           </div>
         </header>
-        {error && <div className="px-5 pt-3"><ErrorText>{error}</ErrorText></div>}
+        {error && <div className="px-3 pt-3 md:px-5"><ErrorText>{error}</ErrorText></div>}
 
         <div
-          className="flex-1 space-y-2 overflow-y-auto px-5 py-4"
+          className="flex-1 space-y-2 overflow-y-auto px-3 py-4 md:px-5"
           onScroll={(e) => { const el = e.currentTarget; stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
           onLoadCapture={() => { if (stickRef.current) bottomRef.current?.scrollIntoView({ block: 'end' }); }}
         >
@@ -268,7 +273,7 @@ function Bubble({ m }: { m: Message }) {
   return (
     <div className={cx('flex', fromContact ? 'justify-start' : 'justify-end')}>
       <div className={cx(
-        'max-w-[70%] rounded-2xl px-3.5 py-2 text-sm shadow-sm',
+        'max-w-[85%] md:max-w-[70%] rounded-2xl px-3.5 py-2 text-sm shadow-sm',
         fromContact && 'rounded-bl-sm bg-white text-slate-900',
         !fromContact && !note && m.senderType === 'agent' && 'rounded-br-sm bg-brand-600 text-white',
         m.senderType === 'bot' && 'rounded-br-sm bg-violet-100 text-violet-950',
@@ -377,7 +382,7 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
         </div>
       )}
       {suggestions.length > 0 && (
-        <ul className="absolute bottom-full left-3 mb-1 w-96 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
+        <ul className="absolute bottom-full left-3 right-3 mb-1 max-w-96 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg">
           {suggestions.map((r) => (
             <li key={r.id}>
               <button className="block w-full px-3 py-2 text-left hover:bg-slate-50" onClick={() => setText(r.body)}>

@@ -60,7 +60,7 @@ export default function DashboardPage() {
       </div>
 
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
-        <Card>
+        <Card className="overflow-x-auto">
           <h2 className="border-b border-slate-200 px-4 py-3 text-sm font-semibold">Por setor</h2>
           <table className="w-full text-sm">
             <thead className="text-left text-xs text-slate-500">
@@ -79,7 +79,7 @@ export default function DashboardPage() {
           </table>
         </Card>
 
-        <Card>
+        <Card className="overflow-x-auto">
           <h2 className="border-b border-slate-200 px-4 py-3 text-sm font-semibold">Equipe</h2>
           <table className="w-full text-sm">
             <thead className="text-left text-xs text-slate-500">

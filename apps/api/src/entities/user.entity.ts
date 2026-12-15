@@ -16,6 +16,8 @@ export class User {
   /** Segredo TOTP criptografado (AES-256-GCM). */
   @Column({ type: 'text', nullable: true, select: false }) totpSecret: string | null;
   @Column({ default: false }) totpEnabled: boolean;
+  /** Pode entrar pela VPN de acesso remoto (PANEL_REMOTE_NETWORKS). Exige 2FA ativo. Liberado pelo administrador. */
+  @Column({ default: false }) remoteAccess: boolean;
 
   @Column({ type: 'varchar', length: 20, default: 'paused' }) agentStatus: AgentStatus;
   /** Máximo de atendimentos simultâneos. */

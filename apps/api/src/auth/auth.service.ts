@@ -17,6 +17,7 @@ import { LoginGuardService } from './login-guard.service.js';
 import { RedisService } from '../common/redis.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { revokedSessionKey } from '../common/guards.js';
+import { panelZone, REMOTE_DENIED } from '../common/network.js';
 
 export interface SessionMeta { ip?: string; userAgent?: string }
 
@@ -105,6 +106,7 @@ export class AuthService {
     }
 
     await this.loginGuard.success(user.id, user.tenantId, ip);
+    await this.assertRemoteAllowed(user.id, meta.ip, user.tenantId);
 
     if (user.totpEnabled) {
       const mfaToken = await this.jwt.signAsync(
@@ -233,10 +235,13 @@ export class AuthService {
   }
 
   async disableTotp(user: AuthUser, code: string, ip?: string) {
+    // Sem 2FA a conta perde o acesso remoto na hora: só desativa pela rede da empresa.
+    if (panelZone(ip) === 'remote') throw new ForbiddenException('Desative o 2FA pela rede da empresa: pelo acesso remoto ele é obrigatório.');
     const u = await this.users.findOneOrFail({ where: { id: user.id }, select: sel<User>('id', 'totpSecret', 'totpEnabled') });
     if (!u.totpEnabled || !u.totpSecret) throw new BadRequestException('2FA não está ativo');
     if (!(await this.checkTotp(u.totpSecret, code))) throw new BadRequestException('Código inválido');
     await this.users.update(u.id, { totpEnabled: false, totpSecret: null });
+    this.realtime.disconnectUser(u.id);
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.2fa_disabled', ip });
   }
 
@@ -248,7 +253,17 @@ export class AuthService {
 
   // ---------- Tokens ----------
 
+  /** Pela VPN de acesso remoto só entra conta liberada pelo administrador e com 2FA ativo. */
+  private async assertRemoteAllowed(userId: string, ip: string | undefined, tenantId?: string) {
+    if (panelZone(ip) !== 'remote') return;
+    const u = await this.users.findOne({ where: { id: userId }, select: sel<User>('id', 'tenantId', 'remoteAccess', 'totpEnabled') });
+    if (u?.remoteAccess && u.totpEnabled) return;
+    await this.audit.log({ tenantId: tenantId ?? u?.tenantId ?? null, userId, action: 'auth.remote_denied', ip });
+    throw new ForbiddenException(REMOTE_DENIED);
+  }
+
   private async issueSession(user: User, meta: SessionMeta, familyId: string = randomUUID()): Promise<IssuedSession> {
+    await this.assertRemoteAllowed(user.id, meta.ip, user.tenantId);
     const accessToken = await this.jwt.signAsync(
       { sub: user.id, tid: user.tenantId, role: user.role, name: user.name, typ: 'access', ver: user.tokenVersion, sid: familyId },
       { secret: config.jwtAccessSecret, expiresIn: config.accessTokenTtlSeconds },

@@ -16,6 +16,7 @@ WhatsApp Cloud API, editor visual de fluxos (chatbot/URA), mídias e painel em t
 | **Fila e distribuição** | Conversas entram na fila do setor e vão para quem está online, disponível e com vaga. Quando alguém fica livre, puxa a próxima. Seguro com várias instâncias da API (trava no banco). |
 | **Painel do atendente** | Abas Meus / Fila / Todos / Finalizados, busca, chat em tempo real, notas internas, respostas rápidas com `/atalho`, transferência para setor ou pessoa (com observação), finalizar, dados do contato e histórico de atendimentos anteriores. Aviso sonoro de nova conversa. |
 | **Avisos no navegador** | Notificação do sistema (mesmo com o painel minimizado ou em outra aba) quando entra conversa na fila do setor, quando uma conversa é atribuída ao atendente e quando o cliente responde. Só pede permissão quando o atendente clica em *Ativar avisos*; cada um escolhe em *Minha conta* o que quer receber e se o texto da mensagem aparece. Clicar no aviso abre a conversa. Exige HTTPS (ou localhost). |
+| **Painel no celular** | Layout para tela pequena (menu em gaveta, lista e conversa uma de cada vez, botão voltar) e instalação na tela inicial (PWA: abre em tela cheia direto nos atendimentos). Fora da empresa, entra pela VPN de acesso remoto com 2FA (ver Segurança). |
 | **Status do atendente** | Disponível / em pausa. Só quem está disponível recebe conversas automaticamente. |
 | **Webchat** | Widget para qualquer site, com uma linha de código. Cor e nome configuráveis. Reconecta sozinho e recupera o histórico. |
 | **WhatsApp (Cloud API oficial)** | Webhook com verificação da Meta e validação da assinatura HMAC; recebimento de texto, botões e respostas de listas; envio de texto; status de entrega (enviado/entregue/lido/falhou); eventos duplicados ignorados. |
@@ -82,6 +83,7 @@ Segurança e LGPD da Fase 3:
 - **Webchat:** limite de mensagens por visitante (não só por IP).
 - **IA protegida contra falas forjadas:** cada mensagem vai ao modelo marcada com quem a enviou, e o cliente não consegue se passar por atendente dentro do texto.
 - **Painel só pela rede da empresa ou VPN** (`PANEL_ALLOWED_NETWORKS`): da internet, só o webchat, o webhook oficial do WhatsApp e links de mídia assinados respondem. Conferido no Caddy e na API.
+- **Acesso remoto só com liberação e 2FA** (`PANEL_REMOTE_NETWORKS`): pela VPN de acesso remoto (Tailscale ou WireGuard), o painel só abre para contas que o admin liberou e que têm 2FA ativo; o 2FA não pode ser desligado de fora da empresa.
 - **IPv6 e HTTP/3** em produção; limites de tentativa contam a faixa /64 inteira, e a proteção SSRF reconhece IPv4 escondido em formatos IPv6.
 - **Logout encerra o token de acesso na hora** (não só a renovação) e derruba o tempo real daquela sessão.
 - **Painel com Content-Security-Policy (nonce por requisição) e HSTS**; a API recusa subir com segredos de exemplo.
@@ -163,6 +165,7 @@ node cripto.test.mjs                    # criptografia em repouso (depois da Fas
 node backup.test.mjs                    # backup completo e restauração (depois do cripto; precisa do age, LOG_DIR e BACKUP_DIR)
 node notificacoes.test.mjs              # regras dos avisos do navegador aplicadas aos eventos reais da API
 node whatsapp-conexao.test.mjs          # conexão rápida do WhatsApp contra a Meta simulada (META_* de teste, ver tests/ci.sh)
+node acesso-remoto.test.mjs             # zona remota (VPN, PANEL_* de teste em tests/ci.sh): só contas liberadas e com 2FA, nada de desligar o 2FA de fora
 ```
 
 Para os testes da Fase 2, suba a API com `WHATSAPP_GRAPH_URL=http://localhost:4010 FLOW_HTTP_ALLOWED_HOSTS=localhost`:

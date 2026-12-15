@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
+import { remoteAccessEnabled } from '../common/network.js';
 import { isSupervisor, type AuthUser } from '../common/types.js';
 import { AgentStatusDto, CreateUserDto, UpdateUserDto } from './users.dto.js';
 import { UsersService } from './users.service.js';
@@ -15,6 +16,13 @@ export class UsersController {
     if (isSupervisor(user)) return all;
     // Atendentes só veem o necessário para transferir conversas.
     return all.filter((u) => u.active).map(({ id, name, departmentIds, online, agentStatus }) => ({ id, name, departmentIds, online, agentStatus }));
+  }
+
+  /** O servidor tem rede de acesso remoto (VPN) configurada? A tela de usuários só mostra a opção nesse caso. */
+  @Roles('admin')
+  @Get('remote-access')
+  remoteAccess() {
+    return { enabled: remoteAccessEnabled };
   }
 
   @Patch('me/status')
