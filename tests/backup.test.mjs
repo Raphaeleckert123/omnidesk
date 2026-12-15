@@ -129,7 +129,10 @@ const drDb = 'omni_recuperacao';
 await one(`DROP DATABASE IF EXISTS ${drDb}`).catch(() => {});
 await one(`CREATE DATABASE ${drDb}`);
 const age = spawnSync('age', ['-d', '-i', join(work, 'backup.key'), join(BACKUP_DIR, dumpName)], { maxBuffer: 256 << 20 });
-const pr = spawnSync('pg_restore', ['-d', drDb, '--no-owner', '--no-comments', '--exit-on-error'], { env: { ...process.env, ...PG }, input: age.stdout, encoding: 'utf8' });
+// Mesmo caminho do restore.sh: dump → SQL (sem o SET que clientes 17+ gravam e o Postgres 16 recusa) → psql.
+const sql = spawnSync('pg_restore', ['--no-owner', '--no-comments', '-f', '-'], { input: age.stdout, maxBuffer: 256 << 20, encoding: 'utf8' }).stdout
+  .split('\n').filter((l) => !l.startsWith('SET transaction_timeout')).join('\n');
+const pr = spawnSync('psql', ['-d', drDb, '-q', '-v', 'ON_ERROR_STOP=1', '-o', '/dev/null'], { env: { ...process.env, ...PG }, input: sql, encoding: 'utf8', maxBuffer: 256 << 20 });
 check(age.status === 0 && pr.status === 0, `banco restaurado numa base nova${pr.status ? `: ${pr.stderr}` : ''}`);
 const drUrl = new URL(DATABASE_URL); drUrl.pathname = `/${drDb}`;
 const dr = new Client({ connectionString: drUrl.toString() });

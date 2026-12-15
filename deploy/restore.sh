@@ -33,6 +33,12 @@ open_file() {
   esac
 }
 
+# Converte o dump em SQL. Tira o SET transaction_timeout que um pg_dump 17+ grava e o Postgres 16 não conhece,
+# para o backup restaurar mesmo se foi feito com um cliente mais novo que o servidor.
+restore_sql() {
+  open_file "$1" | pgx pg_restore --no-owner --no-comments -f - | sed '/^SET transaction_timeout/d'
+}
+
 # Arquivo de uma parte do backup ($1 = omni, media, keys, logs, app; $2 = rótulo). Vazio se não existir.
 part() {
   for ext in .dump.age .dump .tar.gz.age .tar.gz; do
@@ -73,7 +79,7 @@ test_backup() {
   tmp=omni_teste_restauracao
   pgx dropdb --if-exists "$tmp" >/dev/null 2>&1
   pgx createdb "$tmp"
-  if ! open_file "$dump" | pgx pg_restore -d "$tmp" --no-owner --no-comments --exit-on-error; then
+  if ! restore_sql "$dump" | pgx psql -d "$tmp" -q -v ON_ERROR_STOP=1 >/dev/null; then
     pgx dropdb --if-exists "$tmp" >/dev/null 2>&1
     echo "FALHA: o banco não restaurou"; exit 1
   fi
