@@ -7,7 +7,11 @@ import { Repository } from 'typeorm';
 import { config } from '../config.js';
 import { User } from '../entities/index.js';
 import { IS_PUBLIC, ROLES_KEY } from './decorators.js';
+import { RedisService } from './redis.service.js';
 import type { AuthUser, Role } from './types.js';
+
+/** Chave no Redis que marca uma sessão encerrada (logout) até o token de acesso dela expirar. */
+export const revokedSessionKey = (sid: string) => `rv:sid:${sid}`;
 
 interface CachedState { active: boolean; ver: number; role: Role; at: number }
 const STATE_TTL_MS = 10_000;
@@ -20,14 +24,19 @@ const STATE_TTL_MS = 10_000;
 export class TokenVerifier {
   private readonly cache = new Map<string, CachedState>();
 
-  constructor(private readonly jwt: JwtService, @InjectRepository(User) private readonly users: Repository<User>) {}
+  constructor(
+    private readonly jwt: JwtService,
+    private readonly redis: RedisService,
+    @InjectRepository(User) private readonly users: Repository<User>,
+  ) {}
 
   async verify(token: string): Promise<AuthUser> {
     const payload = await this.jwt.verifyAsync(token, { secret: config.jwtAccessSecret });
     if (payload.typ !== 'access') throw new Error('tipo de token inválido');
     const state = await this.state(payload.sub);
     if (!state?.active || state.ver !== payload.ver) throw new Error('sessão revogada');
-    return { id: payload.sub, tenantId: payload.tid, role: state.role, name: payload.name };
+    if (payload.sid && (await this.redis.client.exists(revokedSessionKey(payload.sid)))) throw new Error('sessão encerrada');
+    return { id: payload.sub, tenantId: payload.tid, role: state.role, name: payload.name, sid: payload.sid };
   }
 
   invalidate(userId: string) {

@@ -74,9 +74,23 @@ check((await http('PATCH', `/api/users/${tmp.user.id}`, { active: true }, { toke
 // ---- Bloqueio por tentativas
 for (let i = 0; i < 5; i++) await http('POST', '/api/auth/login', { email: 'temp2@teste.invalid', password: 'x' });
 await http('POST', '/api/users', { name: 'Lock', email: 'lock@teste.invalid', password: 'Lock@123456', role: 'agent' }, { token: admin.accessToken });
-for (let i = 0; i < 5; i++) await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'errada' }, { headers: { 'X-Forwarded-For': `10.0.0.${i}` } });
-const locked = await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'Lock@123456' });
-check(locked.status === 403 || locked.status === 429, `conta bloqueada após 5 tentativas (status ${locked.status})`);
+const atk = { headers: { 'X-Forwarded-For': '10.0.0.66' } };
+for (let i = 0; i < 5; i++) await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'errada' }, atk);
+const locked = await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'Lock@123456' }, atk);
+check(locked.status === 403 || locked.status === 429, `IP do atacante bloqueado após 5 tentativas (status ${locked.status})`);
+const owner = await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'Lock@123456' }, { headers: { 'X-Forwarded-For': '10.0.0.77' } });
+check(owner.status === 200, `estranho não tranca a conta: dono entra de outro local (status ${owner.status})`);
+for (let i = 0; i < 31; i++) await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'x' + i }, { headers: { 'X-Forwarded-For': `10.1.0.${i}` } });
+const fresh = await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'Lock@123456' }, { headers: { 'X-Forwarded-For': '10.2.0.1' } });
+check(fresh.status === 403, `ataque distribuído: aparelho desconhecido barrado (status ${fresh.status})`);
+const ownerCookie = cookieOf(owner.setCookie);
+const known = await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'Lock@123456' }, { cookie: ownerCookie, headers: { 'X-Forwarded-For': '10.2.0.2' } });
+check(known.status === 200, `ataque distribuído: aparelho já conectado continua entrando (status ${known.status})`);
+
+// ---- Logout encerra o token de acesso na hora
+const lo = await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'Lock@123456' }, { cookie: ownerCookie, headers: { 'X-Forwarded-For': '10.0.0.77' } });
+await http('POST', '/api/auth/logout', undefined, { cookie: cookieOf(lo.setCookie) });
+check((await http('GET', '/api/auth/me', undefined, { token: lo.data.accessToken })).status === 401, 'token de acesso deixa de valer após logout');
 
 // ---- WhatsApp webhook
 const wa = (await http('POST', '/api/channels', { type: 'whatsapp', name: 'WhatsApp Teste', settings: { phoneNumberId: '123', departmentMenu: false }, secrets: { accessToken: 'fake', appSecret: 'segredo-app' } }, { token: admin.accessToken })).data;

@@ -1,0 +1,29 @@
+# Porta de entrada única do OmniDesk em produção.
+# - HTTPS automático (Let's Encrypt) para o domínio em DOMAIN.
+# - Substitui o X-Forwarded-For enviado pelo cliente pelo IP real da conexão
+#   (comportamento padrão do Caddy sem trusted_proxies), então ninguém consegue
+#   se passar por outro IP para fugir dos limites de tentativas.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+	header -Server
+
+	# API, webhooks, tempo real e widget do webchat vão direto para a API.
+	@api path /api/* /socket.io/* /widget.js /demo.html /demo.css
+	handle @api {
+		reverse_proxy api:3001
+	}
+
+	# Todo o resto é o painel.
+	handle {
+		reverse_proxy web:3000
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

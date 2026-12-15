@@ -17,7 +17,7 @@ export class AuthController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('signup')
   async signup(@Body() dto: SignupDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    return this.respond(res, await this.auth.signup(dto, this.meta(req)));
+    return this.respond(req, res, await this.auth.signup(dto, this.meta(req)));
   }
 
   @Public()
@@ -25,9 +25,9 @@ export class AuthController {
   @HttpCode(200)
   @Post('login')
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const result = await this.auth.login(dto.email, dto.password, this.meta(req));
+    const result = await this.auth.login(dto.email, dto.password, this.meta(req), req.cookies?.[REFRESH_COOKIE]);
     if ('mfaRequired' in result) return result;
-    return this.respond(res, result);
+    return this.respond(req, res, result);
   }
 
   @Public()
@@ -35,7 +35,7 @@ export class AuthController {
   @HttpCode(200)
   @Post('2fa/verify')
   async verifyMfa(@Body() dto: VerifyMfaDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    return this.respond(res, await this.auth.verifyMfa(dto.mfaToken, dto.code, this.meta(req)));
+    return this.respond(req, res, await this.auth.verifyMfa(dto.mfaToken, dto.code, this.meta(req)));
   }
 
   @Public()
@@ -44,7 +44,7 @@ export class AuthController {
   @Post('refresh')
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     try {
-      return this.respond(res, await this.auth.refresh(req.cookies?.[REFRESH_COOKIE], this.meta(req)));
+      return this.respond(req, res, await this.auth.refresh(req.cookies?.[REFRESH_COOKIE], this.meta(req)));
     } catch (err) {
       res.clearCookie(REFRESH_COOKIE, { path: '/api/auth' });
       throw err;
@@ -98,10 +98,11 @@ export class AuthController {
   }
 
   /** Refresh token vai em cookie httpOnly (inacessível ao JavaScript); access token vai no corpo. */
-  private respond(res: Response, session: IssuedSession) {
+  private respond(req: Request, res: Response, session: IssuedSession) {
     res.cookie(REFRESH_COOKIE, session.refreshToken, {
       httpOnly: true,
-      secure: config.isProd,
+      // Em produção sempre; fora dela, sempre que a conexão for HTTPS.
+      secure: config.isProd || req.secure,
       sameSite: 'strict',
       path: '/api/auth',
       maxAge: config.refreshTokenTtlDays * 86_400_000,

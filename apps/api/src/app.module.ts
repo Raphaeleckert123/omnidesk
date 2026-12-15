@@ -9,6 +9,8 @@ import { AuditController } from './audit/audit.controller.js';
 import { AuditService } from './audit/audit.service.js';
 import { AuthController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
+import { LoginGuardService } from './auth/login-guard.service.js';
+import { RedisService } from './common/redis.service.js';
 import { ChannelsController } from './channels/channels.controller.js';
 import { JwtAuthGuard, RolesGuard, TokenVerifier } from './common/guards.js';
 import { ChannelDispatcher } from './conversations/channel-dispatcher.service.js';
@@ -52,7 +54,7 @@ import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
-    TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
+    RedisService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, AiService, KnowledgeService,
   ],

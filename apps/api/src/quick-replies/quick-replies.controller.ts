@@ -52,6 +52,7 @@ export class QuickRepliesController {
   @Delete(':id')
   @HttpCode(204)
   async remove(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    await this.repo.delete({ id, tenantId: user.tenantId });
+    const res = await this.repo.delete({ id, tenantId: user.tenantId });
+    if (!res.affected) throw new NotFoundException('Resposta rápida não encontrada');
   }
 }

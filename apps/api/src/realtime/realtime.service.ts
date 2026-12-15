@@ -5,6 +5,7 @@ export const rooms = {
   tenant: (tenantId: string) => `tenant:${tenantId}`,
   supervisors: (tenantId: string) => `sup:${tenantId}`,
   user: (userId: string) => `user:${userId}`,
+  session: (sid: string) => `sess:${sid}`,
   dept: (deptId: string) => `dept:${deptId}`,
   contact: (contactId: string) => `contact:${contactId}`,
 };
@@ -37,6 +38,10 @@ export class RealtimeService {
     const target = this.agents.in(rooms.user(userId));
     if (remove.length) target.socketsLeave(remove.map(rooms.dept));
     if (add.length) target.socketsJoin(add.map(rooms.dept));
+  }
+
+  disconnectSession(sid: string) {
+    this.agents?.in(rooms.session(sid)).disconnectSockets(true);
   }
 
   disconnectUser(userId: string) {
