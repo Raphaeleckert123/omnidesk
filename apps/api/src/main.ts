@@ -4,6 +4,8 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
+import type { NextFunction, Request, Response } from 'express';
+import { isPanelAllowed, isPublicPath, PANEL_DENIED, panelRestricted, trustProxy } from './common/network.js';
 import helmet from 'helmet';
 import { join } from 'node:path';
 import { AppModule } from './app.module.js';
@@ -13,8 +15,8 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true, bodyParser: true });
   const logger = new Logger('Bootstrap');
 
-  // Confia apenas em proxies da rede local (Next.js, Nginx, balanceador) para obter o IP real do cliente.
-  app.set('trust proxy', process.env.TRUST_PROXY ?? 'loopback, uniquelocal');
+  // Confia apenas em proxies da rede local (Caddy, Next.js) para obter o IP real do cliente.
+  app.set('trust proxy', trustProxy);
   app.disable('x-powered-by');
   app.useBodyParser('json', { limit: '256kb' });
 
@@ -35,6 +37,14 @@ async function bootstrap() {
   );
   app.use(cookieParser());
 
+  // Painel e API interna só pela rede da empresa / VPN (PANEL_ALLOWED_NETWORKS).
+  // Webchat, webhook do WhatsApp, mídia assinada e /health continuam abertos.
+  if (panelRestricted) logger.log('Painel restrito às redes em PANEL_ALLOWED_NETWORKS');
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (isPublicPath(req.path) || isPanelAllowed(req.ip)) return next();
+    res.status(403).json({ statusCode: 403, message: PANEL_DENIED });
+  });
+
   // CORS: API pública do webchat aceita qualquer site; o restante só as origens do painel.
   app.enableCors((req: { url?: string }, cb: (err: Error | null, opts: object) => void) => {
     if (req.url?.startsWith('/api/public/')) return cb(null, { origin: true, credentials: false });
@@ -50,7 +60,15 @@ async function bootstrap() {
   await io.connect();
   app.useWebSocketAdapter(io);
 
-  await app.listen(config.port, '0.0.0.0');
+  // '::' aceita IPv6 e IPv4 (dual-stack). Em sistemas sem IPv6, cai para só IPv4.
+  const host = process.env.HOST;
+  try {
+    await app.listen(config.port, host ?? '::');
+  } catch (err) {
+    if (host || (err as NodeJS.ErrnoException).code !== 'EAFNOSUPPORT') throw err;
+    logger.warn('IPv6 indisponível neste sistema; escutando só em IPv4');
+    await app.listen(config.port, '0.0.0.0');
+  }
   logger.log(`API ouvindo em http://localhost:${config.port}/api`);
 }
 

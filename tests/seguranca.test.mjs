@@ -87,6 +87,14 @@ const ownerCookie = cookieOf(owner.setCookie);
 const known = await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'Lock@123456' }, { cookie: ownerCookie, headers: { 'X-Forwarded-For': '10.2.0.2' } });
 check(known.status === 200, `ataque distribuído: aparelho já conectado continua entrando (status ${known.status})`);
 
+// ---- IPv6: o atacante não foge do bloqueio trocando de endereço dentro da própria faixa /64
+await http('POST', '/api/users', { name: 'Seis', email: 'v6@teste.invalid', password: 'Seis@123456', role: 'agent' }, { token: admin.accessToken });
+for (let i = 1; i <= 5; i++) await http('POST', '/api/auth/login', { email: 'v6@teste.invalid', password: 'v6-' + i }, { headers: { 'X-Forwarded-For': `2001:db8:abcd:12::${i}` } });
+const v6same = await http('POST', '/api/auth/login', { email: 'v6@teste.invalid', password: 'Seis@123456' }, { headers: { 'X-Forwarded-For': '2001:db8:abcd:12:ffff:1:2:3' } });
+check(v6same.status === 403, `IPv6: endereços da mesma faixa /64 contam como o mesmo cliente (status ${v6same.status})`);
+const v6other = await http('POST', '/api/auth/login', { email: 'v6@teste.invalid', password: 'Seis@123456' }, { headers: { 'X-Forwarded-For': '2001:db8:abcd:13::1' } });
+check(v6other.status === 200, `IPv6: outra faixa /64 não é afetada (status ${v6other.status})`);
+
 // ---- Logout encerra o token de acesso na hora
 const lo = await http('POST', '/api/auth/login', { email: 'lock@teste.invalid', password: 'Lock@123456' }, { cookie: ownerCookie, headers: { 'X-Forwarded-For': '10.0.0.77' } });
 await http('POST', '/api/auth/logout', undefined, { cookie: cookieOf(lo.setCookie) });

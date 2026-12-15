@@ -1,25 +1,44 @@
 # Porta de entrada única do OmniDesk em produção.
-# - HTTPS automático (Let's Encrypt) para o domínio em DOMAIN.
+# - HTTPS automático (Let's Encrypt) para o domínio em DOMAIN, em IPv4 e IPv6, com HTTP/3.
+# - Roda na rede do próprio servidor (network_mode: host), então enxerga o IP real de todo cliente,
+#   inclusive IPv6, e repassa para API e painel, que só escutam em 127.0.0.1.
 # - Substitui o X-Forwarded-For enviado pelo cliente pelo IP real da conexão
 #   (comportamento padrão do Caddy sem trusted_proxies), então ninguém consegue
 #   se passar por outro IP para fugir dos limites de tentativas.
 {
 	email {$ACME_EMAIL}
+	servers {
+		# HTTP/3 (QUIC, sobre UDP 443) além de HTTP/1.1 e HTTP/2.
+		protocols h1 h2 h3
+	}
 }
 
 {$DOMAIN} {
 	encode zstd gzip
 	header -Server
 
-	# API, webhooks, tempo real e widget do webchat vão direto para a API.
-	@api path /api/* /socket.io/* /widget.js /demo.html /demo.css
-	handle @api {
-		reverse_proxy api:3001
+	# Rotas que a internet precisa alcançar: webchat do site, webhook oficial do WhatsApp (Meta),
+	# mídia com link assinado, verificação de saúde e o script do widget.
+	@publico path /api/public/* /api/webhooks/* /api/media/* /api/health /widget.js /socket.io/*
+
+	# Todo o resto (painel, login, API interna) só para a rede da empresa e a VPN.
+	# PANEL_ALLOWED_NETWORKS: faixas separadas por espaço; "private_ranges" = redes locais.
+	@restrito {
+		not path /api/public/* /api/webhooks/* /api/media/* /api/health /widget.js /socket.io/*
+		not remote_ip {$PANEL_ALLOWED_NETWORKS:private_ranges}
 	}
 
-	# Todo o resto é o painel.
-	handle {
-		reverse_proxy web:3000
+	route {
+		respond @restrito "Acesso permitido apenas pela rede da empresa ou pela VPN." 403
+
+		# API (inclui o que é público e o que é interno; a API confere a rede de novo).
+		reverse_proxy @publico 127.0.0.1:3001
+		reverse_proxy /api/* 127.0.0.1:3001
+		reverse_proxy /demo.html 127.0.0.1:3001
+		reverse_proxy /demo.css 127.0.0.1:3001
+
+		# Painel.
+		reverse_proxy 127.0.0.1:3000
 	}
 
 	log {

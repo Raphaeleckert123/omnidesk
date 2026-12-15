@@ -3,18 +3,25 @@
 Guia para um servidor Linux (VPS) com Docker. Tudo roda em containers e só as portas 80 e 443 ficam abertas.
 
 ```
-Internet ──HTTPS──▶ Caddy ──▶ painel (Next.js)
-                        └──▶ API ──▶ Postgres, Redis
-                                     backup diário ──▶ ./backups
+Internet (IPv4/IPv6, HTTP/3) ──▶ Caddy ─┬─ webchat, webhook do WhatsApp, mídia ──▶ API ──▶ Postgres, Redis
+                                         └─ painel: só rede local / VPN ─────────▶ painel (Next.js)
+                                                             backup diário ──▶ ./backups
 ```
 
 ## 1. Antes de começar
 
 - Um servidor com Docker e Docker Compose **2.24 ou mais novo** (`docker compose version`).
 - Um domínio (ex.: `atendimento.suaempresa.com.br`) com registro DNS **tipo A** apontando para o IP do servidor.
-- Firewall liberando só **22 (SSH), 80 e 443**. Ex. no Ubuntu:
+- Para IPv6: o servidor com endereço IPv6 e um registro DNS **AAAA** apontando para ele (além do A).
+- Firewall liberando só **22 (SSH), 80/tcp, 443/tcp e 443/udp** (o UDP é o HTTP/3). O `ufw` aplica as regras em IPv4 e IPv6:
   ```sh
-  ufw allow 22 && ufw allow 80 && ufw allow 443 && ufw enable
+  ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp && ufw enable
+  ```
+- HTTP/3 rende melhor com buffers UDP maiores (opcional):
+  ```sh
+  echo 'net.core.rmem_max=7500000' >> /etc/sysctl.d/99-quic.conf
+  echo 'net.core.wmem_max=7500000' >> /etc/sysctl.d/99-quic.conf
+  sysctl --system
   ```
 
 ## 2. Configurar
@@ -34,6 +41,7 @@ Preencha o `.env`. Gere cada segredo com o comando indicado ao lado dele. **Nunc
 | `DOMAIN` | `atendimento.suaempresa.com.br` |
 | `ACME_EMAIL` | seu e-mail (avisos do certificado) |
 | `ALLOW_SIGNUP` | deixe `false` (você cria os usuários pelo painel) |
+| `PANEL_ALLOWED_NETWORKS` | quem pode abrir o painel; padrão `private_ranges` (rede local e VPN). Veja a seção 4 |
 
 ## 3. Subir
 
@@ -51,7 +59,34 @@ Abra `https://SEU_DOMINIO`. O certificado HTTPS é emitido sozinho na primeira v
 > Dica: crie um atalho  `alias omni='docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml'`
 > e use `omni ps`, `omni logs -f api`, `omni up -d --build`.
 
-## 4. Backup
+## 4. Acesso ao painel só pela rede da empresa ou VPN
+
+Por padrão, **o painel (login, atendimento, configurações) só abre na rede local ou pela VPN**. Da internet, só passa o que os clientes precisam:
+
+| Aberto para a internet | Só rede local / VPN |
+|---|---|
+| Webhook oficial do WhatsApp (Meta), webchat do site e o script do widget, links de mídia assinados, `/api/health` | Todo o resto: painel, login, API interna, tempo real dos atendentes |
+
+O bloqueio é feito **duas vezes**: no Caddy e dentro da API. Se um dos dois for mal configurado, o outro segura.
+
+**Quem pode entrar** é definido em `PANEL_ALLOWED_NETWORKS` (faixas separadas por espaço):
+
+| Situação | Valor |
+|---|---|
+| Rede local e VPN WireGuard (10.x) | `private_ranges` (padrão) |
+| + Tailscale | `private_ranges 100.64.0.0/10 fd7a:115c:a1e0::/48` |
+| + uma filial com IP fixo | `private_ranges 203.0.113.10` |
+
+**VPN para os funcionários** (escolha uma):
+- **WireGuard** no próprio servidor (ex.: `wg-easy`): os funcionários recebem IPs `10.x`, já cobertos por `private_ranges`.
+- **Tailscale**: instala nos computadores e no servidor, sem abrir portas; acrescente as faixas do Tailscale acima.
+
+**Atenção, confira depois de subir:**
+1. **Pelo 4G do celular (fora da rede)**, abra `https://SEU_DOMINIO/login`: tem que aparecer *"Acesso permitido apenas pela rede da empresa ou pela VPN"*.
+   Se abrir o login, o seu roteador está trocando o IP de quem vem da internet por um IP interno (NAT com *masquerade* na entrada). Nesse caso, ajuste o roteador para encaminhar as portas sem trocar o IP de origem.
+2. **Na rede local**, o domínio deve apontar para o **IP interno** do servidor (DNS local do roteador, Pi-hole, ou o arquivo `hosts`). Assim o tráfego não sai para a internet e volta.
+
+## 5. Backup
 
 - O serviço `backup` faz, todo dia às `BACKUP_HOUR` horas, um dump do banco e um `.tar.gz` dos anexos em `./backups`, guardando `BACKUP_KEEP_DAYS` dias.
 - Backup manual agora: `omni exec backup sh /backup.sh now`
@@ -61,7 +96,7 @@ Abra `https://SEU_DOMINIO`. O certificado HTTPS é emitido sozinho na primeira v
   sh deploy/restore.sh backups/omni_AAAA-MM-DD_HHMM.dump backups/media_AAAA-MM-DD_HHMM.tar.gz
   ```
 
-## 5. Monitoramento
+## 6. Monitoramento
 
 - Docker reinicia sozinho qualquer serviço que cair (`restart: unless-stopped`) e confere a API a cada 30 s.
 - `GET /api/health` responde `200 {"status":"ok"}` se banco e Redis estiverem de pé, e `503` se não.
@@ -74,7 +109,7 @@ Abra `https://SEU_DOMINIO`. O certificado HTTPS é emitido sozinho na primeira v
   Ele fica acessível só pelo túnel SSH, não pela internet.
 - Alternativa sem instalar nada: um monitor gratuito externo (UptimeRobot, Better Stack) apontando para o mesmo endereço.
 
-## 6. Atualizar
+## 7. Atualizar
 
 ```sh
 git pull
@@ -85,6 +120,8 @@ As migrações do banco rodam sozinhas quando a API sobe. Faça um backup manual
 
 ## Por que assim (segurança)
 
-- **Só o Caddy fica exposto.** API, painel, banco e Redis não têm porta aberta para a internet.
+- **Só o Caddy fica exposto**, em IPv4 e IPv6, com HTTP/1.1, HTTP/2 e HTTP/3. API e painel escutam só em `127.0.0.1`; banco e Redis ficam na rede interna do Docker.
+- **Painel só na rede da empresa / VPN**, conferido no Caddy e na API (seção 4).
+- **IPv6:** limites de tentativa contam a faixa /64 inteira do cliente (trocar de endereço dentro da própria faixa não ajuda o atacante), e a proteção contra acesso à rede interna (SSRF) reconhece endereços IPv4 escondidos em formatos IPv6 (mapeado, 6to4, NAT64).
 - **IP real do cliente:** o Caddy descarta o `X-Forwarded-For` enviado pelo navegador e coloca o IP verdadeiro da conexão, então ninguém foge dos limites de tentativa de login fingindo outro IP. Por isso **não exponha a API nem o painel diretamente** (sem o Caddy na frente).
 - **HTTPS obrigatório:** o painel envia HSTS e Content-Security-Policy; o cookie de sessão é `Secure`.
