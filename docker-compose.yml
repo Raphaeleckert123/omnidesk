@@ -67,6 +67,11 @@ services:
       LOG_KEEP_DAYS: ${LOG_KEEP_DAYS:-30}
       # Quem vê e pede backups no painel. Vazio = administradores da primeira empresa cadastrada.
       BACKUP_ADMIN_EMAILS: ${BACKUP_ADMIN_EMAILS:-}
+      # Conexão rápida do WhatsApp (botão "Conectar WhatsApp"): app da Meta de quem hospeda. Vazio = só conexão manual.
+      META_APP_ID: ${META_APP_ID:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      META_SIGNUP_CONFIG_ID: ${META_SIGNUP_CONFIG_ID:-}
+      META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-}
       # PABX virtual: sem ARI_URL o canal de voz fica desligado.
       ARI_URL: ${ARI_URL:-}
       ARI_PASSWORD: ${ARI_PASSWORD:-}

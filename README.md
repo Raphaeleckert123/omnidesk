@@ -269,6 +269,7 @@ node fase3.test.mjs                     # Fase 3 (54 verificações)
 node cripto.test.mjs                    # criptografia em repouso (depois da Fase 2/3; precisa de DATABASE_URL e MEDIA_DIR)
 node backup.test.mjs                    # backup completo e restauração (depois do cripto; precisa do age, LOG_DIR e BACKUP_DIR)
 node notificacoes.test.mjs              # regras dos avisos do navegador aplicadas aos eventos reais da API
+node whatsapp-conexao.test.mjs          # conexão rápida do WhatsApp contra a Meta simulada (META_* de teste, ver tests/ci.sh)
 node clientes-campanhas.test.mjs        # clientes, etiquetas e campanhas (API com CAMPAIGN_TICK_MS=500; precisa de DATABASE_URL)
 node csat-ia-canal.test.mjs             # pesquisa de satisfação e IA por canal (API como na fase 3; precisa de DATABASE_URL)
 node ia-modulo.test.mjs                 # transcrição, avaliação do atendente e melhoria de escrita (API como na fase 3)
@@ -295,6 +296,13 @@ links assinados e expirados), templates, janela de 24 h e conversa ativa. Os tes
 requisições da API (esperam quando recebem 429).
 
 ## Configurando o WhatsApp
+
+**Conexão rápida:** com o app da Meta de quem hospeda configurado no servidor, o administrador clica em
+**Canais → Conectar WhatsApp**, entra com o Facebook, escolhe a conta e o número, e o canal fica pronto, sem copiar
+tokens nem configurar webhook. O que configurar na Meta e no servidor está em
+[docs/whatsapp-conexao-rapida.md](docs/whatsapp-conexao-rapida.md). Testada só contra uma Meta simulada.
+
+**Conexão manual** (cada empresa com o próprio app da Meta):
 
 1. Crie um app em developers.facebook.com, adicione o produto **WhatsApp** e gere um **token permanente** (usuário do sistema).
 2. No painel: **Canais → + WhatsApp**. Informe o *Phone number ID*, o *access token* e o *app secret*.

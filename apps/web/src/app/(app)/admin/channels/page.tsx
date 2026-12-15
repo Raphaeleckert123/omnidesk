@@ -9,6 +9,7 @@ import { IncidentCard } from '@/components/incident';
 import { InboundGuardCard } from '@/components/inbound-guard';
 import { api } from '@/lib/api';
 import { apiOrigin } from '@/lib/origin';
+import { loadFacebookSdk, openedOnChannels, startWhatsAppSignup, type SignupConfig } from '@/lib/meta-signup';
 import type { Department } from '@/lib/types';
 
 type Kind = 'webchat' | 'whatsapp' | 'telegram' | 'instagram' | 'messenger' | 'email';
@@ -20,6 +21,7 @@ interface Channel {
   id: string; type: Kind | 'voice'; name: string; active: boolean; publicKey: string;
   settings: {
     greeting?: string; departmentMenu?: boolean; defaultDepartmentId?: string | null; phoneNumberId?: string; wabaId?: string; color?: string; flowId?: string | null; ai?: ChannelAi;
+    onboarding?: 'manual' | 'embedded'; displayPhone?: string; setupPending?: ('register' | 'subscribe')[];
     pageId?: string; igAccountId?: string; botUsername?: string; email?: Partial<Omit<EmailCfg, 'imapPort' | 'smtpPort'>> & { imapPort?: number; smtpPort?: number };
   };
   embedSnippet?: string; webhookUrl?: string; verifyToken?: string; hasAccessToken?: boolean; hasAppSecret?: boolean; hasBotToken?: boolean; hasPassword?: boolean;
@@ -51,6 +53,17 @@ export default function ChannelsPage() {
   const [error, setError] = useState('');
   const [picker, setPicker] = useState(false);
   const [notice, setNotice] = useState<{ id: string; ok: boolean; text: string } | null>(null);
+  const [signup, setSignup] = useState<SignupConfig>({ enabled: false });
+  const [connecting, setConnecting] = useState(false);
+  const [result, setResult] = useState<{ name: string; warnings: string[] } | { error: string } | null>(null);
+
+  useEffect(() => {
+    api.get<SignupConfig>('/channels/whatsapp/signup-config').then((cfg) => {
+      setSignup(cfg);
+      // Carrega o Facebook antes do clique: a janela da Meta só abre se for chamada direto no clique.
+      if (cfg.enabled && openedOnChannels()) loadFacebookSdk(cfg).catch(() => {});
+    }).catch(() => {});
+  }, []);
 
   const load = useCallback(() => {
     api.get<Channel[]>('/channels').then((all) => setItems(all.filter((c) => c.type !== 'voice'))).catch(() => {});
@@ -104,6 +117,27 @@ export default function ChannelsPage() {
     } catch (e) { setError((e as Error).message); }
   }
 
+  function connectWhatsApp() {
+    // O navegador só deixa falar com o Facebook quando a página de canais foi aberta direto (regras de segurança
+    // próprias dela). Quem chegou pelo menu recarrega uma vez e clica de novo.
+    if (!openedOnChannels()) {
+      if (confirm('A página vai recarregar para abrir a janela da Meta (uma ligação em andamento seria encerrada). Depois clique em "Conectar WhatsApp" de novo.')) window.location.assign('/admin/channels');
+      return;
+    }
+    const fb = window.FB;
+    if (!fb) {
+      setResult({ error: 'O Facebook ainda está carregando ou foi bloqueado pela rede. Aguarde alguns segundos e tente de novo.' });
+      loadFacebookSdk(signup).catch((e: Error) => setResult({ error: e.message }));
+      return;
+    }
+    setConnecting(true);
+    startWhatsAppSignup(fb, signup)
+      .then((r) => api.post<{ channel: Channel; warnings: string[] }>('/channels/whatsapp/embedded-signup', r))
+      .then(({ channel, warnings }) => { setResult({ name: channel.name, warnings }); load(); })
+      .catch((e: Error) => setResult({ error: e.message }))
+      .finally(() => setConnecting(false));
+  }
+
   async function test(c: Channel) {
     setNotice({ id: c.id, ok: true, text: 'Testando...' });
     try {
@@ -117,7 +151,10 @@ export default function ChannelsPage() {
   return (
     <div className="max-w-4xl">
       <PageHeader title="Canais" description="Por onde seus clientes falam com a empresa."
-        actions={<Button onClick={() => setPicker(true)}>+ Novo canal</Button>} />
+        actions={<>
+          {signup.enabled && <Button onClick={connectWhatsApp} disabled={connecting}>{connecting ? 'Conectando...' : 'Conectar WhatsApp'}</Button>}
+          <Button variant={signup.enabled ? 'secondary' : 'primary'} onClick={() => setPicker(true)}>+ Novo canal</Button>
+        </>} />
       <IncidentCard isAdmin />
       <FloodGuardCard />
       <InboundGuardCard />
@@ -171,7 +208,13 @@ export default function ChannelsPage() {
               </div>
             )}
             {c.type === 'whatsapp' && <WhatsAppCalling channelId={c.id} />}
-            {isMeta(c.type) && (
+            {c.type === 'whatsapp' && c.settings.onboarding === 'embedded' && (
+              <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+                <div>Conectado pelo Facebook{c.settings.displayPhone ? ` · ${c.settings.displayPhone}` : ''} · ID do número {c.settings.phoneNumberId}</div>
+                {c.settings.setupPending?.length ? <PendingSetup channel={c} onDone={load} /> : <div className="text-emerald-700">Recebendo e enviando mensagens ✓</div>}
+              </div>
+            )}
+            {isMeta(c.type) && c.settings.onboarding !== 'embedded' && (
               <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
                 <div><b>URL do webhook:</b> <code>{c.webhookUrl}</code></div>
                 <div><b>Token de verificação:</b> <code>{c.verifyToken}</code></div>
@@ -187,6 +230,19 @@ export default function ChannelsPage() {
         {items.length === 0 && <p className="text-sm text-slate-500">Nenhum canal ainda.</p>}
         <p className="text-sm text-slate-500">Linhas de telefone (PABX) ficam em <Link href="/admin/voice" className="text-brand-600 hover:underline">Telefonia (PABX)</Link>.</p>
       </div>
+
+      {result && (
+        <Modal open title={'error' in result ? 'Não foi possível conectar' : 'WhatsApp conectado'} onClose={() => setResult(null)}
+          footer={<Button onClick={() => setResult(null)}>Fechar</Button>}>
+          {'error' in result ? <ErrorText>{result.error}</ErrorText> : (
+            <div className="space-y-2 text-sm">
+              <p>O canal <b>{result.name}</b> foi criado.{result.warnings.length ? ' Falta uma etapa:' : ' Já pode receber e enviar mensagens.'}</p>
+              {result.warnings.map((w) => <p key={w} className="rounded-lg bg-amber-50 p-2 text-amber-800">{w}</p>)}
+              {!result.warnings.length && <p className="text-slate-500">Edite o canal para escolher o fluxo ou o menu de setores.</p>}
+            </div>
+          )}
+        </Modal>
+      )}
 
       {form && (
         <Modal open wide title={`${form.id ? 'Editar' : 'Novo'} canal ${LABEL[form.type]}`} onClose={() => setForm(null)}
@@ -318,6 +374,34 @@ function EmailFields({ form, setForm }: { form: Form; setForm: (f: Form) => void
         </label>
       </div>
       <p className="text-xs text-slate-500">E-mails não lidos da pasta viram atendimentos (respostas automáticas e “no-reply” são ignoradas) e ficam marcados como lidos. As respostas saem desta caixa, no mesmo assunto.</p>
+    </div>
+  );
+}
+
+/** Etapa da conexão rápida que falhou: normalmente o número já tinha PIN de confirmação em duas etapas. */
+function PendingSetup({ channel, onDone }: { channel: Channel; onDone: () => void }) {
+  const [pin, setPin] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const needsPin = channel.settings.setupPending?.includes('register');
+
+  async function retry() {
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await api.post<{ warnings: string[] }>(`/channels/${channel.id}/whatsapp/retry-setup`, pin ? { pin } : {});
+      if (r.warnings.length) setMsg(r.warnings.join(' ')); else onDone();
+    } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg bg-amber-50 p-2 text-amber-800">
+      <div>{needsPin ? 'Falta ativar o número na Meta. Se ele já tinha PIN de confirmação em duas etapas, informe o PIN.' : 'Falta ligar o recebimento de mensagens (webhook).'}</div>
+      <div className="flex gap-2">
+        {needsPin && <Input className="max-w-32" inputMode="numeric" maxLength={6} placeholder="PIN (6 dígitos)" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />}
+        <Button variant="secondary" onClick={retry} disabled={busy || (pin.length > 0 && pin.length !== 6)}>{busy ? 'Tentando...' : 'Tentar de novo'}</Button>
+      </div>
+      {msg && <div>{msg}</div>}
     </div>
   );
 }

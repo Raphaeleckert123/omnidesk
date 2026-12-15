@@ -20,9 +20,9 @@ export interface WaTemplate {
   components: { type: string; format?: string; text?: string }[];
 }
 
-const API_VERSION = process.env.WHATSAPP_API_VERSION ?? 'v23.0';
+export const API_VERSION = process.env.WHATSAPP_API_VERSION ?? 'v23.0';
 // Pode ser trocado em testes por um servidor simulado.
-const GRAPH_URL = (process.env.WHATSAPP_GRAPH_URL ?? 'https://graph.facebook.com').replace(/\/$/, '');
+export const GRAPH_URL = (process.env.WHATSAPP_GRAPH_URL ?? 'https://graph.facebook.com').replace(/\/$/, '');
 /** Domínios de onde a Meta entrega as mídias (além do próprio endereço configurado da Graph API). */
 const META_MEDIA_DOMAINS = ['fbsbx.com', 'facebook.com', 'fbcdn.net', 'whatsapp.net'];
 function isMetaMediaUrl(url: string) {
@@ -55,7 +55,7 @@ export class WhatsAppClient {
     return { channel, phoneNumberId, token: secrets.accessToken };
   }
 
-  private async graph<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
+  async graph<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
     const res = await fetch(`${GRAPH_URL}/${API_VERSION}/${path}`, {
       ...init,
       headers: { Authorization: `Bearer ${token}`, ...(init.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...init.headers },

@@ -2,6 +2,7 @@ import { sel } from '../common/types.js';
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform, Type } from 'class-transformer';
+import { Throttle } from '@nestjs/throttler';
 import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsHexColor, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { Not, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
@@ -12,6 +13,7 @@ import { config } from '../config.js';
 import { Channel, Department, Flow, Tag, Tenant, VoiceQueue } from '../entities/index.js';
 import type { ChannelSettings, ChannelType } from '../entities/channel.entity.js';
 import { WhatsAppClient, type WhatsAppSecrets } from '../whatsapp/whatsapp.client.js';
+import { EmbeddedSignupService } from '../whatsapp/embedded-signup.service.js';
 import { TelegramClient, type TelegramSecrets } from './telegram.client.js';
 import { EmailService, type EmailSecrets } from './email.service.js';
 import { AsteriskConfigService, isIpOrCidr, SAFE_CONF_VALUE } from '../voice/asterisk-config.service.js';
@@ -150,6 +152,18 @@ class SecretsDto {
   @IsOptional() @IsString() @MaxLength(300) password?: string;
 }
 
+class EmbeddedSignupDto {
+  @IsString() @MinLength(10) @MaxLength(2000) code: string;
+  @Transform(trim) @Matches(/^\d{5,30}$/, { message: 'phoneNumberId inválido' }) phoneNumberId: string;
+  @Transform(trim) @Matches(/^\d{5,30}$/, { message: 'WABA ID inválido' }) wabaId: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(80) name?: string;
+  @IsOptional() @Matches(/^\d{6}$/, { message: 'O PIN tem 6 dígitos' }) pin?: string;
+}
+
+class RetrySetupDto {
+  @IsOptional() @Matches(/^\d{6}$/, { message: 'O PIN tem 6 dígitos' }) pin?: string;
+}
+
 class CreateChannelDto {
   @IsIn(['webchat', 'whatsapp', 'voice', 'telegram', 'messenger', 'instagram', 'email']) type: ChannelType;
   @Transform(trim) @IsString() @MinLength(2) @MaxLength(80) name: string;
@@ -178,7 +192,33 @@ export class ChannelsController {
     private readonly asterisk: AsteriskConfigService,
     private readonly telegram: TelegramClient,
     private readonly email: EmailService,
+    private readonly signup: EmbeddedSignupService,
   ) {}
+
+  /** O painel usa para mostrar (ou não) o botão "Conectar WhatsApp". */
+  @Get('whatsapp/signup-config')
+  signupConfig() {
+    return this.signup.publicConfig();
+  }
+
+  /** Conexão rápida: recebe o código da janela da Meta e cria o canal já configurado. */
+  @Post('whatsapp/embedded-signup')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async embeddedSignup(@CurrentUser() user: AuthUser, @Body() dto: EmbeddedSignupDto, @ClientIp() ip: string) {
+    const { channelId, warnings } = await this.signup.connect(user, dto, ip);
+    const ch = await this.repo.findOneOrFail({
+      where: { id: channelId, tenantId: user.tenantId },
+      select: sel<Channel>('id', 'tenantId', 'type', 'name', 'active', 'publicKey', 'settings', 'secrets', 'createdAt'),
+    });
+    return { channel: this.present(ch), warnings };
+  }
+
+  /** Refaz as etapas da conexão rápida que falharam (webhook ou registro do número). */
+  @Post(':id/whatsapp/retry-setup')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  retrySetup(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RetrySetupDto, @ClientIp() ip: string) {
+    return this.signup.retry(user, id, dto.pin, ip);
+  }
 
   /** Templates aprovados do WhatsApp. Liberado para todos os perfis (atendentes usam no painel). */
   @Roles('admin', 'supervisor', 'agent')
@@ -253,6 +293,13 @@ export class ChannelsController {
     await this.assertDepartment(user.tenantId, dto.settings?.defaultDepartmentId);
     await this.assertFlow(user.tenantId, dto.settings?.flowId);
     await this.assertVoice(user.tenantId, ch.type, dto.settings);
+    // O webhook do app da Meta entrega pelo ID do número: num canal conectado pelo Facebook ele não pode ser trocado à mão
+    // (senão uma empresa passaria a receber as mensagens do número de outra).
+    if (ch.settings?.onboarding === 'embedded') {
+      for (const k of ['phoneNumberId', 'wabaId'] as const) {
+        if (dto.settings?.[k] !== undefined && dto.settings[k] !== ch.settings[k]) throw new BadRequestException('Este canal foi conectado pelo Facebook: o número e a conta não podem ser trocados. Conecte o outro número como um canal novo.');
+      }
+    }
 
     if (dto.name !== undefined) ch.name = dto.name;
     if (dto.active !== undefined) ch.active = dto.active;
@@ -306,7 +353,7 @@ export class ChannelsController {
       webhookUrl: `${config.publicApiUrl}/api/webhooks/${c.type}/${c.publicKey}`,
       verifyToken: secrets.verifyToken,
       hasAccessToken: !!secrets.accessToken,
-      hasAppSecret: !!secrets.appSecret,
+      hasAppSecret: !!secrets.appSecret || (c.settings?.onboarding === 'embedded' && !!config.meta.appSecret),
     };
   }
 

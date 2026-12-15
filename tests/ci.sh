@@ -7,6 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 : "${DATABASE_URL:?defina DATABASE_URL (banco descartável: será apagado)}"
 DB="${DATABASE_URL##*/}"; ADMIN_URL="${DATABASE_URL%/*}/postgres"
 export DB_SYNC=false ALLOW_SIGNUP=true FLOW_HTTP_ALLOWED_HOSTS=localhost AI_ALLOWED_PRIVATE_HOSTS=localhost \
+  META_APP_ID=meta-app-teste META_APP_SECRET=meta-secret-teste META_SIGNUP_CONFIG_ID=cfg-teste META_WEBHOOK_VERIFY_TOKEN=verifica-app-teste \
   WHATSAPP_GRAPH_URL=http://localhost:4010 ANTHROPIC_BASE_URL=http://localhost:4010 CAMPAIGN_TICK_MS=500 \
   WEBHOOK_TICK_MS=300 WEBHOOK_RETRY_MS=300,300,300,300,300 TELEGRAM_API_URL=http://localhost:4010 EMAIL_POLL_MS=1000 \
   SLA_TICK_MS=500 AI_BREAKER_TICK_MS=300 INCIDENT_TICK_MS=300 ABUSE_TARPIT_MS=50 AUTOMATION_TICK_MS=300 WA_CALL_RING_MS=1500 WA_CALL_TICK_MS=300 BACKUP_UPLOAD_TICK_MS=300 BACKUP_UPLOAD_RETRY_MS=300,300,300 BACKUP_UPLOAD_PART_BYTES=4096
@@ -45,6 +46,8 @@ node fase3.test.mjs
 node cripto.test.mjs
 node backup.test.mjs
 node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON notificacoes.test.mjs
+fresh
+node whatsapp-conexao.test.mjs
 # Clientes, etiquetas e campanhas (disparos com a rotina rodando a cada 0,5 s)
 fresh
 node clientes-campanhas.test.mjs

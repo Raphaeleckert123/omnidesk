@@ -56,6 +56,7 @@ import { UsersController } from './users/users.controller.js';
 import { UsersService } from './users/users.service.js';
 import { VisitorTokenService } from './webchat/visitor-token.service.js';
 import { VisitorGuard, WebchatController } from './webchat/webchat.controller.js';
+import { EmbeddedSignupService } from './whatsapp/embedded-signup.service.js';
 import { WhatsAppClient } from './whatsapp/whatsapp.client.js';
 import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
 import { TelegramClient } from './channels/telegram.client.js';
@@ -111,7 +112,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     RedisService, AbuseGuardService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
-    MessagingService, RoutingService, ConversationsService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
+    MessagingService, RoutingService, ConversationsService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, EmbeddedSignupService, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, InboundGuardService, FloodGuardService, IncidentService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, UnansweredService, BackupsService, BackupCloudService,
     AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, VoiceReportScheduleService, VoiceQueuesService, VoiceMetricsService, VoiceAnalyticsService, VoiceMonitorService, CodeCallService, InternalCallsService, DeskPhoneService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],

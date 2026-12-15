@@ -22,6 +22,12 @@ export interface ChannelSettings {
   callingDepartmentId?: string | null;
   /** WhatsApp: ID do número na Cloud API. */
   phoneNumberId?: string;
+  /** WhatsApp: 'embedded' quando conectado pelo botão "Conectar WhatsApp" (usa o app da Meta do servidor). Só a API define. */
+  onboarding?: 'manual' | 'embedded';
+  /** WhatsApp: número exibido (ex.: +55 11 99999-0000), preenchido na conexão rápida. */
+  displayPhone?: string;
+  /** WhatsApp: etapas da conexão rápida que ainda falharam (registro do número, inscrição do webhook). */
+  setupPending?: ('register' | 'subscribe')[];
   /** Messenger: ID da página do Facebook (filtra os eventos recebidos). */
   pageId?: string;
   /** Instagram: ID da conta profissional do Instagram (filtra os eventos recebidos). */

@@ -8,6 +8,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Repository } from 'typeorm';
 import { findWhatsAppContact } from '../channels/channel-common.js';
 import { Public } from '../common/decorators.js';
+import { config } from '../config.js';
 import { CampaignsService } from '../campaigns/campaigns.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { Channel, Contact, Message } from '../entities/index.js';
@@ -43,6 +44,41 @@ export class WhatsAppController implements BeforeApplicationShutdown {
     @InjectRepository(Message) private readonly messages: Repository<Message>,
   ) {}
 
+  /**
+   * Webhook do app da Meta do servidor (conexão rápida): /api/webhooks/whatsapp/app.
+   * Cada número conectado pelo Facebook já tem a URL do próprio canal; este endereço é o padrão do app
+   * (configurado uma vez no painel da Meta) e encaminha cada evento para o canal do número certo.
+   * Precisa ficar antes das rotas ':key'.
+   */
+  @Get('app')
+  verifyApp(@Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string) {
+    const expected = config.meta.webhookVerifyToken;
+    if (mode === 'subscribe' && expected && typeof token === 'string' && safeEqual(token, expected)) return challenge;
+    throw new ForbiddenException();
+  }
+
+  @Post('app')
+  @HttpCode(200)
+  async receiveApp(@Req() req: RawBodyRequest<Request>) {
+    const secret = config.meta.appSecret;
+    const signature = req.headers['x-hub-signature-256'];
+    if (!secret || typeof signature !== 'string' || !req.rawBody) throw new ForbiddenException();
+    if (!safeEqual(signature, 'sha256=' + createHmac('sha256', secret).update(req.rawBody).digest('hex'))) throw new ForbiddenException();
+
+    const body = req.body as WebhookBody;
+    for (const entry of (body.entry ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) {
+      for (const change of (entry.changes ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) {
+        const id = change.value?.metadata?.phone_number_id;
+        if (!change.value || typeof id !== 'string') continue;
+        const channel = await this.channels.createQueryBuilder('c')
+          .where(`c.type = 'whatsapp' AND c.active = true AND c.settings->>'phoneNumberId' = :id AND c.settings->>'onboarding' = 'embedded'`, { id })
+          .getOne();
+        if (channel) this.dispatch(channel, change.value);
+      }
+    }
+    return 'ok';
+  }
+
   /** Verificação do webhook feita pela Meta ao configurar o app. */
   @Get(':key')
   async verify(@Param('key') key: string, @Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string) {
@@ -59,12 +95,14 @@ export class WhatsAppController implements BeforeApplicationShutdown {
     const { channel, secrets } = await this.load(key);
 
     // Confere a assinatura HMAC da Meta: garante que a requisição veio mesmo do WhatsApp.
+    // Canais da conexão rápida usam o app da Meta do servidor; os manuais, o app secret do próprio cliente.
+    const appSecret = secrets.appSecret || (channel.settings?.onboarding === 'embedded' ? config.meta.appSecret : null);
     const signature = req.headers['x-hub-signature-256'];
-    if (!secrets.appSecret || typeof signature !== 'string' || !req.rawBody) {
+    if (!appSecret || typeof signature !== 'string' || !req.rawBody) {
       this.logger.warn(`Webhook recusado no canal "${channel.name}": sem assinatura ou canal sem App Secret`);
       throw new ForbiddenException();
     }
-    const expected = 'sha256=' + createHmac('sha256', secrets.appSecret).update(req.rawBody).digest('hex');
+    const expected = 'sha256=' + createHmac('sha256', appSecret).update(req.rawBody).digest('hex');
     if (!safeEqual(signature, expected)) {
       this.logger.warn(`Webhook recusado no canal "${channel.name}": a assinatura não confere com o App Secret`);
       throw new ForbiddenException();
@@ -81,20 +119,24 @@ export class WhatsAppController implements BeforeApplicationShutdown {
           continue;
         }
 
-        for (const m of (value.messages ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) {
-          // Sem telefone nem texto no log (dados pessoais): o conteúdo fica só no banco, cifrado.
-          this.logger.log(`Mensagem recebida no canal "${channel.name}": ${m.type} ${m.id}`);
-          this.enqueue(`${channel.id}:${m.from}`, `mensagem WhatsApp ${m.id}`, () => this.handleMessage(channel, m, value.contacts ?? []));
-        }
-        // Ligações (Calling API): connect = cliente ligando; terminate = chamada encerrada.
-        for (const c of (value.calls ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) {
-          this.logger.log(`Ligação no canal "${channel.name}": ${c.event} ${c.id}`);
-          this.enqueue(`${channel.id}:call:${c.id}`, `ligação WhatsApp ${c.id}`, () => this.waCalls.handleEvent(channel, c, value.contacts ?? []));
-        }
-        for (const s of (value.statuses ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) this.enqueue(`${channel.id}:status:${s.id}`, `status WhatsApp ${s.id}`, () => this.handleStatus(channel, s));
+        this.dispatch(channel, value);
       }
     }
     return 'ok';
+  }
+
+  private dispatch(channel: Channel, value: WebhookValue) {
+    for (const m of (value.messages ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) {
+      // Sem telefone nem texto no log (dados pessoais): o conteúdo fica só no banco, cifrado.
+      this.logger.log(`Mensagem recebida no canal "${channel.name}": ${m.type} ${m.id}`);
+      this.enqueue(`${channel.id}:${m.from}`, `mensagem WhatsApp ${m.id}`, () => this.handleMessage(channel, m, value.contacts ?? []));
+    }
+    // Ligações (Calling API): connect = cliente ligando; terminate = chamada encerrada.
+    for (const c of (value.calls ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) {
+      this.logger.log(`Ligação no canal "${channel.name}": ${c.event} ${c.id}`);
+      this.enqueue(`${channel.id}:call:${c.id}`, `ligação WhatsApp ${c.id}`, () => this.waCalls.handleEvent(channel, c, value.contacts ?? []));
+    }
+    for (const s of (value.statuses ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) this.enqueue(`${channel.id}:status:${s.id}`, `status WhatsApp ${s.id}`, () => this.handleStatus(channel, s));
   }
 
   private enqueue(key: string, label: string, job: () => Promise<void>) {
@@ -182,6 +224,7 @@ interface WaMessage {
   interactive?: { button_reply?: { title: string }; list_reply?: { title: string } };
 }
 interface WaStatus { id: string; status: string; errors?: { code?: number; title?: string; message?: string }[] }
+interface WebhookValue { metadata?: { phone_number_id?: string }; contacts?: WaContact[]; messages?: WaMessage[]; statuses?: WaStatus[]; calls?: WaCallEvent[] }
 interface WebhookBody {
-  entry?: { changes?: { value?: { metadata?: { phone_number_id?: string }; contacts?: WaContact[]; messages?: WaMessage[]; statuses?: WaStatus[]; calls?: WaCallEvent[] } }[] }[];
+  entry?: { changes?: { value?: WebhookValue }[] }[];
 }
