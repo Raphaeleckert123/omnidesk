@@ -1,0 +1,303 @@
+import { Injectable } from '@nestjs/common';
+import type { ChainableCommander } from 'ioredis';
+import { randomUUID } from 'node:crypto';
+import { RedisService } from '../common/redis.service.js';
+import type { CallStatus } from '../entities/voice-call.entity.js';
+
+/**
+ * Estado ao vivo do PABX no Redis (compartilhado por todas as instâncias da API).
+ * - chamada:   v:call:<id>          hash com o estado da chamada
+ * - canal:     v:chan:<ariId>       → id da chamada ("c:<id>" cliente, "a:<id>" perna do atendente)
+ * - fila:      v:q:<tenant>:<setor> zset de chamadas; menor score = próxima (prioridade, depois ordem de chegada)
+ * - setores com fila: v:qd:<tenant>
+ * - atendente: v:agent:<userId>     hash (status, desde, motivo, chamada, último fim)
+ * - livres:    v:avail:<tenant>     zset userId → desde quando está livre (quem espera mais recebe primeiro)
+ * - ativos:    v:agents:<tenant>    set de atendentes logados no PABX
+ * - chamadas ativas: v:calls:<tenant>, empresas com chamadas: v:tenants
+ * - pós-atendimento: v:wrap          zset userId → quando volta a ficar livre
+ */
+
+export type AgentVoiceStatus = 'offline' | 'available' | 'ringing' | 'oncall' | 'wrapup' | 'paused';
+
+export interface LiveCall {
+  id: string;
+  tenantId: string;
+  channelId: string;
+  node: number;
+  /** Canal ARI do cliente. */
+  chan: string;
+  conv: string;
+  contact: string;
+  contactName: string;
+  from: string;
+  to: string;
+  status: CallStatus;
+  dept: string;
+  prio: number;
+  /** Entrada na fila (ms) — mantida nas transferências para não perder o lugar. */
+  enq: number;
+  started: number;
+  answered: number;
+  agent: string;
+  /** Canal ARI da perna do atendente. */
+  achan: string;
+  bridge: string;
+  rec: string;
+  /** Prazo (ms) da URA esperando tecla. */
+  ivrUntil: number;
+  /** Quando começou a tocar no atendente atual (ms). */
+  ringAt: number;
+  playback: string;
+  held: number;
+  transfers: number;
+  missed: number;
+  /** Atendente específico para quem a chamada foi transferida (vazio = qualquer um do setor). */
+  target: string;
+}
+
+export interface AgentState {
+  userId: string;
+  tenantId: string;
+  name: string;
+  status: AgentVoiceStatus;
+  since: number;
+  reason: string;
+  call: string;
+  lastEnd: number;
+}
+
+const NUM = new Set(['node', 'prio', 'enq', 'started', 'answered', 'ivrUntil', 'ringAt', 'held', 'transfers', 'missed']);
+const DAY = 86_400;
+
+/** Score da fila: prioridade (0-9, maior primeiro) e depois chegada. */
+export const queueScore = (prio: number, enq: number) => (9 - Math.max(0, Math.min(9, prio))) * 1e13 + enq;
+
+@Injectable()
+export class AcdStore {
+  constructor(private readonly redis: RedisService) {}
+
+  get r() {
+    return this.redis.client;
+  }
+
+  // ---------------- Chamadas ----------------
+
+  async createCall(c: LiveCall) {
+    await this.r.multi()
+      .hset(`v:call:${c.id}`, this.flat(c)).expire(`v:call:${c.id}`, DAY)
+      .set(`v:chan:${c.chan}`, `c:${c.id}`, 'EX', DAY)
+      .sadd(`v:calls:${c.tenantId}`, c.id).sadd('v:tenants', c.tenantId)
+      .exec();
+  }
+
+  async getCall(id: string): Promise<LiveCall | null> {
+    const h = await this.r.hgetall(`v:call:${id}`);
+    return h.id ? this.parse(h) : null;
+  }
+
+  async getCalls(ids: string[]): Promise<LiveCall[]> {
+    if (!ids.length) return [];
+    const p = this.r.pipeline();
+    for (const id of ids) p.hgetall(`v:call:${id}`);
+    const res = (await p.exec()) ?? [];
+    return res.map(([, h]) => h as Record<string, string>).filter((h) => h?.id).map((h) => this.parse(h));
+  }
+
+  async patchCall(id: string, patch: Partial<LiveCall>) {
+    if (Object.keys(patch).length) await this.r.hset(`v:call:${id}`, this.flat(patch));
+  }
+
+  /** Marca a chamada como encerrada. Devolve false se já estava (o encerramento roda uma vez só). */
+  async claimEnd(id: string): Promise<boolean> {
+    return (await this.r.hsetnx(`v:call:${id}`, 'ended', '1')) === 1;
+  }
+
+  async dropCall(c: LiveCall) {
+    await this.r.multi()
+      .srem(`v:calls:${c.tenantId}`, c.id)
+      .expire(`v:call:${c.id}`, 600)
+      .zrem(`v:q:${c.tenantId}:${c.dept}`, c.id)
+      .exec();
+  }
+
+  async mapChannel(ariId: string, value: string) {
+    await this.r.set(`v:chan:${ariId}`, value, 'EX', DAY);
+  }
+
+  /** Canal ARI → { chamada, perna }. */
+  async byChannel(ariId: string): Promise<{ callId: string; leg: 'c' | 'a' } | null> {
+    const v = await this.r.get(`v:chan:${ariId}`);
+    if (!v) return null;
+    return { leg: v[0] as 'c' | 'a', callId: v.slice(2) };
+  }
+
+  async activeCallIds(tenantId: string) {
+    return this.r.smembers(`v:calls:${tenantId}`);
+  }
+
+  async tenantsWithCalls() {
+    return this.r.smembers('v:tenants');
+  }
+
+  async forgetTenant(tenantId: string) {
+    if ((await this.r.scard(`v:calls:${tenantId}`)) === 0) await this.r.srem('v:tenants', tenantId);
+  }
+
+  // ---------------- Filas ----------------
+
+  async enqueue(c: Pick<LiveCall, 'id' | 'tenantId' | 'dept' | 'prio' | 'enq'>) {
+    await this.r.multi()
+      .zadd(`v:q:${c.tenantId}:${c.dept}`, queueScore(c.prio, c.enq), c.id)
+      .sadd(`v:qd:${c.tenantId}`, c.dept)
+      .exec();
+  }
+
+  async dequeue(tenantId: string, dept: string, callId: string) {
+    return (await this.r.zrem(`v:q:${tenantId}:${dept}`, callId)) === 1;
+  }
+
+  /** Primeira chamada de cada setor com fila, já em ordem de quem deve ser atendido antes. */
+  async queueHeads(tenantId: string): Promise<{ dept: string; callId: string; score: number }[]> {
+    const depts = await this.r.smembers(`v:qd:${tenantId}`);
+    if (!depts.length) return [];
+    const p = this.r.pipeline();
+    for (const d of depts) p.zrange(`v:q:${tenantId}:${d}`, 0, 0, 'WITHSCORES');
+    const res = (await p.exec()) ?? [];
+    const heads: { dept: string; callId: string; score: number }[] = [];
+    const empty: string[] = [];
+    res.forEach(([, v], i) => {
+      const arr = v as string[];
+      if (arr?.length) heads.push({ dept: depts[i]!, callId: arr[0]!, score: Number(arr[1]) });
+      else empty.push(depts[i]!);
+    });
+    if (empty.length) await this.r.srem(`v:qd:${tenantId}`, ...empty);
+    return heads.sort((a, b) => a.score - b.score);
+  }
+
+  async queueSizes(tenantId: string): Promise<Map<string, number>> {
+    const depts = await this.r.smembers(`v:qd:${tenantId}`);
+    const p = this.r.pipeline();
+    for (const d of depts) p.zcard(`v:q:${tenantId}:${d}`);
+    const res = (await p.exec()) ?? [];
+    return new Map(depts.map((d, i) => [d, Number(res[i]?.[1] ?? 0)]));
+  }
+
+  /** Chamadas de uma fila numa ordem (para achar uma que tenha atendente-alvo, por exemplo). */
+  async queueRange(tenantId: string, dept: string, n = 50) {
+    return this.r.zrange(`v:q:${tenantId}:${dept}`, 0, n - 1);
+  }
+
+  // ---------------- Atendentes ----------------
+
+  async getAgent(userId: string): Promise<AgentState | null> {
+    const h = await this.r.hgetall(`v:agent:${userId}`);
+    if (!h.status) return null;
+    return {
+      userId, tenantId: h.tenantId!, name: h.name ?? '', status: h.status as AgentVoiceStatus, since: Number(h.since ?? 0),
+      reason: h.reason ?? '', call: h.call ?? '', lastEnd: Number(h.lastEnd ?? 0),
+    };
+  }
+
+  async getAgents(tenantId: string): Promise<AgentState[]> {
+    const ids = await this.r.smembers(`v:agents:${tenantId}`);
+    if (!ids.length) return [];
+    const p = this.r.pipeline();
+    for (const id of ids) p.hgetall(`v:agent:${id}`);
+    const res = (await p.exec()) ?? [];
+    return res.map(([, h], i) => {
+      const x = h as Record<string, string>;
+      return {
+        userId: ids[i]!, tenantId, name: x.name ?? '', status: (x.status ?? 'offline') as AgentVoiceStatus, since: Number(x.since ?? 0),
+        reason: x.reason ?? '', call: x.call ?? '', lastEnd: Number(x.lastEnd ?? 0),
+      };
+    });
+  }
+
+  /**
+   * Muda o estado do atendente. `expect`: só muda se o estado atual for um destes (evita corrida entre instâncias).
+   * Mantém o conjunto de livres em dia. Devolve false se o estado atual não era o esperado.
+   */
+  async setAgent(a: { userId: string; tenantId: string; name?: string }, status: AgentVoiceStatus, opts: { reason?: string; call?: string; expect?: AgentVoiceStatus[]; endedCall?: boolean } = {}): Promise<boolean> {
+    const key = `v:agent:${a.userId}`;
+    const now = Date.now();
+    const fields: string[] = ['tenantId', a.tenantId, 'status', status, 'since', String(now), 'reason', opts.reason ?? '', 'call', opts.call ?? ''];
+    if (a.name) fields.push('name', a.name);
+    if (opts.endedCall) fields.push('lastEnd', String(now));
+    // Script atômico: confere o estado esperado, grava e atualiza livres/logados.
+    const res = await this.r.eval(
+      `local cur = redis.call('hget', KEYS[1], 'status') or 'offline'
+       if ARGV[1] ~= '' then
+         local ok = false
+         for s in string.gmatch(ARGV[1], '[^,]+') do if s == cur then ok = true end end
+         if not ok then return 0 end
+       end
+       redis.call('hset', KEYS[1], unpack(ARGV, 5))
+       redis.call('expire', KEYS[1], 172800)
+       local status = ARGV[2]
+       if status == 'available' then
+         local last = redis.call('hget', KEYS[1], 'lastEnd') or ARGV[3]
+         redis.call('zadd', KEYS[2], tonumber(last), ARGV[4])
+       else
+         redis.call('zrem', KEYS[2], ARGV[4])
+       end
+       if status == 'offline' then redis.call('srem', KEYS[3], ARGV[4]) else redis.call('sadd', KEYS[3], ARGV[4]) end
+       if status ~= 'wrapup' then redis.call('zrem', KEYS[4], ARGV[4]) end
+       return 1`,
+      4, key, `v:avail:${a.tenantId}`, `v:agents:${a.tenantId}`, 'v:wrap',
+      (opts.expect ?? []).join(','), status, String(now), a.userId, ...fields,
+    );
+    return res === 1;
+  }
+
+  /** Atendentes livres (do que espera há mais tempo para o mais recente). */
+  async available(tenantId: string): Promise<{ userId: string; idleSince: number }[]> {
+    const arr = await this.r.zrange(`v:avail:${tenantId}`, 0, -1, 'WITHSCORES');
+    const out: { userId: string; idleSince: number }[] = [];
+    for (let i = 0; i < arr.length; i += 2) out.push({ userId: arr[i]!, idleSince: Number(arr[i + 1]) });
+    return out;
+  }
+
+  /** Reserva o atendente livre para uma chamada. Só um despacho consegue (ZREM atômico). */
+  async claimAgent(tenantId: string, userId: string) {
+    return (await this.r.zrem(`v:avail:${tenantId}`, userId)) === 1;
+  }
+
+  async scheduleWrapUp(userId: string, until: number) {
+    await this.r.zadd('v:wrap', until, userId);
+  }
+
+  async dueWrapUps(now = Date.now()) {
+    return this.r.zrangebyscore('v:wrap', 0, now);
+  }
+
+  async clearWrapUp(userId: string) {
+    return (await this.r.zrem('v:wrap', userId)) === 1;
+  }
+
+  // ---------------- Travas ----------------
+
+  /** Trava curta no Redis (despacho da fila de uma empresa). Devolve a função de liberar, ou null. */
+  async lock(key: string, ttlMs = 5_000): Promise<(() => Promise<void>) | null> {
+    const token = randomUUID();
+    if ((await this.r.set(`v:lock:${key}`, token, 'PX', ttlMs, 'NX')) !== 'OK') return null;
+    return async () => {
+      await this.r.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0", 1, `v:lock:${key}`, token);
+    };
+  }
+
+  pipeline(): ChainableCommander {
+    return this.r.pipeline();
+  }
+
+  // ---------------- Auxiliares ----------------
+
+  private flat(o: Partial<LiveCall>): Record<string, string> {
+    return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v ?? '')]));
+  }
+
+  private parse(h: Record<string, string>): LiveCall {
+    const o: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(h)) o[k] = NUM.has(k) ? Number(v || 0) : v;
+    return o as unknown as LiveCall;
+  }
+}

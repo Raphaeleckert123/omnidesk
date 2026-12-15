@@ -16,7 +16,7 @@ export const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
 /** Tipos aceitos. HTML, SVG e executáveis ficam de fora (risco de código malicioso). */
 const ALLOWED: Record<string, MessageType> = {
   'image/jpeg': 'image', 'image/png': 'image', 'image/webp': 'image', 'image/gif': 'image',
-  'audio/ogg': 'audio', 'audio/mpeg': 'audio', 'audio/mp4': 'audio', 'audio/aac': 'audio', 'audio/amr': 'audio', 'audio/webm': 'audio',
+  'audio/ogg': 'audio', 'audio/mpeg': 'audio', 'audio/mp4': 'audio', 'audio/aac': 'audio', 'audio/amr': 'audio', 'audio/webm': 'audio', 'audio/wav': 'audio', 'audio/x-wav': 'audio',
   'video/mp4': 'video', 'video/3gpp': 'video',
   'application/pdf': 'document', 'text/plain': 'document', 'text/csv': 'document',
   'application/msword': 'document', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'document',
@@ -32,6 +32,8 @@ const MAGIC: Record<string, (b: Buffer) => boolean> = {
   'image/gif': (b) => b.subarray(0, 4).toString('latin1') === 'GIF8',
   'image/webp': (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP',
   'application/pdf': (b) => b.subarray(0, 5).toString('latin1') === '%PDF-',
+  'audio/wav': (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WAVE',
+  'audio/x-wav': (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WAVE',
 };
 
 export interface MediaView { id: string; fileName: string; mimeType: string; size: number; url: string }
@@ -51,11 +53,12 @@ export class MediaService {
   async save(
     input: { tenantId: string; conversationId: string; buffer: Buffer; mimeType: string; fileName?: string },
     em?: EntityManager,
+    maxBytes = MAX_MEDIA_BYTES,
   ): Promise<{ media: Media; type: MessageType }> {
     const mimeType = input.mimeType.split(';')[0]!.trim().toLowerCase();
     const type = this.typeOf(mimeType);
     if (!type) throw new BadRequestException(`Tipo de arquivo não permitido: ${mimeType}`);
-    if (input.buffer.length === 0 || input.buffer.length > MAX_MEDIA_BYTES) throw new BadRequestException('Arquivo vazio ou maior que 16 MB');
+    if (input.buffer.length === 0 || input.buffer.length > maxBytes) throw new BadRequestException(`Arquivo vazio ou maior que ${Math.round(maxBytes / 1048576)} MB`);
     if (MAGIC[mimeType] && !MAGIC[mimeType]!(input.buffer)) throw new BadRequestException('O conteúdo do arquivo não corresponde ao tipo informado');
 
     const now = new Date();
@@ -123,7 +126,7 @@ export class MediaService {
 
 const EXT: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3',
-  'audio/mp4': 'm4a', 'video/mp4': 'mp4', 'application/pdf': 'pdf',
+  'audio/mp4': 'm4a', 'video/mp4': 'mp4', 'application/pdf': 'pdf', 'audio/wav': 'wav',
 };
 
 function safeFileName(name: string | undefined, mime: string) {

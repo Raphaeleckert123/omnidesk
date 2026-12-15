@@ -43,7 +43,11 @@ export class DepartmentsController {
       this.repo.find({ where: { tenantId: user.tenantId }, order: { position: 'ASC', name: 'ASC' } }),
       this.members.findBy({ tenantId: user.tenantId }),
     ]);
-    return depts.map((d) => ({ ...d, memberIds: members.filter((m) => m.departmentId === d.id).map((m) => m.userId) }));
+    return depts.map((d) => {
+      const mine = members.filter((m) => m.departmentId === d.id);
+      // voiceSkills: habilidade de cada membro na fila de telefone (1 a 10; maior recebe primeiro).
+      return { ...d, memberIds: mine.map((m) => m.userId), voiceSkills: Object.fromEntries(mine.map((m) => [m.userId, m.voiceSkill])) };
+    });
   }
 
   @Roles('admin')

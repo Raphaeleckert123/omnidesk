@@ -38,4 +38,15 @@ node cripto.test.mjs
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
 fresh
 node rede.test.mjs
+unset PANEL_ALLOWED_NETWORKS
+# PABX virtual: a API fala com um Asterisk falso (mock-ari.mjs), que imita a interface ARI e os ramais.
+export ARI_URL=http://localhost:4020 ARI_PASSWORD="ci-ari-$(openssl rand -hex 16)"
+export VOIP_CONFIG_DIR="$(mktemp -d)" VOIP_SOUNDS_DIR="$(mktemp -d)"
+node mock-ari.mjs >>"$LOG" 2>&1 & ARI_PID=$!
+trap 'stop_api; kill "$ARI_PID" 2>/dev/null || true' EXIT
+fresh
+node voz.test.mjs
+# Carga (nível call center). Valores menores aqui para o CI ser rápido; ver o cabeçalho do arquivo.
+CARGA_ATENDENTES="${CARGA_ATENDENTES:-60}" CARGA_CHAMADAS="${CARGA_CHAMADAS:-400}" CARGA_POR_SEGUNDO="${CARGA_POR_SEGUNDO:-20}" \
+  CARGA_CONVERSA_MS="${CARGA_CONVERSA_MS:-2000}" node voz-carga.mjs
 echo "Todos os testes de ponta a ponta passaram."

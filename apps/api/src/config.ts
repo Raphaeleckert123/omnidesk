@@ -30,6 +30,14 @@ if (encryptionKey.length !== 32) {
   throw new Error('DATA_ENCRYPTION_KEY deve ser 32 bytes em base64 (openssl rand -base64 32)');
 }
 
+// ---- PABX virtual (Asterisk via ARI). Sem ARI_URL, o canal de voz fica desligado. ----
+const ariUrls = (process.env.ARI_URL ?? '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
+const ariPassword = process.env.ARI_PASSWORD ?? '';
+if (ariUrls.length && (ariPassword.length < 24 || /troque|exemplo|change/i.test(ariPassword))) {
+  throw new Error('ARI_PASSWORD ausente ou fraca (mínimo 24 caracteres). Gere com: openssl rand -hex 24');
+}
+const publicApi = process.env.PUBLIC_API_URL ?? 'http://localhost:3001';
+
 export const config = {
   env: process.env.NODE_ENV ?? 'development',
   isProd,
@@ -58,4 +66,24 @@ export const config = {
   accountFailLimit: Number(process.env.LOGIN_ACCOUNT_FAIL_LIMIT ?? 30),
   /** Falhas somadas na empresa (15 min) até exigir aparelho já conectado. */
   tenantFailLimit: Number(process.env.LOGIN_TENANT_FAIL_LIMIT ?? 100),
+  voice: {
+    enabled: ariUrls.length > 0,
+    /** Um endereço por servidor Asterisk (separados por vírgula). */
+    ariUrls,
+    ariUser: process.env.ARI_USER || 'omnidesk',
+    ariPassword,
+    app: 'omnidesk',
+    /** Pasta compartilhada com o Asterisk onde a API grava troncos e ramais (pjsip_omnidesk.conf). */
+    configDir: process.env.VOIP_CONFIG_DIR || '/app/voip/config',
+    /** Pasta compartilhada com o Asterisk onde ficam os áudios da URA. */
+    soundsDir: process.env.VOIP_SOUNDS_DIR || '/app/voip/sounds',
+    /** Endereço WebSocket (WSS) que o softphone do painel usa para registrar o ramal. */
+    sipWsUrl: process.env.VOIP_SIP_WS_URL || `${publicApi.replace(/^http/, 'ws')}/sip`,
+    /** Domínio SIP dos ramais dos atendentes. */
+    sipDomain: process.env.VOIP_SIP_DOMAIN || (() => { try { return new URL(publicApi).hostname; } catch { return 'omnidesk'; } })(),
+    /** Como o Asterisk chama o ramal do atendente. Com proxy SIP (Kamailio) na frente: PJSIP/kamailio/sip:{endpoint}@kamailio */
+    agentDial: process.env.VOIP_AGENT_DIAL || 'PJSIP/{endpoint}',
+    /** Servidores STUN/TURN para o navegador (JSON). Na rede local/VPN normalmente não precisa. */
+    iceServers: (() => { try { return JSON.parse(process.env.VOIP_ICE_SERVERS || '[]'); } catch { return []; } })() as unknown[],
+  },
 };

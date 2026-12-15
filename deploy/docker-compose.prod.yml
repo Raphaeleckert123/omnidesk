@@ -31,6 +31,9 @@ services:
       PANEL_ALLOWED_NETWORKS: "${PANEL_ALLOWED_NETWORKS:-private_ranges}"
       CORS_ORIGINS: https://${DOMAIN}
       PUBLIC_API_URL: https://${DOMAIN}
+      # PABX: a API fala com o Asterisk pela rede interna omni-voip (Asterisk escuta só em 172.31.255.1).
+      ARI_URL: ${ARI_URL:-}
+    networks: [default, voip]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -72,6 +75,31 @@ services:
     restart: unless-stopped
     ports: ["127.0.0.1:3002:3001"]
     volumes: [kuma:/app/data]
+
+  # PABX virtual (opcional): docker compose ... --profile voz up -d
+  # Rede do próprio servidor: SIP das operadoras (5060) e áudio (RTP_START-RTP_END UDP) sem NAT do Docker.
+  # ARI e WebSocket dos ramais escutam só em 172.31.255.1 (rede interna omni-voip): a API chega direto
+  # e o Caddy entrega o WebSocket aos navegadores da rede da empresa/VPN em wss://DOMAIN/sip.
+  asterisk:
+    network_mode: host
+    ports: !reset []
+    depends_on: [api]
+    environment:
+      ASTERISK_HTTP_BIND: 172.31.255.1
+      RTP_START: ${RTP_START:-10000}
+      RTP_END: ${RTP_END:-20000}
+      ASTERISK_EXTERNAL_IP: ${ASTERISK_EXTERNAL_IP:-}
+      ASTERISK_STUN: ${ASTERISK_STUN:-}
+
+networks:
+  voip:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: omni-voip
+    ipam:
+      config:
+        - subnet: 172.31.255.0/24
+          gateway: 172.31.255.1
 
 volumes:
   caddy_data:

@@ -237,7 +237,7 @@ export class ConversationsService {
   async sendMessage(user: AuthUser, id: string, body: string, internal = false) {
     const conv = await this.findAccessible(user, id);
     if (!internal) await this.assertCanReply(user, conv);
-    else if (conv.status === 'closed') throw new BadRequestException('Atendimento já finalizado');
+    else if (conv.status === 'closed' && !(await this.isVoice(conv))) throw new BadRequestException('Atendimento já finalizado');
     return this.sendAgentMessage(user, conv, { body, internal });
   }
 
@@ -330,6 +330,7 @@ export class ConversationsService {
     if (conv.assignedUserId !== user.id) throw new ForbiddenException('Assuma o atendimento antes de responder ao cliente');
     if (isTemplate) return;
     const channel = await this.channels.findOneBy({ id: conv.channelId });
+    if (channel?.type === 'voice') throw new BadRequestException('Atendimento por telefone: fale pelo telefone do painel. Aqui você pode registrar notas internas.');
     if (channel?.type === 'whatsapp' && (!conv.lastInboundAt || Date.now() - conv.lastInboundAt.getTime() > WHATSAPP_WINDOW_MS)) {
       throw new BadRequestException('A janela de 24h do WhatsApp está fechada. Envie um template aprovado para retomar a conversa.');
     }
@@ -338,6 +339,7 @@ export class ConversationsService {
   /** Atendente puxa uma conversa da fila (ou supervisor assume uma conversa). */
   async accept(user: AuthUser, id: string) {
     const conv = await this.findAccessible(user, id);
+    if (await this.isVoice(conv)) throw new BadRequestException('Chamadas são distribuídas pela fila do telefone');
     if (conv.status === 'closed') throw new BadRequestException('Atendimento já finalizado');
     if (conv.status === 'open' && conv.assignedUserId === user.id) return this.messaging.view(conv.id);
     if (conv.status === 'open' && !isSupervisor(user)) throw new ForbiddenException('Conversa já está com outro atendente');
@@ -364,6 +366,7 @@ export class ConversationsService {
   async transfer(user: AuthUser, id: string, dto: TransferDto) {
     if (!dto.departmentId && !dto.userId) throw new BadRequestException('Informe o setor ou o atendente de destino');
     const conv = await this.findAccessible(user, id);
+    if (await this.isVoice(conv) && conv.status !== 'closed') throw new BadRequestException('Para transferir a chamada, use o botão Transferir do telefone');
     if (conv.status === 'closed') throw new BadRequestException('Atendimento já finalizado');
     if (conv.assignedUserId !== user.id && !isSupervisor(user)) throw new ForbiddenException('Apenas o responsável ou um supervisor pode transferir');
 
@@ -448,6 +451,10 @@ export class ConversationsService {
   }
 
   // ================= Auxiliares =================
+
+  private async isVoice(conv: Conversation) {
+    return (await this.channels.findOneBy({ id: conv.channelId }))?.type === 'voice';
+  }
 
   /** Busca a conversa garantindo que o usuário pode vê-la (isolamento por empresa e por setor). */
   async findAccessible(user: AuthUser, id: string): Promise<Conversation> {

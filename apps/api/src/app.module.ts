@@ -38,6 +38,11 @@ import { VisitorTokenService } from './webchat/visitor-token.service.js';
 import { VisitorGuard, WebchatController } from './webchat/webchat.controller.js';
 import { WhatsAppClient } from './whatsapp/whatsapp.client.js';
 import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
+import { AcdStore } from './voice/acd.store.js';
+import { AriClient } from './voice/ari.client.js';
+import { AsteriskConfigService } from './voice/asterisk-config.service.js';
+import { VoiceController } from './voice/voice.controller.js';
+import { VoiceService } from './voice/voice.service.js';
 
 @Module({
   imports: [
@@ -49,7 +54,7 @@ import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
   controllers: [
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, DashboardController, AuditController, WebchatController, WhatsAppController,
-    FlowsController, SettingsController, MediaController, AiController,
+    FlowsController, SettingsController, MediaController, AiController, VoiceController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ClientThrottlerGuard },
@@ -58,6 +63,7 @@ import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
     RedisService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, AiService, KnowledgeService,
+    AriClient, AcdStore, AsteriskConfigService, VoiceService,
   ],
 })
 export class AppModule {}

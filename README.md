@@ -72,6 +72,22 @@ Segurança e LGPD da Fase 3:
 - Chamadas aos provedores passam pela mesma **proteção contra SSRF** dos fluxos; um modelo local na rede interna só é alcançável se o host estiver em `AI_ALLOWED_PRIVATE_HOSTS`.
 - Atendente só usa o copiloto nas conversas que pode ver; isolamento completo entre empresas (configuração, base e consumo).
 
+## PABX virtual (telefone)
+
+Primeira parte da Fase 5. Uma linha de telefone (tronco SIP da operadora) entra no OmniDesk como mais um canal:
+
+| Área | Recursos |
+|---|---|
+| **URA** | Áudios próprios (saudação, menu, espera, fora do horário, sem atendimento), teclas por setor com prioridade, horário de atendimento. |
+| **Filas (ACD)** | Fila por setor com prioridade, habilidade do atendente (1 a 10), quem está livre há mais tempo, tempo de toque, pós-atendimento, espera máxima com transbordo para outro setor. Quem não atende ou recusa é pausado e a chamada vai ao próximo. |
+| **Telefone no navegador** | O atendente atende no painel (WebRTC), com espera, transferência para setor ou pessoa e pausas com motivo. |
+| **Supervisão ao vivo** | Filas, atendentes, chamadas em curso, nível de serviço, espera e conversa médias do dia; pausar ou tirar atendente, encerrar chamada. |
+| **Gravação** | Chamadas atendidas gravadas e guardadas cifradas no atendimento (cada ligação vira uma conversa com a linha do tempo da chamada e notas). |
+
+Asterisk faz só o áudio; filas e regras ficam na API e no Redis, com várias instâncias da API e vários Asterisk
+(e Kamailio na frente para crescer). Instalação, firewall, NAT e capacidade medida em
+**[deploy/README.md](deploy/README.md#9-pabx-virtual-telefone)**.
+
 ## Segurança
 
 - Senhas com **Argon2id**; política de senha forte; tempo de resposta igual para e-mail existente ou não.
@@ -159,7 +175,11 @@ cd tests && npm install && npm test     # Fase 1: fluxo de atendimento + seguran
 node fase2.test.mjs                     # Fase 2 (51 verificações)
 node fase3.test.mjs                     # Fase 3 (54 verificações)
 node cripto.test.mjs                    # criptografia em repouso (depois da Fase 2/3; precisa de DATABASE_URL e MEDIA_DIR)
+node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
+node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
 ```
+
+`tests/ci.sh` roda tudo isso em sequência com banco limpo, como no GitHub Actions.
 
 Para os testes da Fase 2, suba a API com `WHATSAPP_GRAPH_URL=http://localhost:4010 FLOW_HTTP_ALLOWED_HOSTS=localhost`:
 o teste liga um servidor falso da Meta na porta 4010 (envio, mídias e templates) e um "ERP" de exemplo.
@@ -236,7 +256,7 @@ Para colocar no ar em um servidor próprio, com HTTPS automático (IPv4, IPv6 e 
 | ~~2. Automação~~ | ✅ Concluída: editor de fluxos, horário de atendimento, mídias, templates e conversa ativa |
 | ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...) |
 | 4. Integrações | Chaves de API por empresa, webhooks de saída, documentação OpenAPI, integrações com CRM/ERP |
-| 5. Voz e gestão | URA de voz (Asterisk/Twilio), relatórios exportáveis, pesquisa de satisfação (CSAT/NPS), Instagram/Messenger/e-mail |
+| 5. Voz e gestão | ✅ PABX virtual (URA, filas, telefone no navegador, supervisão, gravação). Falta: ligações de saída (clique para ligar), Kamailio pronto, gravações em armazenamento de objetos (S3), relatórios exportáveis, CSAT/NPS, Instagram/Messenger/e-mail |
 | 6. Endurecimento | Ferramentas de LGPD (exportar/anonimizar dados), retenção de dados, testes de carga, pentest externo |
 
 ## Licença
