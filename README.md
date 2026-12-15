@@ -238,3 +238,8 @@ Para colocar no ar em um servidor próprio, com HTTPS automático (IPv4, IPv6 e 
 | 4. Integrações | Chaves de API por empresa, webhooks de saída, documentação OpenAPI, integrações com CRM/ERP |
 | 5. Voz e gestão | URA de voz (Asterisk/Twilio), relatórios exportáveis, pesquisa de satisfação (CSAT/NPS), Instagram/Messenger/e-mail |
 | 6. Endurecimento | Ferramentas de LGPD (exportar/anonimizar dados), retenção de dados, testes de carga, pentest externo |
+
+## Licença
+
+[MIT](LICENSE) — pode usar, modificar e distribuir, inclusive comercialmente, mantendo o aviso de copyright.
+O software é fornecido "como está", sem garantia: quem instala e opera cada servidor é responsável por ele.

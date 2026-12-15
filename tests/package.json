@@ -1,5 +1,6 @@
 {
   "name": "@omnidesk/tests",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "Testes de ponta a ponta. Precisam da API rodando com os dados de demonstração (npm run seed) e de um banco limpo.",

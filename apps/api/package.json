@@ -1,6 +1,7 @@
 {
   "name": "@omnidesk/api",
   "version": "1.0.0",
+  "license": "MIT",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js",
