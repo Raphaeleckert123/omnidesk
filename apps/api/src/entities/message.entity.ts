@@ -2,7 +2,7 @@ import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 
 import { encryptedText } from '../common/crypto.js';
 
 export type SenderType = 'contact' | 'agent' | 'bot' | 'system';
-export type MessageType = 'text' | 'image' | 'audio' | 'video' | 'document' | 'template';
+export type MessageType = 'text' | 'image' | 'audio' | 'video' | 'document' | 'template' | 'call';
 export type DeliveryStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'failed';
 
 @Entity('messages')

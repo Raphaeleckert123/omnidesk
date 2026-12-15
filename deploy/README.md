@@ -6,6 +6,7 @@ Guia para um servidor Linux (VPS) com Docker. Tudo roda em containers e só as p
 Internet (IPv4/IPv6, HTTP/3) ──▶ Caddy ─┬─ webchat, webhook do WhatsApp, mídia ──▶ API ──▶ Postgres, Redis
                                          └─ painel: só rede local / VPN ─────────▶ painel (Next.js)
                                                              backup diário ──▶ ./backups
+Operadora de telefone (SIP/RTP, opcional) ──▶ Asterisk ◀── API   (seção 9)
 ```
 
 ## 1. Antes de começar
@@ -161,6 +162,114 @@ omni up -d --build
 ```
 
 As migrações do banco rodam sozinhas quando a API sobe. Faça um backup manual antes de atualizar.
+
+## 9. PABX virtual (telefone)
+
+Opcional. Liga uma linha de telefone (tronco SIP de uma operadora) ao OmniDesk: o cliente liga para o número da
+empresa, ouve a URA, escolhe o setor e cai na fila; o atendente atende **no próprio navegador** (sem aparelho nem
+programa instalado), com espera, transferência e gravação. Cada ligação vira um atendimento na caixa de entrada,
+com a linha do tempo da chamada, a gravação e as notas do atendente.
+
+```
+Operadora (SIP, porta 5060 + áudio RTP) ──▶ Asterisk ◀── ARI (rede interna) ── API (filas, URA, gravações)
+                                               ▲
+            navegador do atendente ── wss://DOMINIO/sip (só rede da empresa / VPN, pelo Caddy)
+```
+
+O Asterisk só cuida do áudio. Quem decide para onde vai cada chamada (URA, fila por setor, prioridade, habilidade,
+transbordo) é a API, com o estado no Redis. Assim dá para ter várias instâncias da API e vários Asterisk.
+
+### O que pedir à operadora
+
+Um **tronco SIP** (também chamado de "SIP trunk" ou "PABX IP"). Peça:
+
+| Item | Exemplo |
+|---|---|
+| Servidor SIP (domínio ou IP) e porta | `sip.operadora.com.br`, 5060 |
+| Usuário e senha SIP (se houver registro) | `1133334444` / `********` |
+| Número(s) (DID) que vão chegar no tronco | `+55 11 3333-4444` |
+| **IPs de onde ela manda sinalização e áudio** | para liberar no firewall |
+| Codecs | G.711 (`alaw`/`ulaw`); evite os que exigem conversão |
+
+Algumas operadoras não usam usuário/senha e autenticam pelo IP do servidor: nesse caso informe a elas o IP público
+do servidor e desmarque *Registrar na operadora* no painel.
+
+### Configurar e subir
+
+No `.env`:
+
+| Variável | Valor |
+|---|---|
+| `ARI_PASSWORD` | `openssl rand -hex 24` |
+| `ARI_URL` | `http://172.31.255.1:8088` (rede interna entre a API e o Asterisk) |
+| `ASTERISK_EXTERNAL_IP` | IP público do servidor, **se ele estiver atrás de NAT** (nuvem com IP privado, servidor na empresa atrás do roteador). Vazio se o IP público está na própria máquina |
+| `RTP_START`, `RTP_END` | faixa UDP do áudio. Cada chamada usa até 4 portas (cliente + atendente); `10000-20000` sobra |
+
+```sh
+omni --profile voz up -d --build
+```
+
+Em produção o Asterisk usa a rede do próprio servidor (`network_mode: host`) para o áudio não passar por NAT do
+Docker. A interface de controle (ARI) escuta só em `172.31.255.1`, uma rede interna que só a API alcança.
+
+### Firewall
+
+```sh
+# Sinalização: só a operadora (troque pelos IPs que ela informar)
+ufw allow from 200.0.0.10 to any port 5060 proto udp
+# Áudio das chamadas
+ufw allow 10000:20000/udp
+# Controle do Asterisk pela API (rede interna do Docker)
+ufw allow in on omni-voip to 172.31.255.1 port 8088 proto tcp
+```
+
+- **Nunca** abra a porta 5060 para a internet toda: há robôs tentando usar PABX alheio para ligações pagas o tempo todo.
+  O OmniDesk só aceita chamadas que chegam pelos troncos cadastrados e o Asterisk não faz ligações para fora, mas o
+  firewall é a primeira barreira.
+- Servidor atrás de roteador: encaminhe 5060/udp e a faixa RTP para o servidor e preencha `ASTERISK_EXTERNAL_IP`.
+
+### No painel
+
+1. **Configurações → Telefonia (PABX)** → *+ Linha de telefone*: servidor, usuário e senha da operadora, menu da URA
+   (tecla → setor, com prioridade), setor padrão, tempos e gravação.
+2. Envie os áudios (saudação, menu, espera, fora do horário, sem atendimento) em **WAV mono 8000 Hz 16 bits**:
+   `ffmpeg -i audio.mp3 -ar 8000 -ac 1 -acodec pcm_s16le audio.wav`. A música/mensagem de espera toca em repetição.
+3. Em *Habilidade por setor*, dê notas de 1 a 10: com várias pessoas livres, a chamada vai para a de maior nota.
+4. Cada atendente clica em **Entrar no telefone** na barra lateral (o navegador pede o microfone). Use fone com
+   microfone. Pausas têm motivo; quem não atende ou recusa uma chamada é pausado sozinho e a chamada vai para o próximo.
+5. Supervisores acompanham em **Telefone**: filas, quem está livre, chamadas em curso, nível de serviço do dia.
+
+O horário de atendimento (*Configurações → Horário de atendimento*) vale para o telefone: fora dele toca o áudio
+*fora do horário* e a chamada encerra.
+
+**Gravações e LGPD:** avise no áudio de saudação que a ligação é gravada. As gravações ficam cifradas como os
+anexos (seção 6), saem do Asterisk assim que são copiadas e só aparecem para quem vê o atendimento.
+
+**Atendentes fora da empresa:** o telefone do painel segue a mesma regra do painel (rede da empresa ou VPN). Pela
+VPN funciona sem nada a mais. Se o áudio não passar (atendente atrás de NAT restrito), configure um servidor TURN em
+`VOIP_ICE_SERVERS`, ex.: `[{"urls":"turn:turn.suaempresa.com.br:3478","username":"u","credential":"s"}]`.
+
+### Capacidade e crescimento
+
+Medido com o teste de carga do repositório (`tests/voz-carga.mjs`, Asterisk simulado, 1 instância da API, 1 Postgres,
+1 Redis e o próprio teste, todos na mesma máquina de 4 vCPUs): **3.000 chamadas a 30 por segundo, 300 atendentes, 262 ligações simultâneas,
+todas atendidas e gravadas**, sem chamada oferecida duas vezes nem atendente com duas ligações. Espera na fila até
+atender: p50 0,3 s, p95 0,5 s. Tempo para a fila tocar o ramal quando um atendente fica livre: p50 13 ms, p95 39 ms.
+
+Isso mede a central do OmniDesk (filas, distribuição, banco). O limite de áudio de um Asterisk depende da máquina
+e da criptografia do WebRTC; como referência, um servidor de 4 a 8 vCPUs sem conversão de codec costuma levar algumas
+centenas de ligações simultâneas. Meça com SIPp no seu servidor antes de crescer.
+
+Para ir além de um servidor:
+
+1. **Mais instâncias da API**: já funciona. Uma delas recebe os eventos do Asterisk (eleição no Redis; se cair,
+   outra assume em até 15 s); a distribuição usa trava no Redis, então duas instâncias nunca oferecem a mesma chamada.
+2. **Mais servidores Asterisk**: `ARI_URL=http://asterisk1:8088,http://asterisk2:8088`. Cada chamada fica no
+   Asterisk por onde entrou.
+3. **Kamailio + rtpengine na frente** (o desenho de call center grande): a operadora e os navegadores falam com o
+   Kamailio, que distribui as chamadas entre os Asterisk e mantém o registro dos ramais. Configure
+   `VOIP_AGENT_DIAL=PJSIP/kamailio/sip:{endpoint}@kamailio` para o Asterisk ligar para o ramal pelo Kamailio, onde
+   quer que o atendente esteja registrado. *(A configuração do Kamailio não vem pronta nesta fase.)*
 
 ## Por que assim (segurança)
 

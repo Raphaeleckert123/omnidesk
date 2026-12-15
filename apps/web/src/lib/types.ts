@@ -32,7 +32,7 @@ export interface Message {
   id: string;
   conversationId: string;
   senderType: 'contact' | 'agent' | 'bot' | 'system';
-  type: 'text' | 'image' | 'audio' | 'video' | 'document' | 'template';
+  type: 'text' | 'image' | 'audio' | 'video' | 'document' | 'template' | 'call';
   media: { id: string; fileName: string; mimeType: string; size: number; url: string } | null;
   meta: { name?: string; language?: string; variables?: string[]; ai?: boolean; action?: string; sources?: string[] } | null;
   senderUserId: string | null;
@@ -46,6 +46,41 @@ export interface Message {
 export interface Department {
   id: string; name: string; description: string | null; distribution: 'round_robin' | 'least_busy' | 'manual';
   position: number; memberIds: string[];
+  /** Habilidade de cada membro na fila de telefone (1 a 10). */
+  voiceSkills?: Record<string, number>;
+}
+
+export const CHANNEL_LABEL: Record<string, string> = { whatsapp: 'WhatsApp', webchat: 'Webchat', voice: 'Telefone' };
+
+// ---------------- PABX (telefone) ----------------
+export type VoiceAgentStatus = 'offline' | 'available' | 'paused' | 'ringing' | 'oncall' | 'wrapup';
+export const VOICE_STATUS_LABEL: Record<VoiceAgentStatus, string> = {
+  offline: 'Fora do telefone', available: 'Disponível', paused: 'Em pausa', ringing: 'Tocando', oncall: 'Em ligação', wrapup: 'Pós-atendimento',
+};
+
+export interface VoiceCallView {
+  id: string; conversationId: string; from: string; contactName: string;
+  status: 'ivr' | 'queued' | 'ringing' | 'answered' | 'completed' | 'abandoned' | 'unanswered' | 'closed_hours';
+  departmentId: string | null; departmentName: string; agentId: string | null; agentName?: string;
+  startedAt: number; queuedAt: number | null; answeredAt: number | null; held: boolean; transfers: number;
+}
+
+export interface VoiceMe {
+  enabled: boolean; connected: boolean; status: VoiceAgentStatus; since: number | null; reason: string; call: VoiceCallView | null;
+}
+
+export interface VoiceBoard {
+  enabled: boolean; connected: boolean;
+  agents: { userId: string; name: string; status: VoiceAgentStatus; since: number | null; reason: string; callId: string | null; departmentIds: string[] }[];
+  queues: { departmentId: string; name: string; waiting: number; longestWaitSeconds: number; agentsAvailable: number }[];
+  calls: VoiceCallView[];
+  today: { received: number; answered: number; abandoned: number; averageWaitSeconds: number; averageTalkSeconds: number; serviceLevel: number | null };
+}
+
+export interface VoiceCallRow {
+  id: string; conversationId: string; fromNumber: string; departmentId: string | null; agentUserId: string | null;
+  status: string; startedAt: string; answeredAt: string | null; endedAt: string | null;
+  waitSeconds: number | null; talkSeconds: number | null; transfers: number; recordingMediaId: string | null; hangupCause: string | null;
 }
 
 export interface UserRow {

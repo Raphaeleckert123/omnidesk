@@ -1,0 +1,934 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'node:crypto';
+import { access } from 'node:fs/promises';
+import { join } from 'node:path';
+import { In, MoreThanOrEqual, Repository } from 'typeorm';
+import { AuditService } from '../audit/audit.service.js';
+import { isOpen } from '../common/business-hours.js';
+import { isSupervisor, type AuthUser } from '../common/types.js';
+import { config } from '../config.js';
+import { MessagingService } from '../conversations/messaging.service.js';
+import { Channel, Contact, Conversation, Department, DepartmentMember, Message, Tenant, User, VoiceCall } from '../entities/index.js';
+import type { CallStatus } from '../entities/voice-call.entity.js';
+import type { VoiceSettings } from '../entities/channel.entity.js';
+import { MediaService } from '../media/media.service.js';
+import { RealtimeService, rooms } from '../realtime/realtime.service.js';
+import { AcdStore, queueScore, type AgentState, type AgentVoiceStatus, type LiveCall } from './acd.store.js';
+import { AriClient, AriError, type AriChannel, type AriEvent } from './ari.client.js';
+import { agentEndpoint, agentSipPassword, AsteriskConfigService, channelIdFromEndpoint } from './asterisk-config.service.js';
+import type { PromptName } from './prompts.js';
+
+const DEFAULTS = { ivrTimeoutSeconds: 6, maxWaitSeconds: 600, wrapUpSeconds: 10, ringSeconds: 20, record: true } as const;
+/** Gravações de chamada podem ser longas: WAV 8 kHz ≈ 58 MB por hora. */
+const MAX_RECORDING_BYTES = 300 * 1024 * 1024;
+
+const fmtDuration = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}min ${String(s % 60).padStart(2, '0')}s` : `${s}s`);
+/** Normaliza o número de quem liga (só dígitos e +). */
+const cleanNumber = (n?: string) => (n ?? '').replace(/[^\d+]/g, '').slice(0, 30) || 'anonimo';
+
+/**
+ * PABX virtual: chamadas de voz como mais um canal do OmniDesk.
+ *
+ * O Asterisk só cuida da mídia (áudio, SIP, gravação). Toda a lógica de call center fica aqui:
+ * URA, filas por setor com prioridade, distribuição para o atendente livre há mais tempo com maior habilidade,
+ * toque com tempo limite (não atendeu → próximo), pós-atendimento, transferência, gravação e histórico na conversa.
+ * O estado ao vivo fica no Redis, então várias instâncias da API trabalham juntas.
+ */
+@Injectable()
+export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdown {
+  private readonly logger = new Logger(VoiceService.name);
+  private readonly serial = new Map<string, Promise<void>>();
+  private tick: NodeJS.Timeout | null = null;
+  private readonly boardTimers = new Map<string, NodeJS.Timeout>();
+  private membersCache = new Map<string, { at: number; byDept: Map<string, Map<string, number>> }>();
+  private readonly redispatch = new Set<string>();
+
+  constructor(
+    private readonly ari: AriClient,
+    private readonly store: AcdStore,
+    private readonly asteriskConfig: AsteriskConfigService,
+    private readonly messaging: MessagingService,
+    private readonly realtime: RealtimeService,
+    private readonly media: MediaService,
+    private readonly audit: AuditService,
+    @InjectRepository(Channel) private readonly channels: Repository<Channel>,
+    @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
+    @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
+    @InjectRepository(Department) private readonly departments: Repository<Department>,
+    @InjectRepository(DepartmentMember) private readonly members: Repository<DepartmentMember>,
+    @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
+    @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(VoiceCall) private readonly calls: Repository<VoiceCall>,
+  ) {}
+
+  onApplicationBootstrap() {
+    if (!this.ari.enabled) return;
+    this.ari.onEvent((e) => this.onEvent(e));
+    // Asterisk reconectado ou nova instância líder: confere as chamadas guardadas (eventos podem ter se perdido).
+    this.ari.onConnect((node) => void this.reconcile(node));
+    // Relógio da central (só na instância líder): URA sem tecla, espera máxima, toque sem resposta, fim do pós-atendimento.
+    this.tick = setInterval(() => { if (this.ari.isLeader) void this.onTick(); }, 1_000);
+    this.tick.unref();
+  }
+
+  onApplicationShutdown() {
+    if (this.tick) clearInterval(this.tick);
+    for (const t of this.boardTimers.values()) clearTimeout(t);
+  }
+
+  // =====================================================================================
+  // Eventos do Asterisk
+  // =====================================================================================
+
+  /** Eventos da mesma chamada são tratados em ordem; chamadas diferentes, em paralelo. */
+  private run(key: string, fn: () => Promise<void>) {
+    const prev = this.serial.get(key) ?? Promise.resolve();
+    const next = prev.then(fn).catch((err) => this.logger.error(`Chamada ${key}: ${(err as Error).message}`));
+    this.serial.set(key, next);
+    void next.finally(() => { if (this.serial.get(key) === next) this.serial.delete(key); });
+    return next;
+  }
+
+  async onEvent(e: AriEvent) {
+    const chan = e.channel;
+    switch (e.type) {
+      case 'StasisStart': {
+        if (!chan) return;
+        // "h" = extensão de fim de chamada do Asterisk: nunca é uma chamada nova.
+        if (e.args?.[0] === 'in' && chan.dialplan?.exten !== 'h') return this.run(chan.id, () => this.inbound(e.node, chan));
+        if (e.args?.[0] === 'agent' && e.args[1]) {
+          const call = await this.store.getCall(e.args[1]);
+          if (call) return this.run(call.chan, () => this.agentAnswered(call.id, chan.id));
+          await this.ari.quiet(e.node, 'DELETE', `/channels/${chan.id}`);
+        }
+        return;
+      }
+      case 'ChannelDtmfReceived': {
+        if (!chan || !e.digit) return;
+        const ref = await this.store.byChannel(chan.id);
+        if (ref?.leg === 'c') return this.run(chan.id, () => this.dtmf(ref.callId, e.digit!));
+        return;
+      }
+      case 'ChannelDestroyed':
+      case 'StasisEnd': {
+        if (!chan) return;
+        const ref = await this.store.byChannel(chan.id);
+        if (!ref) return;
+        const call = await this.store.getCall(ref.callId);
+        if (!call) return;
+        if (ref.leg === 'c') return this.run(call.chan, () => this.customerGone(call.id, e.cause_txt ?? e.type));
+        return this.run(call.chan, () => this.agentLegGone(call.id, chan.id, e.cause ?? 0, e.cause_txt ?? ''));
+      }
+      case 'PlaybackFinished': {
+        const target = e.playback?.target_uri ?? '';
+        if (!target.startsWith('channel:')) return;
+        const ref = await this.store.byChannel(target.slice(8));
+        if (ref?.leg === 'c') return this.run(target.slice(8), () => this.playbackDone(ref.callId, e.playback!.id));
+        return;
+      }
+      case 'RecordingFinished': {
+        const name = e.recording?.name;
+        if (name?.startsWith('omni_')) void this.saveRecording(e.node, name, e.recording?.duration ?? 0);
+        return;
+      }
+    }
+  }
+
+  /** Encerra o que ficou no Redis de chamadas que já não existem no Asterisk (API reiniciada, Asterisk caiu). */
+  private async reconcile(node: number) {
+    const exists = async (id: string) => {
+      try {
+        await this.ari.request(node, 'GET', `/channels/${id}`);
+        return true;
+      } catch (err) {
+        return !(err instanceof AriError && err.status === 404);
+      }
+    };
+    for (const tenantId of await this.store.tenantsWithCalls()) {
+      for (const c of await this.store.getCalls(await this.store.activeCallIds(tenantId))) {
+        if (c.node !== node) continue;
+        await this.run(c.chan, async () => {
+          const call = await this.store.getCall(c.id);
+          if (!call) return;
+          if (!(await exists(call.chan))) return this.finish(call, 'canal encerrado enquanto a central estava fora');
+          if (call.status === 'ringing' && call.achan && !(await exists(call.achan))) {
+            return this.agentLegGone(call.id, call.achan, 19, 'sem resposta');
+          }
+        });
+      }
+    }
+  }
+
+  // ---------------- Chamada recebida ----------------
+
+  private async inbound(node: number, chan: AriChannel) {
+    const endpoint = /^PJSIP\/(.+)-[0-9a-f]+$/.exec(chan.name)?.[1] ?? '';
+    const channelId = channelIdFromEndpoint(endpoint);
+    const channel = channelId ? await this.channels.findOneBy({ id: channelId, type: 'voice', active: true }) : null;
+    if (!channel) {
+      this.logger.warn(`Chamada em ${chan.name} sem canal de voz ativo: recusada`);
+      await this.ari.quiet(node, 'DELETE', `/channels/${chan.id}`, { reason_code: '21' });
+      return;
+    }
+    const tenantId = channel.tenantId;
+    const v = this.settings(channel);
+    const from = cleanNumber(chan.caller?.number);
+    const to = cleanNumber(chan.dialplan?.exten);
+
+    let contact = await this.contacts.findOneBy({ tenantId, channelType: 'voice', externalId: from });
+    if (!contact) {
+      contact = await this.contacts.save(this.contacts.create({
+        tenantId, channelType: 'voice', externalId: from, phone: from === 'anonimo' ? null : from,
+        name: (chan.caller?.name && chan.caller.name !== from ? chan.caller.name : from === 'anonimo' ? 'Número privado' : from).slice(0, 120),
+      }));
+    }
+    const now = new Date();
+    const conv = await this.conversations.save(this.conversations.create({
+      tenantId, contactId: contact.id, channelId: channel.id, status: 'bot', lastMessageAt: now, lastInboundAt: now,
+    }));
+    const call: LiveCall = {
+      id: randomUUID(), tenantId, channelId: channel.id, node, chan: chan.id, conv: conv.id, contact: contact.id, contactName: contact.name,
+      from, to, status: 'ivr', dept: '', prio: 0, enq: 0, started: now.getTime(), answered: 0, agent: '', achan: '', bridge: '', rec: '',
+      ivrUntil: 0, ringAt: 0, playback: '', held: 0, transfers: 0, missed: 0, target: '',
+    };
+    await this.store.createCall(call);
+    await this.calls.insert({
+      id: call.id, tenantId, channelId: channel.id, conversationId: conv.id, contactId: contact.id, direction: 'in',
+      fromNumber: from, toNumber: to, status: 'ivr', startedAt: now,
+    });
+    await this.note(conv, `📞 Chamada recebida de ${from}${to !== 'anonimo' ? ` para ${to}` : ''}`, { event: 'start', callId: call.id });
+
+    await this.ari.request(node, 'POST', `/channels/${chan.id}/answer`);
+
+    const tenant = await this.tenants.findOneBy({ id: tenantId });
+    if (!isOpen(tenant?.settings?.businessHours)) {
+      await this.store.patchCall(call.id, { status: 'closed_hours' });
+      if (!(await this.play(call, 'fora_horario'))) await this.ari.quiet(node, 'DELETE', `/channels/${chan.id}`);
+      return;
+    }
+    await this.play(call, 'saudacao');
+    const ivr = (v.ivr ?? []).filter((o) => /^[0-9]$/.test(o.digit));
+    if (ivr.length && (await this.hasPrompt(channel.id, 'menu'))) {
+      // Toca o menu e espera a tecla. O prazo conta do fim do menu (playbackDone); este é só o limite de segurança.
+      await this.play(call, 'menu');
+      await this.store.patchCall(call.id, { ivrUntil: Date.now() + (v.ivrTimeoutSeconds + 60) * 1000 });
+      this.board(tenantId);
+      return;
+    }
+    await this.toQueue(call.id, channel.settings?.defaultDepartmentId ?? null, 0);
+  }
+
+  private async dtmf(callId: string, digit: string) {
+    const call = await this.store.getCall(callId);
+    if (!call || call.status !== 'ivr') return;
+    const channel = await this.channels.findOneBy({ id: call.channelId });
+    const opt = (this.settings(channel).ivr ?? []).find((o) => o.digit === digit);
+    if (!opt) return; // tecla sem opção: continua esperando
+    if (call.playback) {
+      await this.store.patchCall(call.id, { playback: '' });
+      await this.ari.quiet(call.node, 'DELETE', `/playbacks/${call.playback}`);
+    }
+    await this.toQueue(call.id, opt.departmentId, opt.priority ?? 0, `URA: tecla ${digit}`);
+  }
+
+  /** Coloca a chamada na fila do setor (ou do setor padrão / primeiro setor). */
+  private async toQueue(callId: string, departmentId: string | null, prio: number, why?: string) {
+    const call = await this.store.getCall(callId);
+    if (!call || !['ivr', 'queued'].includes(call.status)) return;
+    const depts = await this.departments.find({ where: { tenantId: call.tenantId }, order: { position: 'ASC', name: 'ASC' } });
+    const dept = depts.find((d) => d.id === departmentId) ?? depts[0];
+    if (!dept) {
+      await this.play(call, 'sem_atendimento');
+      await this.hangupCustomer(call, 'sem setores');
+      return;
+    }
+    const enq = call.enq || Date.now();
+    await this.store.patchCall(call.id, { status: 'queued', dept: dept.id, prio, enq, ivrUntil: 0 });
+    await this.store.enqueue({ id: call.id, tenantId: call.tenantId, dept: dept.id, prio, enq });
+    await this.calls.update(call.id, { status: 'queued', departmentId: dept.id, priority: prio, queuedAt: new Date(enq) });
+    const conv = await this.conversations.findOneByOrFail({ id: call.conv });
+    await this.conversations.update(conv.id, { status: 'queued', departmentId: dept.id, queuedAt: new Date() });
+    await this.note(conv, `${why ? `${why}. ` : ''}Na fila do setor ${dept.name}`, { event: 'queued', callId: call.id }, true);
+    await this.messaging.emitConversation(conv.id);
+    await this.waitingAudio({ ...call, status: 'queued', dept: dept.id });
+    await this.dispatch(call.tenantId);
+  }
+
+  /** Enquanto espera: áudio de espera em repetição (se enviado) ou o tom de chamando. */
+  private async waitingAudio(call: LiveCall) {
+    if (!(await this.play(call, 'espera'))) await this.ari.quiet(call.node, 'POST', `/channels/${call.chan}/ring`);
+  }
+
+  /** Em espera (hold): o áudio de espera do canal em repetição; sem ele, a música de espera do servidor. */
+  private async holdAudio(call: LiveCall) {
+    if (!(await this.play(call, 'espera'))) await this.ari.quiet(call.node, 'POST', `/channels/${call.chan}/moh`);
+  }
+
+  private async playbackDone(callId: string, playbackId: string) {
+    const call = await this.store.getCall(callId);
+    if (!call || call.playback !== playbackId) return;
+    await this.store.patchCall(callId, { playback: '' });
+    if (call.status === 'queued') await this.waitingAudio(call);
+    else if (call.status === 'answered' && call.held) await this.holdAudio(call);
+    else if (call.status === 'ivr' && call.ivrUntil) {
+      // Fim do menu da URA: a partir de agora o cliente tem ivrTimeoutSeconds para teclar.
+      const v = this.settings(await this.channels.findOneBy({ id: call.channelId }));
+      await this.store.patchCall(callId, { ivrUntil: Date.now() + v.ivrTimeoutSeconds * 1000 });
+    }
+    else if (call.status === 'closed_hours' || call.status === 'unanswered') await this.hangupCustomer(call, call.status);
+  }
+
+  // ---------------- Distribuição (ACD) ----------------
+
+  /**
+   * Distribui as filas da empresa: a chamada mais prioritária/antiga vai para o atendente livre do setor com maior
+   * habilidade (empate: quem está livre há mais tempo). Trava por empresa no Redis para duas instâncias não
+   * oferecerem a mesma chamada; a ligação para o ramal é feita fora da trava.
+   */
+  async dispatch(tenantId: string) {
+    const release = await this.store.lock(`disp:${tenantId}`);
+    if (!release) {
+      // Outra instância está distribuindo: tenta de novo logo depois (não perde o aviso).
+      if (!this.redispatch.has(tenantId)) {
+        this.redispatch.add(tenantId);
+        setTimeout(() => { this.redispatch.delete(tenantId); void this.dispatch(tenantId); }, 50).unref();
+      }
+      return;
+    }
+    const offers: { call: LiveCall; agent: string }[] = [];
+    let refreshed = false;
+    try {
+      for (let guard = 0; guard < 500; guard++) {
+        const heads = await this.store.queueHeads(tenantId);
+        if (!heads.length) break;
+        const avail = await this.store.available(tenantId);
+        if (!avail.length) break;
+        const skills = await this.skills(tenantId);
+        let progressed = false;
+        for (const h of heads) {
+          const call = await this.store.getCall(h.callId);
+          if (!call || call.status !== 'queued') {
+            await this.store.dequeue(tenantId, h.dept, h.callId);
+            progressed = true;
+            break;
+          }
+          const inDept = skills.get(h.dept) ?? new Map<string, number>();
+          const candidates = avail
+            .filter((a) => (call.target ? a.userId === call.target : inDept.has(a.userId)))
+            .sort((a, b) => (inDept.get(b.userId) ?? 0) - (inDept.get(a.userId) ?? 0) || a.idleSince - b.idleSince);
+          const agent = candidates[0];
+          if (!agent) continue;
+          if (!(await this.store.claimAgent(tenantId, agent.userId))) { progressed = true; break; }
+          if (!(await this.store.dequeue(tenantId, h.dept, call.id))) {
+            await this.store.setAgent({ userId: agent.userId, tenantId }, 'available');
+            progressed = true;
+            break;
+          }
+          const ok = await this.store.setAgent({ userId: agent.userId, tenantId }, 'ringing', { call: call.id, expect: ['available'] });
+          if (!ok) {
+            await this.store.enqueue(call);
+            progressed = true;
+            break;
+          }
+          const achan = `omni-${randomUUID()}`;
+          await this.store.patchCall(call.id, { status: 'ringing', agent: agent.userId, achan, ringAt: Date.now() });
+          await this.store.mapChannel(achan, `a:${call.id}`);
+          offers.push({ call: { ...call, status: 'ringing', agent: agent.userId, achan }, agent: agent.userId });
+          progressed = true;
+          break;
+        }
+        if (!progressed) {
+          // Ninguém do setor livre segundo o cache de membros. Se o cache tem mais de 1 s, confere no banco uma vez
+          // (alguém pode ter acabado de entrar no setor) antes de desistir.
+          const hit = this.membersCache.get(tenantId);
+          if (!refreshed && hit && Date.now() - hit.at > 1_000) { this.membersCache.delete(tenantId); refreshed = true; continue; }
+          break;
+        }
+      }
+    } finally {
+      await release();
+    }
+    // Sem await: quem chamou a distribuição pode estar dentro da fila de eventos desta mesma chamada.
+    for (const o of offers) void this.run(o.call.chan, () => this.offer(o.call));
+    if (offers.length) this.board(tenantId);
+  }
+
+  /** Liga para o ramal do atendente. Quando ele atender, o Asterisk avisa (StasisStart "agent"). */
+  private async offer(call: LiveCall) {
+    const channel = await this.channels.findOneBy({ id: call.channelId });
+    const v = this.settings(channel);
+    const dept = await this.departments.findOneBy({ id: call.dept });
+    const endpoint = config.voice.agentDial.replace('{endpoint}', agentEndpoint(call.agent));
+    try {
+      await this.ari.request(call.node, 'POST', `/channels/${call.achan}`, {
+        endpoint, app: config.voice.app, appArgs: `agent,${call.id}`, timeout: v.ringSeconds,
+        callerId: `"${(dept?.name ?? 'Fila').replace(/"/g, '')}: ${call.contactName.replace(/"/g, '')}" <${call.from}>`,
+      });
+    } catch (err) {
+      // Ramal fora do ar (softphone fechado, internet caiu): tira o atendente do PABX e oferece a outro.
+      this.logger.warn(`Ramal de ${call.agent} indisponível: ${(err as Error).message}`);
+      await this.setAgentStatus(call.tenantId, call.agent, 'offline', 'Ramal desconectado');
+      await this.backToQueue(call, false);
+      return;
+    }
+    const agentUser = await this.users.findOneBy({ id: call.agent });
+    await this.calls.update(call.id, { status: 'ringing' });
+    this.emitAgent(call.agent, 'ringing', { call, departmentName: dept?.name ?? '' });
+    if (agentUser) this.realtime.toAgents([rooms.user(agentUser.id)], 'voice_ring', this.callView(call, dept?.name));
+  }
+
+  /** O atendente atendeu: junta cliente e atendente numa ponte e começa a gravar. */
+  private async agentAnswered(callId: string, agentChan: string) {
+    const call = await this.store.getCall(callId);
+    if (!call || call.status !== 'ringing' || call.achan !== agentChan) {
+      // Chegou tarde (cliente desligou ou já foi oferecida a outro).
+      await this.ari.quiet(call?.node ?? 0, 'DELETE', `/channels/${agentChan}`);
+      return;
+    }
+    const bridge = `omni-b-${call.id}-${call.transfers}`;
+    try {
+      await this.ari.request(call.node, 'POST', `/bridges/${bridge}`, { type: 'mixing', name: `call-${call.id}` });
+      if (call.playback) await this.ari.quiet(call.node, 'DELETE', `/playbacks/${call.playback}`);
+      await this.ari.quiet(call.node, 'DELETE', `/channels/${call.chan}/ring`);
+      await this.ari.request(call.node, 'POST', `/bridges/${bridge}/addChannel`, { channel: `${call.chan},${agentChan}` });
+    } catch (err) {
+      // Cliente desligou no mesmo instante em que o atendente atendeu: encerra sem penalizar o atendente.
+      this.logger.warn(`Chamada ${call.id} não pôde ser conectada: ${(err as Error).message}`);
+      await this.ari.quiet(call.node, 'DELETE', `/bridges/${bridge}`);
+      await this.finish(call, 'cliente desligou ao ser atendido');
+      return;
+    }
+
+    const channel = await this.channels.findOneBy({ id: call.channelId });
+    const v = this.settings(channel);
+    let rec = '';
+    if (v.record) {
+      rec = `omni_${call.id.replace(/-/g, '')}_${call.transfers}`;
+      try {
+        await this.ari.request(call.node, 'POST', `/bridges/${bridge}/record`, { name: rec, format: 'wav', ifExists: 'overwrite', beep: false, terminateOn: 'none' });
+      } catch (err) {
+        this.logger.warn(`Não foi possível gravar a chamada ${call.id}: ${(err as Error).message}`);
+        rec = '';
+      }
+    }
+    const now = Date.now();
+    const first = !call.answered;
+    await this.store.patchCall(call.id, { status: 'answered', bridge, rec, answered: first ? now : call.answered, playback: '' });
+    const agent = await this.users.findOneBy({ id: call.agent });
+    await this.store.setAgent({ userId: call.agent, tenantId: call.tenantId, name: agent?.name }, 'oncall', { call: call.id });
+    const wait = Math.round((now - (call.enq || call.started)) / 1000);
+    await this.calls.update(call.id, {
+      status: 'answered', agentUserId: call.agent, ...(first ? { answeredAt: new Date(now), waitSeconds: wait } : {}),
+    });
+    const conv = await this.conversations.findOneByOrFail({ id: call.conv });
+    await this.conversations.update(conv.id, {
+      status: 'open', assignedUserId: call.agent, assignedAt: new Date(now), ...(conv.firstResponseAt ? {} : { firstResponseAt: new Date(now) }),
+    });
+    const how = call.transfers ? 'após transferência' : `após ${fmtDuration(wait)} de espera`;
+    await this.note(conv, `Atendida por ${agent?.name ?? 'atendente'} ${how}${rec ? ' (gravando)' : ''}`, { event: 'answered', callId: call.id });
+    await this.messaging.emitConversation(conv.id);
+    const dept = await this.departments.findOneBy({ id: call.dept });
+    this.emitAgent(call.agent, 'oncall', { call: { ...call, status: 'answered', answered: first ? now : call.answered }, departmentName: dept?.name ?? '' });
+    this.board(call.tenantId);
+  }
+
+  /** Perna do atendente caiu: não atendeu (vai para o próximo) ou desligou durante a conversa. */
+  private async agentLegGone(callId: string, agentChan: string, cause: number, causeTxt: string) {
+    const call = await this.store.getCall(callId);
+    if (!call || call.achan !== agentChan) return;
+    if (call.status === 'ringing') {
+      // Não atendeu / recusou: pausa o atendente (padrão de call center) e devolve a chamada para o início da fila.
+      const reason = cause === 17 || cause === 21 ? 'Recusou chamada' : 'Não atendeu';
+      await this.setAgentStatus(call.tenantId, call.agent, 'paused', reason, ['ringing']);
+      await this.store.patchCall(call.id, { missed: call.missed + 1 });
+      await this.calls.update(call.id, { missedOffers: call.missed + 1 });
+      await this.backToQueue({ ...call, missed: call.missed + 1 }, true);
+      return;
+    }
+    if (call.status === 'answered') await this.finish(call, `atendente desligou${causeTxt ? ` (${causeTxt})` : ''}`);
+  }
+
+  private async customerGone(callId: string, cause: string) {
+    const call = await this.store.getCall(callId);
+    if (!call) return;
+    await this.finish(call, cause);
+  }
+
+  /** Devolve a chamada para a fila (não atendida pelo atendente oferecido). */
+  private async backToQueue(call: LiveCall, keepAgentState: boolean) {
+    const fresh = await this.store.getCall(call.id);
+    if (!fresh || fresh.status !== 'ringing') return;
+    if (!keepAgentState) await this.store.setAgent({ userId: call.agent, tenantId: call.tenantId }, 'available', { expect: ['ringing'] });
+    await this.store.patchCall(call.id, { status: 'queued', agent: '', achan: '', ringAt: 0 });
+    await this.store.enqueue(fresh);
+    await this.calls.update(call.id, { status: 'queued' });
+    this.emitAgent(call.agent);
+    await this.dispatch(call.tenantId);
+  }
+
+  /** Encerramento da chamada (uma vez só, venha de onde vier). */
+  private async finish(call: LiveCall, cause: string) {
+    if (!(await this.store.claimEnd(call.id))) return;
+    const now = Date.now();
+    const final: CallStatus = call.status === 'answered' ? 'completed'
+      : call.status === 'closed_hours' || call.status === 'unanswered' ? call.status : 'abandoned';
+    await this.store.patchCall(call.id, { status: final });
+    await this.store.dropCall(call);
+
+    await this.ari.quiet(call.node, 'DELETE', `/channels/${call.chan}`);
+    if (call.achan) await this.ari.quiet(call.node, 'DELETE', `/channels/${call.achan}`);
+    if (call.bridge) await this.ari.quiet(call.node, 'DELETE', `/bridges/${call.bridge}`);
+
+    if (call.agent) {
+      if (call.status === 'answered') {
+        const channel = await this.channels.findOneBy({ id: call.channelId });
+        const wrap = this.settings(channel).wrapUpSeconds;
+        if (wrap > 0) {
+          await this.store.setAgent({ userId: call.agent, tenantId: call.tenantId }, 'wrapup', { endedCall: true, expect: ['oncall'] });
+          await this.store.scheduleWrapUp(call.agent, now + wrap * 1000);
+        } else {
+          await this.store.setAgent({ userId: call.agent, tenantId: call.tenantId }, 'available', { endedCall: true, expect: ['oncall'] });
+        }
+      } else if (call.status === 'ringing') {
+        await this.store.setAgent({ userId: call.agent, tenantId: call.tenantId }, 'available', { expect: ['ringing'] });
+      }
+      this.emitAgent(call.agent);
+    }
+
+    const talk = call.answered ? Math.round((now - call.answered) / 1000) : null;
+    const waited = call.enq ? Math.round(((call.answered || now) - call.enq) / 1000) : null;
+    await this.calls.update(call.id, {
+      status: final, endedAt: new Date(now), talkSeconds: talk, ...(call.answered ? {} : { waitSeconds: waited }),
+      hangupCause: cause.slice(0, 60),
+    });
+    const conv = await this.conversations.findOneBy({ id: call.conv });
+    if (conv) {
+      const text = final === 'completed' ? `Chamada encerrada. Duração: ${fmtDuration(talk ?? 0)}`
+        : final === 'closed_hours' ? 'Chamada fora do horário de atendimento'
+        : final === 'unanswered' ? `Chamada encerrada sem atendimento após ${fmtDuration(waited ?? 0)} na fila`
+        : call.enq ? `Chamada abandonada após ${fmtDuration(waited ?? 0)} na fila` : 'Cliente desligou na URA';
+      await this.note(conv, `📞 ${text}`, { event: 'end', callId: call.id, status: final, talkSeconds: talk, waitSeconds: waited });
+      await this.conversations.update(conv.id, { status: 'closed', closedAt: new Date(now), ...(conv.departmentId || !call.dept ? {} : { departmentId: call.dept }) });
+      await this.messaging.emitConversation(conv.id);
+    }
+    await this.store.forgetTenant(call.tenantId);
+    this.board(call.tenantId);
+    // Atendente liberado (sem pós-atendimento) ou oferta desfeita: a próxima da fila já pode ir para alguém.
+    if (call.agent || call.status === 'queued') await this.dispatch(call.tenantId);
+  }
+
+  private async hangupCustomer(call: LiveCall, cause: string) {
+    await this.ari.quiet(call.node, 'DELETE', `/channels/${call.chan}`);
+    await this.finish(call, cause);
+  }
+
+  /** Busca a gravação no Asterisk, guarda cifrada como anexo da conversa e apaga do Asterisk. */
+  private async saveRecording(node: number, name: string, duration: number) {
+    const m = /^omni_([0-9a-f]{32})_\d+$/.exec(name);
+    if (!m) return;
+    const h = m[1]!;
+    const callId = `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+    const call = await this.calls.findOneBy({ id: callId });
+    if (!call) return;
+    try {
+      const file = await this.ari.request<Buffer>(node, 'GET', `/recordings/stored/${name}/file`);
+      if (!Buffer.isBuffer(file) || file.length < 44) throw new Error('arquivo vazio');
+      const { media } = await this.media.save(
+        { tenantId: call.tenantId, conversationId: call.conversationId, buffer: file, mimeType: 'audio/wav', fileName: `gravacao-${call.fromNumber}-${call.startedAt.toISOString().slice(0, 10)}.wav` },
+        undefined, MAX_RECORDING_BYTES,
+      );
+      if (!call.recordingMediaId) await this.calls.update(call.id, { recordingMediaId: media.id });
+      const conv = await this.conversations.findOneBy({ id: call.conversationId });
+      if (conv) {
+        const msg = await this.messaging.save(conv, {
+          senderType: 'system', type: 'audio', mediaId: media.id, internal: true,
+          body: `Gravação da chamada${duration ? ` (${fmtDuration(Math.round(duration))})` : ''}`, meta: { callId: call.id, recording: true },
+        });
+        await this.messaging.publish(conv, msg);
+      }
+      await this.ari.quiet(node, 'DELETE', `/recordings/stored/${name}`);
+    } catch (err) {
+      this.logger.error(`Gravação ${name} não foi salva (continua no Asterisk): ${(err as Error).message}`);
+    }
+  }
+
+  // ---------------- Relógio da central ----------------
+
+  private async onTick() {
+    const now = Date.now();
+    try {
+      // Fim do pós-atendimento
+      for (const userId of await this.store.dueWrapUps(now)) {
+        if (!(await this.store.clearWrapUp(userId))) continue;
+        const a = await this.store.getAgent(userId);
+        if (a?.status !== 'wrapup') continue;
+        if (await this.store.setAgent(a, 'available', { expect: ['wrapup'] })) {
+          this.emitAgent(userId);
+          await this.dispatch(a.tenantId);
+        }
+      }
+      for (const tenantId of await this.store.tenantsWithCalls()) {
+        const calls = await this.store.getCalls(await this.store.activeCallIds(tenantId));
+        if (!calls.length) { await this.store.forgetTenant(tenantId); continue; }
+        // Rede de segurança: chamada esperando e alguém livre, mas nenhum evento disparou a distribuição.
+        if (calls.some((c) => c.status === 'queued')) await this.dispatch(tenantId);
+        const channelIds = [...new Set(calls.map((c) => c.channelId))];
+        const chans = new Map((await this.channels.findBy({ id: In(channelIds) })).map((c) => [c.id, c]));
+        for (const c of calls) {
+          const v = this.settings(chans.get(c.channelId));
+          if (c.status === 'ivr' && c.ivrUntil && now > c.ivrUntil) {
+            void this.run(c.chan, () => this.toQueue(c.id, chans.get(c.channelId)?.settings?.defaultDepartmentId ?? null, 0, 'URA: nenhuma tecla'));
+          } else if (c.status === 'queued' && c.enq && now - c.enq > v.maxWaitSeconds * 1000) {
+            void this.run(c.chan, () => this.overflow(c.id));
+          } else if (c.status === 'ringing' && c.ringAt && now - c.ringAt > (v.ringSeconds + 10) * 1000) {
+            // Segurança: o Asterisk não avisou o fim do toque. Desliga a perna e segue para o próximo.
+            void this.run(c.chan, async () => {
+              await this.ari.quiet(c.node, 'DELETE', `/channels/${c.achan}`);
+              await this.agentLegGone(c.id, c.achan, 19, 'sem resposta');
+            });
+          } else if (now - c.started > 12 * 3600_000) {
+            void this.run(c.chan, () => this.finish(c, 'limite de 12 h'));
+          }
+        }
+      }
+    } catch (err) {
+      this.logger.warn(`Relógio da central: ${(err as Error).message}`);
+    }
+  }
+
+  /** Espera máxima: vai para o setor de transbordo (uma vez) ou encerra com aviso. */
+  private async overflow(callId: string) {
+    const call = await this.store.getCall(callId);
+    if (!call || call.status !== 'queued') return;
+    const channel = await this.channels.findOneBy({ id: call.channelId });
+    const v = this.settings(channel);
+    if (v.overflowDepartmentId && v.overflowDepartmentId !== call.dept && call.transfers === 0) {
+      await this.store.dequeue(call.tenantId, call.dept, call.id);
+      await this.store.patchCall(call.id, { transfers: 1, enq: Date.now() });
+      await this.toQueue(call.id, v.overflowDepartmentId, call.prio, 'Tempo de espera esgotado: transbordo');
+      return;
+    }
+    await this.store.dequeue(call.tenantId, call.dept, call.id);
+    if (call.playback) await this.ari.quiet(call.node, 'DELETE', `/playbacks/${call.playback}`);
+    await this.store.patchCall(call.id, { status: 'unanswered', playback: '' });
+    if (!(await this.play({ ...call, status: 'unanswered' }, 'sem_atendimento'))) await this.hangupCustomer({ ...call, status: 'unanswered' }, 'espera máxima');
+  }
+
+  // =====================================================================================
+  // Ações do painel
+  // =====================================================================================
+
+  /** Credenciais do softphone do próprio atendente (só ele recebe; a senha não é guardada). */
+  async softphone(user: AuthUser) {
+    if (!this.ari.enabled) throw new NotFoundException('PABX não configurado neste servidor');
+    const hasVoice = await this.channels.existsBy({ tenantId: user.tenantId, type: 'voice', active: true });
+    if (!hasVoice) throw new NotFoundException('Sua empresa ainda não tem um canal de voz');
+    const u = await this.users.findOneByOrFail({ id: user.id });
+    const endpoint = agentEndpoint(u.id);
+    if (!this.asteriskConfig.hasEndpoint(endpoint)) await this.asteriskConfig.sync();
+    return {
+      wsUrl: config.voice.sipWsUrl,
+      uri: `sip:${endpoint}@${config.voice.sipDomain}`,
+      username: endpoint,
+      password: agentSipPassword(u.id, u.tokenVersion),
+      displayName: u.name,
+      iceServers: config.voice.iceServers,
+    };
+  }
+
+  async myState(user: AuthUser) {
+    const a = await this.store.getAgent(user.id);
+    const call = a?.call ? await this.store.getCall(a.call) : null;
+    const dept = call?.dept ? await this.departments.findOneBy({ id: call.dept }) : null;
+    return {
+      enabled: this.ari.enabled, connected: await this.ari.connected(),
+      status: a?.status ?? 'offline', since: a?.since ?? null, reason: a?.reason ?? '',
+      call: call && !['completed', 'abandoned'].includes(call.status) ? this.callView(call, dept?.name) : null,
+    };
+  }
+
+  /** Atendente entra/sai do PABX ou pausa. Para ficar disponível, o ramal (softphone) precisa estar registrado. */
+  async setMyState(user: AuthUser, status: 'available' | 'paused' | 'offline', reason?: string) {
+    if (!this.ari.enabled) throw new NotFoundException('PABX não configurado neste servidor');
+    const cur = await this.store.getAgent(user.id);
+    if (cur && ['ringing', 'oncall'].includes(cur.status) && status !== 'available') {
+      throw new ConflictException('Termine a chamada atual antes de mudar o status');
+    }
+    if (cur?.status === 'oncall' || cur?.status === 'ringing') return this.myState(user);
+    if (status === 'available') {
+      if (!(await this.memberOfAny(user))) throw new BadRequestException('Você não está em nenhum setor: peça ao administrador para incluir você numa fila');
+      if (!(await this.endpointOnline(user.id))) throw new BadRequestException('Seu ramal não está conectado. Abra o telefone do painel e permita o microfone.');
+    }
+    await this.setAgentStatus(user.tenantId, user.id, status, status === 'paused' ? (reason?.slice(0, 60) || 'Pausa') : '');
+    if (status === 'available') await this.dispatch(user.tenantId);
+    return this.myState(user);
+  }
+
+  /** Supervisor tira um atendente da fila (pausa) ou do PABX. */
+  async setAgentBySupervisor(sup: AuthUser, userId: string, status: 'paused' | 'offline') {
+    const u = await this.users.findOneBy({ id: userId, tenantId: sup.tenantId });
+    if (!u) throw new NotFoundException('Atendente não encontrado');
+    const cur = await this.store.getAgent(userId);
+    if (cur && ['ringing', 'oncall'].includes(cur.status)) throw new ConflictException('O atendente está em chamada');
+    await this.setAgentStatus(sup.tenantId, userId, status, status === 'paused' ? `Pausado por ${sup.name}` : '');
+    await this.audit.log({ tenantId: sup.tenantId, userId: sup.id, action: 'voice.agent_state', entity: 'user', entityId: userId, meta: { status } });
+    return { ok: true };
+  }
+
+  async hangup(user: AuthUser, callId: string) {
+    const call = await this.accessibleCall(user, callId);
+    await this.run(call.chan, () => this.hangupCustomer(call, `desligada por ${user.name}`));
+    return { ok: true };
+  }
+
+  async hold(user: AuthUser, callId: string, on: boolean) {
+    const call = await this.accessibleCall(user, callId);
+    if (call.status !== 'answered') throw new BadRequestException('A chamada não está em conversa');
+    if (on) {
+      // Cliente deixa de ouvir o atendente e ouve a música/aviso de espera; o atendente não ouve o cliente.
+      await this.ari.quiet(call.node, 'POST', `/channels/${call.achan}/mute`, { direction: 'in' });
+      await this.ari.quiet(call.node, 'POST', `/channels/${call.chan}/mute`, { direction: 'in' });
+      await this.store.patchCall(call.id, { held: Date.now() });
+      await this.holdAudio({ ...call, held: Date.now() });
+    } else {
+      await this.store.patchCall(call.id, { held: 0 });
+      if (call.playback) await this.ari.quiet(call.node, 'DELETE', `/playbacks/${call.playback}`);
+      await this.ari.quiet(call.node, 'DELETE', `/channels/${call.chan}/moh`);
+      await this.ari.quiet(call.node, 'DELETE', `/channels/${call.achan}/mute`, { direction: 'in' });
+      await this.ari.quiet(call.node, 'DELETE', `/channels/${call.chan}/mute`, { direction: 'in' });
+    }
+    this.emitAgent(call.agent);
+    return { ok: true, held: on };
+  }
+
+  /** Transfere a chamada em conversa para outro setor (fila) ou para um atendente específico. */
+  async transfer(user: AuthUser, callId: string, dto: { departmentId?: string; userId?: string }) {
+    const call = await this.accessibleCall(user, callId);
+    if (call.status !== 'answered') throw new BadRequestException('Só é possível transferir chamada em conversa');
+    let deptId = call.dept;
+    if (dto.departmentId) {
+      if (!(await this.departments.existsBy({ id: dto.departmentId, tenantId: user.tenantId }))) throw new NotFoundException('Setor não encontrado');
+      deptId = dto.departmentId;
+    }
+    let target = '';
+    if (dto.userId) {
+      if (dto.userId === call.agent) throw new BadRequestException('A chamada já está com este atendente');
+      const t = await this.users.findOneBy({ id: dto.userId, tenantId: user.tenantId, active: true });
+      if (!t) throw new NotFoundException('Atendente não encontrado');
+      const st = await this.store.getAgent(t.id);
+      if (st?.status !== 'available') throw new ConflictException(`${t.name} não está disponível no telefone agora`);
+      target = t.id;
+      if (!dto.departmentId) {
+        const m = await this.members.findOneBy({ tenantId: user.tenantId, userId: t.id });
+        deptId = m?.departmentId ?? deptId;
+      }
+    }
+    if (!dto.departmentId && !dto.userId) throw new BadRequestException('Informe o setor ou o atendente de destino');
+
+    await this.run(call.chan, async () => {
+      const cur = await this.store.getCall(callId);
+      if (!cur || cur.status !== 'answered') return;
+      const oldAgent = cur.agent;
+      const oldChan = cur.achan;
+      // Ordem importa: a chamada já volta para a fila antes de derrubar a perna do atendente,
+      // assim o fim da perna não é entendido como "atendente desligou".
+      await this.store.patchCall(cur.id, { status: 'queued', agent: '', achan: '', bridge: '', rec: '', transfers: cur.transfers + 1, target, prio: Math.min(9, cur.prio + 1), held: 0, playback: '' });
+      await this.ari.quiet(cur.node, 'POST', `/bridges/${cur.bridge}/removeChannel`, { channel: cur.chan });
+      await this.ari.quiet(cur.node, 'DELETE', `/channels/${oldChan}`);
+      await this.ari.quiet(cur.node, 'DELETE', `/bridges/${cur.bridge}`);
+      if (cur.playback) await this.ari.quiet(cur.node, 'DELETE', `/playbacks/${cur.playback}`);
+      await this.ari.quiet(cur.node, 'DELETE', `/channels/${cur.chan}/moh`);
+      await this.ari.quiet(cur.node, 'DELETE', `/channels/${cur.chan}/mute`, { direction: 'in' });
+      const wrap = this.settings(await this.channels.findOneBy({ id: cur.channelId })).wrapUpSeconds;
+      await this.store.setAgent({ userId: oldAgent, tenantId: cur.tenantId }, wrap > 0 ? 'wrapup' : 'available', { endedCall: true, expect: ['oncall'] });
+      if (wrap > 0) await this.store.scheduleWrapUp(oldAgent, Date.now() + wrap * 1000);
+      this.emitAgent(oldAgent);
+      await this.calls.update(cur.id, { transfers: cur.transfers + 1, departmentId: deptId });
+      const dept = await this.departments.findOneBy({ id: deptId });
+      const targetUser = target ? await this.users.findOneBy({ id: target }) : null;
+      const conv = await this.conversations.findOneByOrFail({ id: cur.conv });
+      await this.conversations.update(conv.id, { status: 'queued', assignedUserId: null, departmentId: deptId, queuedAt: new Date() });
+      await this.note(conv, `${user.name} transferiu a chamada para ${targetUser ? targetUser.name : `o setor ${dept?.name}`}`, { event: 'transfer', callId: cur.id }, true);
+      const fresh = (await this.store.getCall(cur.id))!;
+      await this.store.patchCall(cur.id, { dept: deptId });
+      await this.store.enqueue({ ...fresh, dept: deptId });
+      await this.waitingAudio({ ...fresh, dept: deptId });
+      await this.messaging.emitConversation(conv.id);
+    });
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'voice.transfer', entity: 'voice_call', entityId: callId, meta: dto });
+    await this.dispatch(user.tenantId);
+    return { ok: true };
+  }
+
+  /** Painel ao vivo do supervisor: atendentes, filas, chamadas em curso e números do dia. */
+  async board(tenantId: string): Promise<void>;
+  async board(tenantId: string, build: true): Promise<unknown>;
+  async board(tenantId: string, build?: true): Promise<unknown> {
+    if (!build) {
+      // Agrupa as atualizações: no máximo uma por segundo por empresa.
+      if (this.boardTimers.has(tenantId)) return;
+      this.boardTimers.set(tenantId, setTimeout(() => {
+        this.boardTimers.delete(tenantId);
+        void this.board(tenantId, true).then((b) => this.realtime.toAgents([rooms.supervisors(tenantId)], 'voice_board', b)).catch(() => undefined);
+      }, 1_000).unref());
+      return;
+    }
+    const now = Date.now();
+    const [agents, calls, depts, users, members] = await Promise.all([
+      this.store.getAgents(tenantId),
+      this.store.activeCallIds(tenantId).then((ids) => this.store.getCalls(ids)),
+      this.departments.find({ where: { tenantId }, order: { position: 'ASC', name: 'ASC' } }),
+      this.users.find({ where: { tenantId, active: true }, select: { id: true, name: true } }),
+      this.members.findBy({ tenantId }),
+    ]);
+    const names = new Map(users.map((u) => [u.id, u.name]));
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    const today = await this.calls.find({ where: { tenantId, startedAt: MoreThanOrEqual(start) }, select: { status: true, waitSeconds: true, talkSeconds: true, answeredAt: true } });
+    const answered = today.filter((c) => c.answeredAt);
+    const abandoned = today.filter((c) => c.status === 'abandoned' || c.status === 'unanswered');
+    const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0);
+    // Nível de serviço (padrão 80/20): atendidas em até 20 s ÷ (atendidas + abandonadas após 5 s).
+    const inSla = answered.filter((c) => (c.waitSeconds ?? 0) <= 20).length;
+    const slaBase = answered.length + abandoned.filter((c) => (c.waitSeconds ?? 0) > 5).length;
+    return {
+      enabled: this.ari.enabled, connected: await this.ari.connected(),
+      agents: agents.map((a) => ({
+        userId: a.userId, name: names.get(a.userId) ?? a.name, status: a.status, since: a.since, reason: a.reason, callId: a.call || null,
+        departmentIds: members.filter((m) => m.userId === a.userId).map((m) => m.departmentId),
+      })),
+      queues: depts.map((d) => {
+        const waiting = calls.filter((c) => c.dept === d.id && c.status === 'queued');
+        return {
+          departmentId: d.id, name: d.name, waiting: waiting.length,
+          longestWaitSeconds: waiting.length ? Math.round((now - Math.min(...waiting.map((c) => c.enq))) / 1000) : 0,
+          agentsAvailable: agents.filter((a) => a.status === 'available' && members.some((m) => m.userId === a.userId && m.departmentId === d.id)).length,
+        };
+      }),
+      calls: calls.map((c) => ({ ...this.callView(c, depts.find((d) => d.id === c.dept)?.name), agentName: c.agent ? names.get(c.agent) ?? '' : '' })),
+      today: {
+        received: today.length, answered: answered.length, abandoned: abandoned.length,
+        averageWaitSeconds: avg(answered.map((c) => c.waitSeconds ?? 0)),
+        averageTalkSeconds: avg(today.filter((c) => c.talkSeconds != null).map((c) => c.talkSeconds!)),
+        serviceLevel: slaBase ? Math.round((inSla / slaBase) * 100) : null,
+      },
+    };
+  }
+
+  async history(user: AuthUser, limit = 100) {
+    const rows = await this.calls.find({ where: { tenantId: user.tenantId, ...(isSupervisor(user) ? {} : { agentUserId: user.id }) }, order: { startedAt: 'DESC' }, take: Math.min(limit, 500) });
+    return rows;
+  }
+
+  // =====================================================================================
+  // Auxiliares
+  // =====================================================================================
+
+  settings(channel: Channel | null | undefined): Required<Pick<VoiceSettings, 'ivrTimeoutSeconds' | 'maxWaitSeconds' | 'wrapUpSeconds' | 'ringSeconds' | 'record'>> & VoiceSettings {
+    const v = channel?.settings?.voice ?? {};
+    return {
+      ...v,
+      ivrTimeoutSeconds: v.ivrTimeoutSeconds ?? DEFAULTS.ivrTimeoutSeconds,
+      maxWaitSeconds: v.maxWaitSeconds ?? DEFAULTS.maxWaitSeconds,
+      wrapUpSeconds: v.wrapUpSeconds ?? DEFAULTS.wrapUpSeconds,
+      ringSeconds: v.ringSeconds ?? DEFAULTS.ringSeconds,
+      record: v.record ?? DEFAULTS.record,
+    };
+  }
+
+  private async hasPrompt(channelId: string, name: PromptName) {
+    try {
+      await access(join(config.voice.soundsDir, channelId, `${name}.wav`));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Toca um áudio enviado pelo administrador. Devolve false se o áudio não existe. */
+  private async play(call: LiveCall, name: PromptName): Promise<boolean> {
+    if (!(await this.hasPrompt(call.channelId, name))) return false;
+    const id = `omni-p-${randomUUID()}`;
+    try {
+      await this.ari.request(call.node, 'POST', `/channels/${call.chan}/play/${id}`, { media: `sound:omnidesk/${call.channelId}/${name}`, lang: 'pt_BR' });
+      await this.store.patchCall(call.id, { playback: id });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async endpointOnline(userId: string) {
+    // Com proxy SIP na frente (VOIP_AGENT_DIAL apontando para o Kamailio), o registro do ramal fica no proxy:
+    // quem cuida do ramal fora do ar é a própria oferta (falha ao ligar = atendente sai do PABX).
+    if (!config.voice.agentDial.startsWith('PJSIP/{endpoint}')) return true;
+    try {
+      const ep = await this.ari.request<{ state?: string }>(0, 'GET', `/endpoints/PJSIP/${agentEndpoint(userId)}`);
+      return ep.state === 'online';
+    } catch {
+      return false;
+    }
+  }
+
+  private async memberOfAny(user: AuthUser) {
+    return this.members.existsBy({ tenantId: user.tenantId, userId: user.id });
+  }
+
+  /** Habilidade de cada atendente em cada fila (cache de 10 s). */
+  private async skills(tenantId: string) {
+    const hit = this.membersCache.get(tenantId);
+    if (hit && Date.now() - hit.at < 10_000) return hit.byDept;
+    const rows = await this.members.findBy({ tenantId });
+    const byDept = new Map<string, Map<string, number>>();
+    for (const r of rows) {
+      if (!byDept.has(r.departmentId)) byDept.set(r.departmentId, new Map());
+      byDept.get(r.departmentId)!.set(r.userId, r.voiceSkill ?? 5);
+    }
+    this.membersCache.set(tenantId, { at: Date.now(), byDept });
+    return byDept;
+  }
+
+  invalidateSkills(tenantId: string) {
+    this.membersCache.delete(tenantId);
+  }
+
+  private async setAgentStatus(tenantId: string, userId: string, status: AgentVoiceStatus, reason: string, expect?: AgentVoiceStatus[]) {
+    const u = await this.users.findOneBy({ id: userId });
+    const ok = await this.store.setAgent({ userId, tenantId, name: u?.name }, status, { reason, expect });
+    if (ok) {
+      this.emitAgent(userId);
+      this.board(tenantId);
+    }
+    return ok;
+  }
+
+  private async accessibleCall(user: AuthUser, callId: string): Promise<LiveCall> {
+    const call = await this.store.getCall(callId);
+    if (!call || call.tenantId !== user.tenantId) throw new NotFoundException('Chamada não encontrada');
+    if (call.agent !== user.id && !isSupervisor(user)) throw new ForbiddenException('A chamada não é sua');
+    return call;
+  }
+
+  private callView(c: LiveCall, departmentName?: string) {
+    return {
+      id: c.id, conversationId: c.conv, from: c.from, contactName: c.contactName, status: c.status, departmentId: c.dept || null,
+      departmentName: departmentName ?? '', agentId: c.agent || null, startedAt: c.started, queuedAt: c.enq || null,
+      answeredAt: c.answered || null, held: !!c.held, transfers: c.transfers,
+    };
+  }
+
+  private emitAgent(userId: string, ..._unused: unknown[]) {
+    void this.myState({ id: userId } as AuthUser)
+      .then((s) => this.realtime.toAgents([rooms.user(userId)], 'voice_state', s))
+      .catch(() => undefined);
+  }
+
+  /** Registro da chamada na linha do tempo da conversa (o cliente não recebe nada: é telefone). */
+  private async note(conv: Conversation, body: string, meta: Record<string, unknown>, internal = false) {
+    const msg = await this.messaging.save(conv, { senderType: 'system', type: 'call', body, meta, internal });
+    await this.messaging.publish(conv, msg);
+    return msg as Message;
+  }
+}
+
+export { queueScore };

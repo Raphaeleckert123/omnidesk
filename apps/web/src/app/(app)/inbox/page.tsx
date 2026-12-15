@@ -5,8 +5,9 @@ import { Avatar, Badge, Button, cx, ErrorText, Field, Input, Modal, Select, Text
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { clock, dateTime, timeAgo } from '@/lib/format';
+import { OPEN_EVENT, OPEN_KEY } from '@/lib/phone';
 import { useSocketEvent } from '@/lib/socket';
-import { isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationView, type Department, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
+import { CHANNEL_LABEL, isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationView, type Department, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
 
 type View = 'mine' | 'queue' | 'all' | 'closed';
 const VIEWS: { id: View; label: string; supervisorOnly?: boolean }[] = [
@@ -66,6 +67,14 @@ export default function InboxPage() {
   }, [load]);
 
   useEffect(() => { void load(); }, [load]);
+  // Aberto a partir do telefone (chamada em curso): seleciona a conversa da ligação.
+  useEffect(() => {
+    const open = (id: string | null) => { if (id) { setSelectedId(id); sessionStorage.removeItem(OPEN_KEY); } };
+    open(sessionStorage.getItem(OPEN_KEY));
+    const onOpen = (e: Event) => open((e as CustomEvent<string>).detail);
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_EVENT, onOpen);
+  }, []);
   useEffect(() => { api.get<{ id: string; type: string; name: string }[]>('/channels/active').then(setChannels).catch(() => {}); }, []);
   const hasWhatsApp = channels.some((c) => c.type === 'whatsapp');
   useEffect(() => { document.title = lists.mine.length ? `(${lists.mine.length}) OmniDesk` : 'OmniDesk'; }, [lists.mine.length]);
@@ -113,7 +122,7 @@ export default function InboxPage() {
                   </div>
                   <p className="truncate text-xs text-slate-500">{c.lastMessagePreview ?? '—'}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-1">
-                    <Badge color="blue">{c.channel.type === 'whatsapp' ? 'WhatsApp' : 'Webchat'}</Badge>
+                    <Badge color="blue">{CHANNEL_LABEL[c.channel.type] ?? 'Webchat'}</Badge>
                     {c.department && <Badge>{c.department.name}</Badge>}
                     {c.status !== 'closed' && c.aiInsights?.urgency === 'alta' && <Badge color="red">Urgente</Badge>}
                     {c.status !== 'closed' && c.aiInsights?.sentiment === 'negativo' && <Badge color="red">🙁</Badge>}
@@ -183,8 +192,10 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
   if (!conv) return <div className="flex flex-1 items-center justify-center text-sm text-slate-400">Carregando...</div>;
 
   const mine = conv.assignedUser?.id === user?.id;
-  const canAccept = conv.status === 'queued' || conv.status === 'bot' || (conv.status === 'open' && !mine && sup);
-  const canManage = conv.status !== 'closed' && (mine || sup);
+  // Chamadas de telefone são distribuídas e transferidas pelo telefone do painel, não por aqui.
+  const isVoice = conv.channel.type === 'voice';
+  const canAccept = !isVoice && (conv.status === 'queued' || conv.status === 'bot' || (conv.status === 'open' && !mine && sup));
+  const canManage = !isVoice && conv.status !== 'closed' && (mine || sup);
 
   async function act(fn: () => Promise<unknown>) {
     setError('');
@@ -246,6 +257,17 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
 }
 
 function Bubble({ m }: { m: Message }) {
+  if (m.senderType === 'system' && m.media) {
+    // Gravação de chamada (nota interna com o áudio).
+    return (
+      <div className="flex justify-center">
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          <div className="mb-1">🎙️ {m.body} · {clock(m.createdAt)}</div>
+          <Attachment media={m.media} type={m.type} light={false} />
+        </div>
+      </div>
+    );
+  }
   if (m.senderType === 'system') {
     return (
       <div className="flex justify-center">
@@ -297,8 +319,10 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
   const fileRef = useRef<HTMLInputElement>(null);
 
   const isWhatsApp = conv.channel.type === 'whatsapp';
+  const isVoice = conv.channel.type === 'voice';
   const windowOpen = !isWhatsApp || (!!conv.lastInboundAt && Date.now() - new Date(conv.lastInboundAt).getTime() < WHATSAPP_WINDOW_MS);
-  const canSendToClient = canReply && windowOpen;
+  // Telefone: com o cliente se fala na ligação; aqui ficam só as notas internas (também depois de encerrada).
+  const canSendToClient = canReply && windowOpen && !isVoice;
 
   useEffect(() => { api.get<QuickReply[]>('/quick-replies').then(setReplies).catch(() => {}); }, []);
   // Ao perder a permissão, força nota interna; ao ganhar (ex.: clicou em Atender), volta a falar com o cliente.
@@ -307,7 +331,7 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
   const slash = text.startsWith('/') && !text.includes(' ') ? text.slice(1).toLowerCase() : null;
   const suggestions = useMemo(() => (slash === null ? [] : replies.filter((r) => r.shortcut.startsWith(slash)).slice(0, 6)), [slash, replies]);
 
-  if (conv.status === 'closed') return <div className="border-t border-slate-200 bg-white px-5 py-4 text-center text-sm text-slate-500">Atendimento finalizado.</div>;
+  if (conv.status === 'closed' && !isVoice) return <div className="border-t border-slate-200 bg-white px-5 py-4 text-center text-sm text-slate-500">Atendimento finalizado.</div>;
 
   async function send() {
     const body = text.trim();
@@ -411,7 +435,7 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
             <label className={cx('flex items-center gap-2 text-xs', canSendToClient ? 'text-slate-600' : 'text-slate-400')}>
               <input type="checkbox" checked={internal} disabled={!canSendToClient} onChange={(e) => setInternal(e.target.checked)} />
               Nota interna
-              {!canReply && <span>(assuma o atendimento para responder ao cliente)</span>}
+              {isVoice ? <span>(chamada telefônica: registre aqui o que foi tratado)</span> : !canReply && <span>(assuma o atendimento para responder ao cliente)</span>}
             </label>
             {isWhatsApp && canReply && windowOpen && (
               <button className="text-xs font-medium text-brand-600 hover:underline" onClick={() => setTemplateOpen(true)}>Template</button>

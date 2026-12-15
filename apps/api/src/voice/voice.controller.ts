@@ -1,0 +1,143 @@
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Transform } from 'class-transformer';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Repository } from 'typeorm';
+import { AuditService } from '../audit/audit.service.js';
+import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
+import type { AuthUser } from '../common/types.js';
+import { config } from '../config.js';
+import { Channel, DepartmentMember } from '../entities/index.js';
+import { assertTelephonyWav, isPromptName, MAX_PROMPT_BYTES, PROMPTS } from './prompts.js';
+import { VoiceService } from './voice.service.js';
+
+const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+
+class StateDto {
+  @IsIn(['available', 'paused', 'offline']) status: 'available' | 'paused' | 'offline';
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(60) reason?: string;
+}
+
+class SupervisorStateDto {
+  @IsIn(['paused', 'offline']) status: 'paused' | 'offline';
+}
+
+class TransferDto {
+  @IsOptional() @IsUUID() departmentId?: string;
+  @IsOptional() @IsUUID() userId?: string;
+}
+
+class HoldDto {
+  @IsBoolean() on: boolean;
+}
+
+class SkillDto {
+  @IsUUID() userId: string;
+  @IsInt() @Min(1) @Max(10) skill: number;
+}
+
+/** PABX virtual: telefone do atendente, controle da chamada, painel ao vivo e áudios da URA. */
+@Controller('voice')
+@Roles('admin', 'supervisor', 'agent')
+export class VoiceController {
+  constructor(
+    private readonly voice: VoiceService,
+    private readonly audit: AuditService,
+    @InjectRepository(Channel) private readonly channels: Repository<Channel>,
+    @InjectRepository(DepartmentMember) private readonly members: Repository<DepartmentMember>,
+  ) {}
+
+  /** Dados para o telefone (softphone WebRTC) do painel: só do próprio usuário. */
+  @Get('softphone')
+  softphone(@CurrentUser() user: AuthUser) {
+    return this.voice.softphone(user);
+  }
+
+  @Get('me')
+  me(@CurrentUser() user: AuthUser) {
+    return this.voice.myState(user);
+  }
+
+  @Put('me/state')
+  setState(@CurrentUser() user: AuthUser, @Body() dto: StateDto) {
+    return this.voice.setMyState(user, dto.status, dto.reason);
+  }
+
+  @Post('calls/:id/hangup')
+  hangup(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.voice.hangup(user, id);
+  }
+
+  @Post('calls/:id/hold')
+  hold(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: HoldDto) {
+    return this.voice.hold(user, id, dto.on);
+  }
+
+  @Post('calls/:id/transfer')
+  transfer(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TransferDto) {
+    return this.voice.transfer(user, id, dto);
+  }
+
+  /** Histórico de chamadas (supervisor vê todas; atendente, as suas). */
+  @Get('calls')
+  calls(@CurrentUser() user: AuthUser, @Query('limit') limit?: string) {
+    return this.voice.history(user, Number(limit) || 100);
+  }
+
+  /** Painel ao vivo: atendentes, filas, chamadas em curso e indicadores do dia. */
+  @Roles('admin', 'supervisor')
+  @Get('board')
+  board(@CurrentUser() user: AuthUser) {
+    return this.voice.board(user.tenantId, true);
+  }
+
+  @Roles('admin', 'supervisor')
+  @Put('agents/:userId/state')
+  agentState(@CurrentUser() user: AuthUser, @Param('userId', ParseUUIDPipe) userId: string, @Body() dto: SupervisorStateDto) {
+    return this.voice.setAgentBySupervisor(user, userId, dto.status);
+  }
+
+  /** Habilidade de cada atendente na fila do setor (1 a 10). */
+  @Roles('admin')
+  @Put('departments/:id/skills')
+  async skills(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SkillDto, @ClientIp() ip: string) {
+    const res = await this.members.update({ tenantId: user.tenantId, departmentId: id, userId: dto.userId }, { voiceSkill: dto.skill });
+    if (!res.affected) throw new NotFoundException('O atendente não pertence a este setor');
+    this.voice.invalidateSkills(user.tenantId);
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'voice.skill', entity: 'department', entityId: id, meta: { ...dto }, ip });
+    return { ok: true };
+  }
+
+  @Roles('admin')
+  @Get('prompts')
+  prompts() {
+    return PROMPTS;
+  }
+
+  /** Envia um áudio da URA (WAV 8 kHz mono 16 bits). */
+  @Roles('admin')
+  @Post('channels/:id/prompts/:name')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_PROMPT_BYTES } }))
+  async uploadPrompt(
+    @CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('name') name: string,
+    @UploadedFile() file: { buffer: Buffer } | undefined, @ClientIp() ip: string,
+  ) {
+    if (!isPromptName(name)) throw new BadRequestException('Áudio desconhecido');
+    const ch = await this.channels.findOneBy({ id, tenantId: user.tenantId, type: 'voice' });
+    if (!ch) throw new NotFoundException('Canal de voz não encontrado');
+    if (!file?.buffer) throw new BadRequestException('Envie o arquivo no campo "file"');
+    assertTelephonyWav(file.buffer);
+    const dir = join(config.voice.soundsDir, ch.id);
+    await mkdir(dir, { recursive: true });
+    const tmp = join(dir, `.${name}.${process.pid}.tmp`);
+    await writeFile(tmp, file.buffer, { mode: 0o640 });
+    await rename(tmp, join(dir, `${name}.wav`));
+    ch.settings = { ...ch.settings, voice: { ...ch.settings.voice, prompts: { ...ch.settings.voice?.prompts, [name]: new Date().toISOString() } } };
+    await this.channels.save(ch);
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'voice.prompt', entity: 'channel', entityId: id, meta: { name, size: file.buffer.length }, ip });
+    return { ok: true, prompts: ch.settings.voice?.prompts };
+  }
+}

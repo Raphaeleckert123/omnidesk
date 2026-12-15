@@ -2,7 +2,7 @@ import { sel } from '../common/types.js';
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsHexColor, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsHexColor, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { decrypt, encrypt, randomToken } from '../common/crypto.js';
@@ -12,8 +12,39 @@ import { config } from '../config.js';
 import { Channel, Department, Flow } from '../entities/index.js';
 import type { ChannelType } from '../entities/channel.entity.js';
 import { WhatsAppClient, type WhatsAppSecrets } from '../whatsapp/whatsapp.client.js';
+import { AsteriskConfigService, SAFE_CONF_VALUE } from '../voice/asterisk-config.service.js';
+import { PROMPTS } from '../voice/prompts.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+
+// Tudo que vai para a configuração do Asterisk passa por SAFE_CONF_VALUE (sem espaço, ';', '[', ']', aspas ou '#'):
+// impede que um valor digitado no painel injete linhas na configuração do PABX.
+const CONF_MSG = 'Use só letras, números e . - _ @ : + (sem espaços, ponto e vírgula ou colchetes)';
+
+class TrunkDto {
+  @Transform(trim) @IsString() @Matches(/^[A-Za-z0-9.-]{1,120}$/, { message: 'Servidor SIP: informe o domínio ou IP da operadora' }) host: string;
+  @IsOptional() @IsInt() @Min(1) @Max(65535) port?: number;
+  @IsOptional() @IsIn(['udp', 'tcp']) transport?: 'udp' | 'tcp';
+  @IsOptional() @Transform(trim) @IsString() @Matches(SAFE_CONF_VALUE, { message: `Usuário SIP: ${CONF_MSG}` }) username?: string;
+  @IsOptional() @IsBoolean() register?: boolean;
+  @IsOptional() @Transform(trim) @Matches(/^\+?\d{8,15}$/, { message: 'Número de saída: só dígitos, com DDI e DDD' }) fromNumber?: string;
+}
+
+class IvrOptionDto {
+  @Matches(/^[0-9]$/, { message: 'Tecla da URA: um dígito de 0 a 9' }) digit: string;
+  @IsUUID() departmentId: string;
+  @IsOptional() @IsInt() @Min(0) @Max(9) priority?: number;
+}
+
+class VoiceDto {
+  @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => IvrOptionDto) ivr?: IvrOptionDto[];
+  @IsOptional() @IsInt() @Min(2) @Max(30) ivrTimeoutSeconds?: number;
+  @IsOptional() @IsBoolean() record?: boolean;
+  @IsOptional() @IsInt() @Min(15) @Max(3600) maxWaitSeconds?: number;
+  @IsOptional() @IsUUID() overflowDepartmentId?: string | null;
+  @IsOptional() @IsInt() @Min(0) @Max(300) wrapUpSeconds?: number;
+  @IsOptional() @IsInt() @Min(5) @Max(60) ringSeconds?: number;
+}
 
 class SettingsDto {
   @IsOptional() @Transform(trim) @IsString() @MaxLength(1000) greeting?: string;
@@ -23,16 +54,19 @@ class SettingsDto {
   @IsOptional() @IsHexColor() color?: string;
   @IsOptional() @IsUUID() flowId?: string | null;
   @IsOptional() @Transform(trim) @Matches(/^\d{0,30}$/, { message: 'WABA ID deve conter só números' }) wabaId?: string;
+  @IsOptional() @ValidateNested() @Type(() => TrunkDto) trunk?: TrunkDto;
+  @IsOptional() @ValidateNested() @Type(() => VoiceDto) voice?: VoiceDto;
 }
 
 class SecretsDto {
   @IsOptional() @IsString() @MaxLength(1000) accessToken?: string;
   @IsOptional() @IsString() @MaxLength(200) appSecret?: string;
   @IsOptional() @IsString() @MaxLength(200) verifyToken?: string;
+  @IsOptional() @IsString() @Matches(SAFE_CONF_VALUE, { message: `Senha SIP: ${CONF_MSG}` }) sipPassword?: string;
 }
 
 class CreateChannelDto {
-  @IsIn(['webchat', 'whatsapp']) type: ChannelType;
+  @IsIn(['webchat', 'whatsapp', 'voice']) type: ChannelType;
   @Transform(trim) @IsString() @MinLength(2) @MaxLength(80) name: string;
   @IsOptional() @ValidateNested() @Type(() => SettingsDto) settings?: SettingsDto;
   @IsOptional() @ValidateNested() @Type(() => SecretsDto) secrets?: SecretsDto;
@@ -54,6 +88,7 @@ export class ChannelsController {
     @InjectRepository(Department) private readonly departments: Repository<Department>,
     @InjectRepository(Flow) private readonly flows: Repository<Flow>,
     private readonly whatsapp: WhatsAppClient,
+    private readonly asterisk: AsteriskConfigService,
   ) {}
 
   /** Templates aprovados do WhatsApp. Liberado para todos os perfis (atendentes usam no painel). */
@@ -86,12 +121,15 @@ export class ChannelsController {
   async create(@CurrentUser() user: AuthUser, @Body() dto: CreateChannelDto, @ClientIp() ip: string) {
     await this.assertDepartment(user.tenantId, dto.settings?.defaultDepartmentId);
     await this.assertFlow(user.tenantId, dto.settings?.flowId);
-    const secrets = dto.type === 'whatsapp' ? { verifyToken: randomToken(18), ...this.clean(dto.secrets) } : null;
+    await this.assertVoice(user.tenantId, dto.type, dto.settings);
+    const secrets = dto.type === 'whatsapp' ? { verifyToken: randomToken(18), ...this.clean(dto.secrets) }
+      : dto.type === 'voice' ? { ...this.clean({ sipPassword: dto.secrets?.sipPassword }) } : null;
     const ch = await this.repo.save(this.repo.create({
       tenantId: user.tenantId, type: dto.type, name: dto.name, publicKey: randomToken(24),
       settings: dto.settings ?? {}, secrets: secrets ? encrypt(JSON.stringify(secrets)) : null,
     }));
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'channel.create', entity: 'channel', entityId: ch.id, meta: { type: dto.type }, ip });
+    if (ch.type === 'voice') void this.asterisk.sync();
     return this.present(ch);
   }
 
@@ -104,15 +142,23 @@ export class ChannelsController {
     if (!ch) throw new NotFoundException('Canal não encontrado');
     await this.assertDepartment(user.tenantId, dto.settings?.defaultDepartmentId);
     await this.assertFlow(user.tenantId, dto.settings?.flowId);
+    await this.assertVoice(user.tenantId, ch.type, dto.settings);
 
     if (dto.name !== undefined) ch.name = dto.name;
     if (dto.active !== undefined) ch.active = dto.active;
     if (dto.settings) ch.settings = { ...ch.settings, ...dto.settings };
     if (dto.secrets && ch.type === 'whatsapp') {
       const current: WhatsAppSecrets = ch.secrets ? JSON.parse(decrypt(ch.secrets)) : {};
-      ch.secrets = encrypt(JSON.stringify({ ...current, ...this.clean(dto.secrets) }));
+      const { sipPassword: _ignored, ...wa } = this.clean(dto.secrets);
+      ch.secrets = encrypt(JSON.stringify({ ...current, ...wa }));
     }
+    if (dto.secrets?.sipPassword && ch.type === 'voice') {
+      const current = ch.secrets ? JSON.parse(decrypt(ch.secrets)) : {};
+      ch.secrets = encrypt(JSON.stringify({ ...current, sipPassword: dto.secrets.sipPassword }));
+    }
+    if (dto.settings?.voice) ch.settings.voice = { ...(await this.currentVoice(id)), ...dto.settings.voice };
     await this.repo.save(ch);
+    if (ch.type === 'voice') void this.asterisk.sync();
     await this.audit.log({
       tenantId: user.tenantId, userId: user.id, action: 'channel.update', entity: 'channel', entityId: id,
       meta: { name: dto.name, active: dto.active, settings: dto.settings, secretsChanged: !!dto.secrets }, ip,
@@ -124,6 +170,10 @@ export class ChannelsController {
   private present(c: Channel) {
     const secrets: WhatsAppSecrets = c.secrets ? JSON.parse(decrypt(c.secrets)) : {};
     const base = { id: c.id, type: c.type, name: c.name, active: c.active, publicKey: c.publicKey, settings: c.settings, createdAt: c.createdAt };
+    if (c.type === 'voice') {
+      const sip = secrets as { sipPassword?: string };
+      return { ...base, hasSipPassword: !!sip.sipPassword, prompts: PROMPTS };
+    }
     if (c.type === 'webchat') {
       return {
         ...base,
@@ -148,6 +198,21 @@ export class ChannelsController {
     const flow = await this.flows.findOneBy({ id, tenantId });
     if (!flow) throw new BadRequestException('Fluxo inválido');
     if (!flow.published) throw new BadRequestException('Publique o fluxo antes de usá-lo em um canal');
+  }
+
+  /** Setores usados na URA e no transbordo precisam ser da mesma empresa. Tronco é obrigatório no canal de voz. */
+  private async assertVoice(tenantId: string, type: ChannelType, s?: SettingsDto) {
+    if ((s?.trunk || s?.voice) && type !== 'voice') throw new BadRequestException('Tronco e URA só existem no canal de voz');
+    for (const id of [...(s?.voice?.ivr ?? []).map((o) => o.departmentId), s?.voice?.overflowDepartmentId]) {
+      if (id && !(await this.departments.existsBy({ id, tenantId }))) throw new BadRequestException('Setor da URA/transbordo inválido');
+    }
+    const digits = (s?.voice?.ivr ?? []).map((o) => o.digit);
+    if (new Set(digits).size !== digits.length) throw new BadRequestException('Cada tecla da URA só pode aparecer uma vez');
+  }
+
+  /** Configuração de voz atual (para mesclar sem perder os áudios já enviados). */
+  private async currentVoice(id: string) {
+    return (await this.repo.findOneBy({ id }))?.settings?.voice ?? {};
   }
 
   private async assertDepartment(tenantId: string, id?: string | null) {

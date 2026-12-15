@@ -3,6 +3,7 @@
 #   2. docker compose up -d --build
 #   3. docker compose exec api node dist/seed.js   (opcional: dados de demonstração)
 # Painel: http://localhost:3000   API: http://localhost:3001
+# PABX virtual (opcional): preencha a seção "PABX virtual" do .env e suba com  docker compose --profile voz up -d --build
 
 services:
   postgres:
@@ -55,7 +56,16 @@ services:
       AI_ALLOWED_PRIVATE_HOSTS: ${AI_ALLOWED_PRIVATE_HOSTS:-}
       # Chave do Claude do servidor (opcional; cada empresa pode cadastrar a sua no painel).
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-    volumes: [media:/app/storage]
+      # PABX virtual: sem ARI_URL o canal de voz fica desligado.
+      ARI_URL: ${ARI_URL:-}
+      ARI_PASSWORD: ${ARI_PASSWORD:-}
+      VOIP_SIP_WS_URL: ${VOIP_SIP_WS_URL:-}
+      VOIP_ICE_SERVERS: ${VOIP_ICE_SERVERS:-}
+    volumes:
+      - media:/app/storage
+      # Pastas compartilhadas com o Asterisk: troncos/ramais gerados pela API e áudios da URA.
+      - voip_config:/app/voip/config
+      - voip_sounds:/app/voip/sounds
     ports: ["3001:3001"]
 
   web:
@@ -68,7 +78,34 @@ services:
     depends_on: [api]
     ports: ["3000:3000"]
 
+  # PABX virtual (Asterisk 22): só sobe com --profile voz. Cuida do áudio; URA e filas ficam na API.
+  # Em desenvolvimento roda na rede do Docker com uma faixa pequena de portas de áudio.
+  # Em produção use o deploy/docker-compose.prod.yml (rede do servidor, faixa completa).
+  asterisk:
+    build: ./deploy/asterisk
+    profiles: [voz]
+    restart: unless-stopped
+    environment:
+      ARI_PASSWORD: ${ARI_PASSWORD:-}
+      ASTERISK_HTTP_BIND: 0.0.0.0
+      RTP_START: 10000
+      RTP_END: 10099
+      ASTERISK_EXTERNAL_IP: ${ASTERISK_EXTERNAL_IP:-}
+    ports:
+      - "5060:5060/udp"
+      - "5060:5060/tcp"
+      - "10000-10099:10000-10099/udp"
+      # ARI e WebSocket dos ramais só no próprio computador (softphone do painel em ws://localhost:8088/ws)
+      - "127.0.0.1:8088:8088"
+    volumes:
+      - voip_config:/etc/asterisk/omnidesk
+      - voip_sounds:/var/lib/asterisk/sounds/omnidesk
+      - voip_rec:/var/spool/asterisk/recording
+
 volumes:
   pgdata:
   redisdata:
   media:
+  voip_config:
+  voip_sounds:
+  voip_rec:

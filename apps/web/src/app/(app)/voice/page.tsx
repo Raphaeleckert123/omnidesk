@@ -1,0 +1,173 @@
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useState } from 'react';
+import { Badge, Button, Card, ErrorText, PageHeader } from '@/components/ui';
+import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { dateTime, duration } from '@/lib/format';
+import { requestOpenConversation } from '@/lib/phone';
+import { useSocketEvent } from '@/lib/socket';
+import { isSupervisor, VOICE_STATUS_LABEL, type VoiceBoard, type VoiceCallRow, type VoiceCallView } from '@/lib/types';
+
+const STATUS_COLOR: Record<string, 'gray' | 'green' | 'yellow' | 'blue' | 'red' | 'purple'> = {
+  offline: 'gray', available: 'green', paused: 'yellow', ringing: 'blue', oncall: 'red', wrapup: 'purple',
+};
+const CALL_LABEL: Record<string, string> = {
+  ivr: 'Na URA', queued: 'Na fila', ringing: 'Tocando', answered: 'Em ligação', completed: 'Atendida',
+  abandoned: 'Abandonada', unanswered: 'Sem atendimento', closed_hours: 'Fora do horário',
+};
+
+function Stat({ label, value, tone }: { label: string; value: string | number; tone?: string }) {
+  return (
+    <Card className="p-4">
+      <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</div>
+      <div className={`mt-1 text-2xl font-semibold tabular-nums ${tone ?? ''}`}>{value}</div>
+    </Card>
+  );
+}
+
+const secondsSince = (ms: number | null) => (ms ? Math.max(0, Math.round((Date.now() - ms) / 1000)) : null);
+
+export default function VoicePage() {
+  const { user } = useAuth();
+  const sup = isSupervisor(user?.role);
+  const [board, setBoard] = useState<VoiceBoard | null>(null);
+  const [history, setHistory] = useState<VoiceCallRow[]>([]);
+  const [error, setError] = useState('');
+  const [, tick] = useState(0);
+
+  const loadHistory = useCallback(() => { api.get<VoiceCallRow[]>('/voice/calls?limit=50').then(setHistory).catch(() => {}); }, []);
+  const loadBoard = useCallback(() => { if (sup) api.get<VoiceBoard>('/voice/board').then(setBoard).catch((e) => setError((e as Error).message)); }, [sup]);
+
+  useEffect(() => {
+    loadBoard(); loadHistory();
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    const h = setInterval(loadHistory, 30_000);
+    return () => { clearInterval(t); clearInterval(h); };
+  }, [loadBoard, loadHistory]);
+  useSocketEvent<VoiceBoard>('voice_board', useCallback((b) => setBoard(b), []));
+  useSocketEvent('connect', loadBoard);
+
+  async function agentState(userId: string, status: 'paused' | 'offline') {
+    setError('');
+    try { await api.put(`/voice/agents/${userId}/state`, { status }); loadBoard(); } catch (e) { setError((e as Error).message); }
+  }
+  async function hangup(c: VoiceCallView) {
+    if (!confirm(`Encerrar a chamada de ${c.contactName || c.from}?`)) return;
+    try { await api.post(`/voice/calls/${c.id}/hangup`); } catch (e) { setError((e as Error).message); }
+  }
+
+  return (
+    <div className="max-w-6xl space-y-6">
+      <PageHeader title="Telefone" description={sup ? 'Filas, atendentes e chamadas em tempo real.' : 'Suas chamadas recentes. Entre no telefone pela barra lateral.'} />
+      <ErrorText>{error}</ErrorText>
+
+      {sup && board && (
+        <>
+          {!board.connected && (
+            <div className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">O servidor de voz (Asterisk) está fora do ar ou sem conexão com o OmniDesk. Chamadas não estão sendo recebidas.</div>
+          )}
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-6">
+            <Stat label="Recebidas hoje" value={board.today.received} />
+            <Stat label="Atendidas" value={board.today.answered} />
+            <Stat label="Abandonadas" value={board.today.abandoned} tone={board.today.abandoned ? 'text-amber-600' : ''} />
+            <Stat label="Nível de serviço" value={board.today.serviceLevel == null ? '—' : `${board.today.serviceLevel}%`}
+              tone={board.today.serviceLevel != null && board.today.serviceLevel < 80 ? 'text-red-600' : 'text-emerald-700'} />
+            <Stat label="Espera média" value={duration(board.today.averageWaitSeconds)} />
+            <Stat label="Conversa média" value={duration(board.today.averageTalkSeconds)} />
+          </div>
+          <p className="-mt-3 text-xs text-slate-500">Nível de serviço: atendidas em até 20 s ÷ (atendidas + abandonadas depois de 5 s).</p>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Card className="p-5">
+              <h2 className="mb-3 font-semibold">Filas</h2>
+              <table className="w-full text-sm">
+                <thead className="text-left text-xs text-slate-500"><tr><th className="pb-2">Setor</th><th>Esperando</th><th>Maior espera</th><th>Livres</th></tr></thead>
+                <tbody className="divide-y divide-slate-100">
+                  {board.queues.map((q) => (
+                      <tr key={q.departmentId}>
+                        <td className="py-2">{q.name}</td>
+                        <td className={q.waiting ? 'font-semibold text-amber-700' : ''}>{q.waiting}</td>
+                        <td>{q.waiting ? duration(q.longestWaitSeconds) : '—'}</td>
+                        <td className={!q.agentsAvailable && q.waiting ? 'font-semibold text-red-600' : ''}>{q.agentsAvailable}</td>
+                      </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Card>
+
+            <Card className="p-5">
+              <h2 className="mb-3 font-semibold">Atendentes no telefone</h2>
+              {board.agents.length === 0 && <p className="text-sm text-slate-500">Ninguém entrou no telefone ainda.</p>}
+              <ul className="divide-y divide-slate-100">
+                {board.agents.map((a) => (
+                  <li key={a.userId} className="flex items-center justify-between gap-2 py-2 text-sm">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate font-medium">{a.name}</span>
+                        <Badge color={STATUS_COLOR[a.status]}>{VOICE_STATUS_LABEL[a.status]}</Badge>
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {a.since ? `há ${duration(secondsSince(a.since))}` : ''}{a.reason ? ` · ${a.reason}` : ''}
+                      </div>
+                    </div>
+                    {a.status !== 'offline' && (
+                      <div className="flex shrink-0 gap-1">
+                        {a.status === 'available' && <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => agentState(a.userId, 'paused')}>Pausar</Button>}
+                        {!['ringing', 'oncall'].includes(a.status) && (
+                          <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => agentState(a.userId, 'offline')}>Tirar</Button>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </div>
+
+          <Card className="p-5">
+            <h2 className="mb-3 font-semibold">Chamadas agora ({board.calls.length})</h2>
+            {board.calls.length === 0 && <p className="text-sm text-slate-500">Nenhuma chamada em curso.</p>}
+            <table className="w-full text-sm">
+              <tbody className="divide-y divide-slate-100">
+                {board.calls.map((c) => (
+                  <tr key={c.id}>
+                    <td className="py-2"><div className="font-medium">{c.contactName || c.from}</div><div className="text-xs text-slate-500">{c.from}</div></td>
+                    <td><Badge color={c.status === 'answered' ? 'red' : c.status === 'queued' ? 'yellow' : 'blue'}>{CALL_LABEL[c.status] ?? c.status}</Badge>{c.held && <span className="ml-1 text-xs text-slate-500">em espera</span>}</td>
+                    <td className="text-slate-600">{c.departmentName || '—'}</td>
+                    <td className="text-slate-600">{c.agentName || '—'}</td>
+                    <td className="tabular-nums text-slate-600">{duration(secondsSince(c.answeredAt ?? c.queuedAt ?? c.startedAt))}</td>
+                    <td className="text-right"><Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => hangup(c)}>Encerrar</Button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Card>
+        </>
+      )}
+
+      <Card className="p-5">
+        <h2 className="mb-3 font-semibold">{sup ? 'Últimas chamadas' : 'Minhas últimas chamadas'}</h2>
+        {history.length === 0 && <p className="text-sm text-slate-500">Nenhuma chamada ainda.</p>}
+        <table className="w-full text-sm">
+          <thead className="text-left text-xs text-slate-500"><tr><th className="pb-2">Quando</th><th>Número</th><th>Situação</th><th>Espera</th><th>Conversa</th><th /></tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {history.map((c) => (
+              <tr key={c.id}>
+                <td className="py-2">{dateTime(c.startedAt)}</td>
+                <td>{c.fromNumber}</td>
+                <td>{CALL_LABEL[c.status] ?? c.status}{c.transfers ? ` · ${c.transfers} transf.` : ''}{c.recordingMediaId ? ' · 🎙️' : ''}</td>
+                <td>{duration(c.waitSeconds)}</td>
+                <td>{duration(c.talkSeconds)}</td>
+                <td className="text-right">
+                  <Link href="/inbox" onClick={() => requestOpenConversation(c.conversationId)} className="text-xs text-brand-700 hover:underline">Abrir</Link>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+    </div>
+  );
+}
