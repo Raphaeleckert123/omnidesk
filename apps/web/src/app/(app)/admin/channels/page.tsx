@@ -1,18 +1,19 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select, Textarea } from '@/components/ui';
 import { api } from '@/lib/api';
 import type { Department } from '@/lib/types';
 
 interface Channel {
-  id: string; type: 'webchat' | 'whatsapp'; name: string; active: boolean; publicKey: string;
+  id: string; type: 'webchat' | 'whatsapp' | 'voice'; name: string; active: boolean; publicKey: string;
   settings: { greeting?: string; departmentMenu?: boolean; defaultDepartmentId?: string | null; phoneNumberId?: string; wabaId?: string; color?: string; flowId?: string | null };
   embedSnippet?: string; webhookUrl?: string; verifyToken?: string; hasAccessToken?: boolean; hasAppSecret?: boolean;
 }
 
 interface Form {
-  id?: string; type: Channel['type']; name: string; active: boolean;
+  id?: string; type: 'webchat' | 'whatsapp'; name: string; active: boolean;
   greeting: string; departmentMenu: boolean; defaultDepartmentId: string; color: string; phoneNumberId: string; wabaId: string; flowId: string;
   accessToken: string; appSecret: string;
 }
@@ -25,16 +26,16 @@ export default function ChannelsPage() {
   const [error, setError] = useState('');
 
   const load = useCallback(() => {
-    api.get<Channel[]>('/channels').then(setItems).catch(() => {});
+    api.get<Channel[]>('/channels').then((all) => setItems(all.filter((c) => c.type !== 'voice'))).catch(() => {});
     api.get<Department[]>('/departments').then(setDepartments).catch(() => {});
     api.get<{ id: string; name: string; publishedAt: string | null }[]>('/flows').then(setFlows).catch(() => {});
   }, []);
   useEffect(load, [load]);
 
-  function edit(c?: Channel, type: Channel['type'] = 'webchat') {
+  function edit(c?: Channel, type: Form['type'] = 'webchat') {
     setError('');
     setForm({
-      id: c?.id, type: c?.type ?? type, name: c?.name ?? '', active: c?.active ?? true,
+      id: c?.id, type: c?.type === 'whatsapp' ? 'whatsapp' : c ? 'webchat' : type, name: c?.name ?? '', active: c?.active ?? true,
       greeting: c?.settings.greeting ?? '', departmentMenu: c?.settings.departmentMenu ?? true,
       defaultDepartmentId: c?.settings.defaultDepartmentId ?? '', color: c?.settings.color ?? '#4f46e5',
       phoneNumberId: c?.settings.phoneNumberId ?? '', wabaId: c?.settings.wabaId ?? '', flowId: c?.settings.flowId ?? '', accessToken: '', appSecret: '',
@@ -99,6 +100,7 @@ export default function ChannelsPage() {
           </Card>
         ))}
         {items.length === 0 && <p className="text-sm text-slate-500">Nenhum canal ainda.</p>}
+        <p className="text-sm text-slate-500">Linhas de telefone (PABX) ficam em <Link href="/admin/voice" className="text-brand-600 hover:underline">Telefonia (PABX)</Link>.</p>
       </div>
 
       {form && (

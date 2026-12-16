@@ -25,6 +25,7 @@ check((await http('POST', '/api/auth/login', cred, { ip: DENTRO6 })).status === 
 const T = inside.data.accessToken;
 check((await http('GET', '/api/users', null, { ip: FORA4, token: T })).status === 403, 'de fora: token válido roubado não abre a API interna');
 check((await http('GET', '/api/users', null, { ip: DENTRO4, token: T })).status === 200, 'de dentro: API interna funciona');
+check((await http('GET', '/api/voice/me', null, { ip: FORA4, token: T })).status === 403, 'de fora: PABX (ramal e senha SIP) também bloqueado');
 
 // O que precisa continuar aberto para a internet
 const web = (await http('GET', '/api/channels', null, { ip: DENTRO4, token: T })).data.find((c) => c.type === 'webchat');

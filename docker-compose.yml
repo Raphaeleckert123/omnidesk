@@ -3,6 +3,7 @@
 #   2. docker compose up -d --build
 #   3. docker compose exec api node dist/seed.js   (opcional: dados de demonstração)
 # Painel: http://localhost:3000   API: http://localhost:3001
+# PABX virtual (opcional): preencha a seção "PABX virtual" do .env e suba com  docker compose --profile voz up -d --build
 
 services:
   postgres:
@@ -60,7 +61,31 @@ services:
       LOG_KEEP_DAYS: ${LOG_KEEP_DAYS:-30}
       # Quem vê e pede backups no painel. Vazio = administradores da primeira empresa cadastrada.
       BACKUP_ADMIN_EMAILS: ${BACKUP_ADMIN_EMAILS:-}
-    volumes: [media:/app/storage, api_logs:/app/logs]
+      # PABX virtual: sem ARI_URL o canal de voz fica desligado.
+      ARI_URL: ${ARI_URL:-}
+      ARI_PASSWORD: ${ARI_PASSWORD:-}
+      VOIP_SIP_WS_URL: ${VOIP_SIP_WS_URL:-}
+      VOIP_ICE_SERVERS: ${VOIP_ICE_SERVERS:-}
+      # Redes internas que podem falar SIP com o Asterisk além das operadoras (ver deploy/README.md, seção 9).
+      VOIP_SIP_TRUSTED_NETS: ${VOIP_SIP_TRUSTED_NETS:-}
+      # Kamailio na frente dos Asterisk (opcional, ver deploy/kamailio).
+      VOIP_SIP_PROXY: ${VOIP_SIP_PROXY:-}
+      VOIP_KAMAILIO_SECRET: ${VOIP_KAMAILIO_SECRET:-}
+      # Gravações (ou todos os anexos) num armazenamento externo compatível com S3. Vazio = disco do servidor.
+      MEDIA_S3_ENDPOINT: ${MEDIA_S3_ENDPOINT:-}
+      MEDIA_S3_REGION: ${MEDIA_S3_REGION:-}
+      MEDIA_S3_BUCKET: ${MEDIA_S3_BUCKET:-}
+      MEDIA_S3_ACCESS_KEY: ${MEDIA_S3_ACCESS_KEY:-}
+      MEDIA_S3_SECRET_KEY: ${MEDIA_S3_SECRET_KEY:-}
+      MEDIA_S3_PATH_STYLE: ${MEDIA_S3_PATH_STYLE:-}
+      MEDIA_S3_PREFIX: ${MEDIA_S3_PREFIX:-}
+      MEDIA_S3_SCOPE: ${MEDIA_S3_SCOPE:-}
+    volumes:
+      - media:/app/storage
+      - api_logs:/app/logs
+      # Pastas compartilhadas com o Asterisk: troncos/ramais gerados pela API e áudios da URA.
+      - voip_config:/app/voip/config
+      - voip_sounds:/app/voip/sounds
     ports: ["3001:3001"]
 
   web:
@@ -73,8 +98,44 @@ services:
     depends_on: [api]
     ports: ["3000:3000"]
 
+  # PABX virtual (Asterisk 22): só sobe com --profile voz. Cuida do áudio; URA e filas ficam na API.
+  # Em desenvolvimento roda na rede do Docker com uma faixa pequena de portas de áudio.
+  # Em produção use o deploy/docker-compose.prod.yml (rede do servidor, faixa completa).
+  asterisk:
+    build: ./deploy/asterisk
+    profiles: [voz]
+    restart: unless-stopped
+    environment:
+      ARI_PASSWORD: ${ARI_PASSWORD:-}
+      ASTERISK_HTTP_BIND: 0.0.0.0
+      RTP_START: 10000
+      RTP_END: 10099
+      ASTERISK_EXTERNAL_IP: ${ASTERISK_EXTERNAL_IP:-}
+      # Com Kamailio no mesmo servidor, o Asterisk sai da porta 5060 (ex.: 5080) e só o Kamailio fala com a operadora.
+      SIP_PORT: ${ASTERISK_SIP_PORT:-5060}
+    ports:
+      - "5060:5060/udp"
+      - "5060:5060/tcp"
+      - "5061:5061/tcp"
+      - "10000-10099:10000-10099/udp"
+      # ARI e WebSocket dos ramais só no próprio computador (softphone do painel em ws://localhost:8088/ws)
+      - "127.0.0.1:8088:8088"
+    volumes:
+      - voip_config:/etc/asterisk/omnidesk
+      - voip_sounds:/var/lib/asterisk/sounds/omnidesk
+      - voip_rec:/var/spool/asterisk/recording
+      # Logs de segurança e avisos (o fail2ban da produção lê daqui)
+      - voip_logs:/var/log/asterisk
+      # Certificado do SIP sobre TLS (gerado na primeira vez se estiver vazio)
+      - voip_keys:/etc/asterisk/keys
+
 volumes:
   pgdata:
   redisdata:
   media:
   api_logs:
+  voip_config:
+  voip_sounds:
+  voip_rec:
+  voip_logs:
+  voip_keys:
