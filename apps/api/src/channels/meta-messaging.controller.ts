@@ -1,4 +1,4 @@
-import { Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Param, Post, Query, Req } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Header, HttpCode, Logger, NotFoundException, Param, Post, Query, Req } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -47,11 +47,13 @@ export class MetaMessagingController {
   ) {}
 
   @Get('messenger/:key')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
   verifyMessenger(@Param('key') key: string, @Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string) {
     return this.verify('messenger', key, mode, token, challenge);
   }
 
   @Get('instagram/:key')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
   verifyInstagram(@Param('key') key: string, @Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string) {
     return this.verify('instagram', key, mode, token, challenge);
   }

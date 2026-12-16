@@ -25,6 +25,13 @@ function secret(name: string): string {
   return v;
 }
 
+if (process.env.JWT_ACCESS_SECRET && process.env.JWT_ACCESS_SECRET === process.env.WEBCHAT_JWT_SECRET) {
+  throw new Error('JWT_ACCESS_SECRET e WEBCHAT_JWT_SECRET precisam ser diferentes (gere cada um com: openssl rand -base64 48)');
+}
+if (isProd && process.env.DB_SYNC === 'true') {
+  throw new Error('DB_SYNC=true não é permitido em produção: pode apagar colunas e dados. Use as migrações (DB_SYNC=false).');
+}
+
 const encryptionKey = Buffer.from(required('DATA_ENCRYPTION_KEY'), 'base64');
 if (encryptionKey.length !== 32) {
   throw new Error('DATA_ENCRYPTION_KEY deve ser 32 bytes em base64 (openssl rand -base64 32)');
@@ -73,6 +80,8 @@ export const config = {
   mfaAttemptsPerLogin: 5,
   /** Códigos 2FA errados por conta em lockMinutes, somando todos os logins. */
   mfaAttemptsPerAccount: 15,
+  /** Erros seguidos de senha atual ou código do 2FA com a sessão aberta (trocar senha, ligar/desligar 2FA) até esperar lockMinutes. */
+  sensitiveAttempts: 5,
   /** Mensagens por minuto de um mesmo visitante do webchat. */
   visitorMessagesPerMinute: 20,
   /** Falhas por conta (todos os IPs, 1 h) até exigir aparelho já conectado. */

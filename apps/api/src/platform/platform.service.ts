@@ -58,6 +58,13 @@ export class PlatformService {
     if (!(await this.access.isAdmin(user))) throw new ForbiddenException('Área exclusiva do administrador da plataforma');
   }
 
+  /** Criar, suspender e reativar empresas mexe em todos os clientes: exige o 2FA ligado em quem faz. */
+  private async assertAdminWith2fa(user: AuthUser) {
+    await this.assertAdmin(user);
+    const u = await this.users.findOne({ where: { id: user.id }, select: { id: true, totpEnabled: true } });
+    if (!u?.totpEnabled) throw new ForbiddenException('Ative a verificação em duas etapas (2FA) em Minha conta para gerenciar empresas clientes');
+  }
+
   async canManage(user: AuthUser) {
     return this.access.isAdmin(user);
   }
@@ -99,7 +106,7 @@ export class PlatformService {
 
   /** Cria a empresa cliente com um administrador e um setor inicial. A senha provisória só aparece nesta resposta. */
   async create(user: AuthUser, dto: CreateClientDto, ip?: string) {
-    await this.assertAdmin(user);
+    await this.assertAdminWith2fa(user);
     const email = dto.adminEmail.toLowerCase().trim();
     if (await this.users.existsBy({ email })) throw new ConflictException('Já existe um usuário com este e-mail');
     const password = temporaryPassword();
@@ -121,7 +128,7 @@ export class PlatformService {
 
   /** Suspende: derruba todas as sessões e o tempo real da empresa; login, webchat e WhatsApp param até reativar. */
   async suspend(user: AuthUser, tenantId: string, reason: string | undefined, ip?: string) {
-    await this.assertAdmin(user);
+    await this.assertAdminWith2fa(user);
     const tenant = await this.find(tenantId);
     if (tenant.id === (await this.access.ownerTenantId()) || tenant.id === user.tenantId) {
       throw new BadRequestException('A empresa dona da plataforma não pode ser suspensa');
@@ -148,7 +155,7 @@ export class PlatformService {
   }
 
   async reactivate(user: AuthUser, tenantId: string, ip?: string) {
-    await this.assertAdmin(user);
+    await this.assertAdminWith2fa(user);
     const tenant = await this.find(tenantId);
     if (!tenant.suspendedAt) return { ok: true, alreadyActive: true };
     await this.tenants.update(tenant.id, { suspendedAt: null, suspendReason: null });

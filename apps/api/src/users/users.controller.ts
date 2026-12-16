@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
 import { remoteAccessEnabled } from '../common/network.js';
 import { PERMISSION_KEYS, PERMISSIONS } from '../common/permissions.js';
@@ -42,6 +42,14 @@ export class UsersController {
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateUserDto, @ClientIp() ip: string) {
     return this.svc.create(user, dto, ip);
+  }
+
+  /** Pessoa perdeu o celular do 2FA: o administrador desliga, as sessões caem e ela ativa de novo na rede da empresa. */
+  @Roles('admin')
+  @Post(':id/reset-2fa')
+  @HttpCode(204)
+  reset2fa(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @ClientIp() ip: string) {
+    return this.svc.resetTotp(user, id, ip);
   }
 
   @Roles('admin')

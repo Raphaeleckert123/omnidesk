@@ -1,7 +1,7 @@
 import type { Role } from '../common/types.js';
 import { effectivePermissions } from '../common/permissions.js';
 import { sel } from '../common/types.js';
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, UnauthorizedException, type OnApplicationBootstrap } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, UnauthorizedException, type OnApplicationBootstrap } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import * as argon2 from 'argon2';
@@ -66,7 +66,9 @@ export class AuthService implements OnApplicationBootstrap {
   async signup(dto: SignupDto, meta: SessionMeta): Promise<IssuedSession> {
     if (!config.allowSignup) throw new ForbiddenException('Cadastro de novas empresas desativado');
     const email = dto.email.toLowerCase().trim();
-    if (await this.users.existsBy({ email })) throw new ConflictException('E-mail já cadastrado');
+    // E-mail reservado no .env (backups, empresas clientes) não se registra pelo cadastro público.
+    const reserved = config.platformAdminEmails.includes(email) || config.backupAdminEmails.includes(email);
+    if (reserved || (await this.users.existsBy({ email }))) throw new ConflictException('E-mail já cadastrado');
 
     const passwordHash = await AuthService.hashPassword(dto.password);
     const user = await this.ds.transaction((em) => this.createCompany(em, dto, email, passwordHash));
@@ -214,10 +216,7 @@ export class AuthService implements OnApplicationBootstrap {
 
     if (stored.revokedAt) {
       // Token já utilizado: possível roubo. Revoga toda a família.
-      await this.refreshTokens.update({ familyId: stored.familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
-      await this.endSession(stored.familyId);
-      await this.audit.log({ userId: stored.userId, action: 'auth.refresh_reuse_detected', ip: meta.ip });
-      throw new UnauthorizedException();
+      return this.refreshReuse(stored, meta);
     }
     if (stored.expiresAt < new Date()) throw new UnauthorizedException();
 
@@ -227,12 +226,21 @@ export class AuthService implements OnApplicationBootstrap {
     // Troca atômica: se duas requisições chegam juntas com o mesmo token, só uma consome; a outra é reuso.
     const won = await this.refreshTokens.update({ id: stored.id, revokedAt: IsNull() }, { revokedAt: new Date() });
     if (!won.affected) {
-      await this.refreshTokens.update({ familyId: stored.familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
-      await this.endSession(stored.familyId);
-      await this.audit.log({ userId: stored.userId, action: 'auth.refresh_reuse_detected', ip: meta.ip });
-      throw new UnauthorizedException();
+      return this.refreshReuse(stored, meta);
     }
-    return this.issueSession(user, meta, stored.familyId);
+    const issued = await this.issueSession(user, meta, stored.familyId);
+    // Reuso detectado enquanto esta renovação estava no meio: o token que acabou de nascer também cai.
+    if (await this.redis.client.exists(revokedSessionKey(stored.familyId))) return this.refreshReuse(stored, meta);
+    return issued;
+  }
+
+  /** Token já usado apresentado de novo (sinal de roubo): a sessão inteira cai. */
+  private async refreshReuse(stored: RefreshToken, meta: SessionMeta): Promise<never> {
+    // Marca a sessão como encerrada ANTES de revogar os tokens: uma renovação simultânea enxerga a marca ou é revogada.
+    await this.endSession(stored.familyId);
+    await this.refreshTokens.update({ familyId: stored.familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
+    await this.audit.log({ userId: stored.userId, action: 'auth.refresh_reuse_detected', ip: meta.ip });
+    throw new UnauthorizedException();
   }
 
   async logout(rawToken: string | undefined) {
@@ -269,7 +277,12 @@ export class AuthService implements OnApplicationBootstrap {
 
   async changePassword(user: AuthUser, current: string, next: string, ip?: string) {
     const u = await this.users.findOneOrFail({ where: { id: user.id }, select: sel<User>('id', 'passwordHash') });
-    if (!(await argon2.verify(u.passwordHash, current))) throw new BadRequestException('Senha atual incorreta');
+    await this.assertNotLocked(user);
+    if (!(await argon2.verify(u.passwordHash, current))) {
+      await this.sensitiveFailure(user, 'password', ip);
+      throw new BadRequestException('Senha atual incorreta');
+    }
+    await this.sensitiveSuccess(user);
     await this.users.update(u.id, { passwordHash: await AuthService.hashPassword(next) });
     await this.users.increment({ id: u.id }, 'tokenVersion', 1);
     await this.revokeAllSessions(u.id);
@@ -299,7 +312,12 @@ export class AuthService implements OnApplicationBootstrap {
   async confirmTotp(user: AuthUser, code: string, ip?: string) {
     const u = await this.users.findOneOrFail({ where: { id: user.id }, select: sel<User>('id', 'totpSecret', 'totpEnabled') });
     if (!u.totpSecret) throw new BadRequestException('Inicie a configuração do 2FA primeiro');
-    if (!(await this.checkTotp(u.totpSecret, code))) throw new BadRequestException('Código inválido');
+    await this.assertNotLocked(user);
+    if (!(await this.checkTotp(u.totpSecret, code))) {
+      await this.sensitiveFailure(user, '2fa_enable', ip);
+      throw new BadRequestException('Código inválido');
+    }
+    await this.sensitiveSuccess(user);
     await this.users.update(u.id, { totpEnabled: true });
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.2fa_enabled', ip });
   }
@@ -310,10 +328,37 @@ export class AuthService implements OnApplicationBootstrap {
     await this.assertPassword(user.id, password);
     const u = await this.users.findOneOrFail({ where: { id: user.id }, select: sel<User>('id', 'totpSecret', 'totpEnabled') });
     if (!u.totpEnabled || !u.totpSecret) throw new BadRequestException('2FA não está ativo');
-    if (!(await this.checkTotp(u.totpSecret, code))) throw new BadRequestException('Código inválido');
+    await this.assertNotLocked(user);
+    if (!(await this.checkTotp(u.totpSecret, code))) {
+      await this.sensitiveFailure(user, '2fa_disable', ip);
+      throw new BadRequestException('Código inválido');
+    }
+    // O mesmo código (visto por cima do ombro, por exemplo) não serve duas vezes.
+    if (!(await this.redis.once(`totp:used:${u.id}:${code}`, 120))) throw new BadRequestException('Código já utilizado. Aguarde o próximo código.');
+    await this.sensitiveSuccess(user);
     await this.users.update(u.id, { totpEnabled: false, totpSecret: null });
     this.verifier.invalidate(u.id);
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.2fa_disabled', ip });
+  }
+
+  /**
+   * Senha atual e códigos do 2FA pedidos com a sessão já aberta (trocar senha, ligar ou desligar o 2FA).
+   * Quem roubou uma sessão não consegue chutar: poucas tentativas erradas por conta e depois espera.
+   */
+  private async assertNotLocked(user: AuthUser) {
+    const fails = Number(await this.redis.client.get(`sens:fail:${user.id}`)) || 0;
+    if (fails >= config.sensitiveAttempts) {
+      throw new HttpException(`Muitas tentativas erradas. Aguarde ${config.lockMinutes} minutos e tente de novo.`, HttpStatus.TOO_MANY_REQUESTS);
+    }
+  }
+
+  private async sensitiveFailure(user: AuthUser, kind: string, ip?: string) {
+    const n = await this.redis.hit(`sens:fail:${user.id}`, config.lockMinutes * 60);
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.sensitive_failed', meta: { kind, attempt: n }, ip });
+  }
+
+  private async sensitiveSuccess(user: AuthUser) {
+    await this.redis.client.del(`sens:fail:${user.id}`);
   }
 
   private async checkTotp(encryptedSecret: string, code: string) {

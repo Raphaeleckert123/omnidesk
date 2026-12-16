@@ -125,6 +125,11 @@ fresh
 node crm.test.mjs
 # App Android e PWA (estático)
 node app-android.test.mjs
+# Endurecimento: tentativas com sessão aberta, reset do 2FA e proteção das contas que administram o servidor
+export PLATFORM_ADMIN_EMAILS=admin@teste.invalid,reservado@teste.invalid
+fresh
+node endurecimento.test.mjs
+unset PLATFORM_ADMIN_EMAILS
 # Painel restrito à rede da empresa / VPN
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
 fresh

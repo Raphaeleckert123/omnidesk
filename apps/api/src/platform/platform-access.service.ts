@@ -24,6 +24,17 @@ export class PlatformAccessService {
     return !!u && emails.includes(u.email.toLowerCase());
   }
 
+  /** E-mail reservado no .env a quem administra o servidor (backups ou empresas clientes). */
+  isReservedEmail(email: string) {
+    const e = email.toLowerCase().trim();
+    return config.platformAdminEmails.includes(e) || config.backupAdminEmails.includes(e);
+  }
+
+  /** Conta que administra o servidor: só outra conta dessas pode alterá-la. */
+  isServerAdmin(u: Pick<User, 'role' | 'email'>) {
+    return u.role === 'admin' && this.isReservedEmail(u.email);
+  }
+
   /** A primeira empresa cadastrada: a dona da instalação. Nunca pode ser suspensa. */
   async ownerTenantId(): Promise<string | null> {
     const [first] = await this.tenants.find({ select: sel<Tenant>('id'), order: { createdAt: 'ASC' }, take: 1 });

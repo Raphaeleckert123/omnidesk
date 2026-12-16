@@ -1,6 +1,7 @@
 import { diffFromRole, effectivePermissions, type Permission } from '../common/permissions.js';
 import type { Role } from '../common/types.js';
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { PlatformAccessService } from '../platform/platform-access.service.js';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
@@ -21,6 +22,7 @@ export class UsersService {
     private readonly realtime: RealtimeService,
     private readonly routing: RoutingService,
     private readonly tokens: TokenVerifier,
+    private readonly platform: PlatformAccessService,
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(Department) private readonly departments: Repository<Department>,
     @InjectRepository(DepartmentMember) private readonly members: Repository<DepartmentMember>,
@@ -47,6 +49,10 @@ export class UsersService {
   async create(actor: AuthUser, dto: CreateUserDto, ip?: string) {
     const email = dto.email.toLowerCase();
     if (await this.users.existsBy({ email })) throw new ConflictException('E-mail já cadastrado');
+    // E-mail da lista do .env ainda sem conta: quem o registrasse ganharia os backups e as empresas clientes.
+    if (this.platform.isReservedEmail(email) && !(await this.actorIsServerAdmin(actor))) {
+      throw new ForbiddenException('Este e-mail é reservado a quem administra o servidor');
+    }
     await this.assertDepartments(actor.tenantId, dto.departmentIds);
     const passwordHash = await AuthService.hashPassword(dto.password);
     const user = await this.ds.transaction(async (em) => {
@@ -63,6 +69,35 @@ export class UsersService {
     return { id: user.id };
   }
 
+  private async actorIsServerAdmin(actor: AuthUser) {
+    const me = await this.users.findOneBy({ id: actor.id, tenantId: actor.tenantId });
+    return !!me && this.platform.isServerAdmin(me);
+  }
+
+  /**
+   * A conta de quem administra o servidor (backups e empresas clientes) só é alterada por outra conta dessas:
+   * um administrador comum da mesma empresa não troca a senha dela, não rebaixa, não desativa nem desliga o 2FA.
+   */
+  private async assertCanTouchServerAdmin(actor: AuthUser, target: User) {
+    if (target.id === actor.id || !this.platform.isServerAdmin(target)) return;
+    if (!(await this.actorIsServerAdmin(actor))) {
+      throw new ForbiddenException('Esta conta administra o servidor e só pode ser alterada por outro administrador do servidor');
+    }
+  }
+
+  async resetTotp(actor: AuthUser, id: string, ip?: string) {
+    if (id === actor.id) throw new BadRequestException('Para desligar o seu próprio 2FA, use Minha conta');
+    const user = await this.users.findOneBy({ id, tenantId: actor.tenantId });
+    if (!user) throw new NotFoundException('Usuário não encontrado');
+    if (!user.totpEnabled) throw new BadRequestException('Este usuário não tem 2FA ativo');
+    await this.assertCanTouchServerAdmin(actor, user);
+    await this.users.update(id, { totpEnabled: false, totpSecret: null, tokenVersion: user.tokenVersion + 1 });
+    await this.auth.revokeAllSessions(id);
+    this.tokens.invalidate(id);
+    this.realtime.disconnectUser(id);
+    await this.audit.log({ tenantId: actor.tenantId, userId: actor.id, action: 'user.2fa_reset', entity: 'user', entityId: id, ip });
+  }
+
   async update(actor: AuthUser, id: string, dto: UpdateUserDto, ip?: string) {
     const user = await this.users.findOneBy({ id, tenantId: actor.tenantId });
     if (!user) throw new NotFoundException('Usuário não encontrado');
@@ -73,6 +108,7 @@ export class UsersService {
       const admins = await this.users.countBy({ tenantId: actor.tenantId, role: 'admin', active: true });
       if (admins <= 1) throw new BadRequestException('A empresa precisa de ao menos um administrador ativo');
     }
+    if (dto.password || dto.active === false || (dto.role && dto.role !== user.role)) await this.assertCanTouchServerAdmin(actor, user);
     await this.assertDepartments(actor.tenantId, dto.departmentIds);
 
     const revokeSessions = dto.active === false || (dto.role && dto.role !== user.role) || !!dto.password;

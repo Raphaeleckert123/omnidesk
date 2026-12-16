@@ -158,15 +158,18 @@ Em *Configurações → Integrações (API)* (só administrador):
 - **2FA (TOTP)** com QR Code; segredo criptografado no banco.
 - **Proteção contra força bruta sem permitir que estranhos tranquem contas:** 5 senhas erradas bloqueiam só o par conta + IP por 15 min; ataques distribuídos (muitas falhas na conta ou na empresa) passam a exigir um aparelho já conectado, e quem já está logado naquele navegador continua entrando. Contadores no Redis. Mais **limite de requisições** por IP (mais restrito no login).
 - **2FA resistente a força bruta e reuso:** no máximo 5 códigos por login e 15 por conta a cada 15 min; cada etapa de verificação e cada código valem uma única vez.
+- **Sessão roubada não chuta senha nem código:** trocar a senha e ligar ou desligar o 2FA aceitam 5 erros por conta a cada 15 min (registrados na auditoria); o código do 2FA usado uma vez não serve de novo.
+- **2FA perdido:** o administrador desliga o 2FA de outra pessoa (*Usuários > Editar > Desligar 2FA*); as sessões dela caem na hora e o fato fica na auditoria.
+- **Contas que administram o servidor protegidas** (as de `PLATFORM_ADMIN_EMAILS` e `BACKUP_ADMIN_EMAILS`): outros administradores da mesma empresa não trocam a senha, não rebaixam, não desativam nem desligam o 2FA delas, e ninguém de fora da lista cria conta com um e-mail reservado. Criar, suspender e reativar empresas clientes exige 2FA ligado.
 - **Webchat:** limite de mensagens por visitante (não só por IP).
 - **IA protegida contra falas forjadas:** cada mensagem vai ao modelo marcada com quem a enviou, e o cliente não consegue se passar por atendente dentro do texto.
 - **Painel só pela rede da empresa ou VPN** (`PANEL_ALLOWED_NETWORKS`): da internet, só o webchat, o webhook oficial do WhatsApp e links de mídia assinados respondem. Conferido no Caddy e na API.
 - **Acesso remoto só com liberação e 2FA** (`PANEL_REMOTE_NETWORKS`): pela VPN de acesso remoto (Tailscale ou WireGuard), o painel só abre para contas que o administrador liberou e que têm 2FA ativo; o 2FA não pode ser desligado de fora da empresa, e chaves de API não valem por ali. Passo a passo em [deploy/README.md](deploy/README.md), seção 4.
 - **IPv6 e HTTP/3** em produção; limites de tentativa contam a faixa /64 inteira, e a proteção SSRF reconhece IPv4 escondido em formatos IPv6.
 - **Logout encerra o token de acesso na hora** (não só a renovação) e derruba o tempo real daquela sessão.
-- **Painel com Content-Security-Policy (nonce por requisição) e HSTS**; a API recusa subir com segredos de exemplo.
-- **Access token** de 15 minutos, guardado só na memória do navegador. **Refresh token** em cookie `HttpOnly` + `SameSite=Strict`, guardado no banco só como hash e **trocado a cada uso**. Se um token antigo for reutilizado (sinal de roubo), a sessão inteira é revogada.
-- Desativar um usuário, mudar o perfil ou trocar a senha **derruba o acesso em até 10 segundos**, inclusive a conexão em tempo real.
+- **Painel com Content-Security-Policy (nonce por requisição) e HSTS**; a API recusa subir com segredos de exemplo, com os dois segredos JWT iguais ou com `DB_SYNC=true` em produção.
+- **Access token** de 15 minutos, guardado só na memória do navegador. **Refresh token** em cookie `HttpOnly` + `SameSite=Strict`, guardado no banco só como hash e **trocado a cada uso** (de forma atômica: dois pedidos simultâneos com o mesmo token não abrem duas sessões). Se um token antigo for reutilizado (sinal de roubo), a sessão inteira é revogada.
+- Desativar um usuário, mudar o perfil ou trocar a senha **derruba o acesso** (na hora no servidor que recebeu a mudança, em até 10 segundos nos demais), inclusive a conexão em tempo real.
 - **Isolamento por empresa e por setor** em todas as consultas. Atendente só vê conversas dele ou da fila dos seus setores. Eventos em tempo real só vão para quem pode ver.
 - **Segredos nunca em claro:** tokens dos canais, senha SIP e de e-mail, chaves de IA e de transcrição, segredo do destino de backup, segredos de webhook e do 2FA, e agora também os **fluxos** (cabeçalhos de blocos HTTP, como `Authorization`) ficam cifrados no banco; senhas só como hash Argon2id. Um teste de vazamento (`tests/vazamento.test.mjs`) planta chaves-isca em tudo isso e procura em banco inteiro, Redis, logs, anexos, backups e respostas da API. Exceções declaradas: o `verifyToken` da Meta e o ID da chave de acesso do bucket são mostrados ao administrador (não dão acesso a dados), e cada segredo gerado aparece uma única vez na criação.
 - **Erros que não entregam nada:** um filtro global troca qualquer falha por mensagem fixa (sem pilha de execução, caminho do servidor, SQL, nome de biblioteca nem eco do que foi enviado); o detalhe vai só para o log. Um teste (`tests/erros-seguros.test.mjs`) provoca centenas de erros (JSON quebrado, UUID/URL inválidos, injeção, corpo gigante, duplicidade, integrações) e varre corpo e cabeçalhos das respostas.
@@ -281,6 +284,7 @@ node canais.test.mjs                    # Telegram, Messenger, Instagram e e-mai
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
+node endurecimento.test.mjs             # tentativas com sessão aberta, renovação simultânea, reset do 2FA, conta do admin da plataforma
 node plataforma.test.mjs                # empresas clientes: criar, consumo, suspender (painel, canais, API) e reativar
 node acesso-remoto.test.mjs             # zona remota (VPN; PANEL_* de teste em tests/ci.sh): só contas liberadas e com 2FA, nada de desligar o 2FA de fora
 ```

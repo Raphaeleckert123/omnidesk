@@ -1,4 +1,4 @@
-import { type BeforeApplicationShutdown, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Param, Post, Query, Req } from '@nestjs/common';
+import { type BeforeApplicationShutdown, Controller, ForbiddenException, Get, Header, HttpCode, Logger, NotFoundException, Param, Post, Query, Req } from '@nestjs/common';
 import { FloodGuardService, MAX_ITEMS_PER_WEBHOOK } from '../security/flood-guard.service.js';
 import { SkipThrottle } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -53,6 +53,7 @@ export class WhatsAppController implements BeforeApplicationShutdown {
    * Precisa ficar antes das rotas ':key'.
    */
   @Get('app')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
   verifyApp(@Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string) {
     const expected = config.meta.webhookVerifyToken;
     if (mode === 'subscribe' && expected && typeof token === 'string' && safeEqual(token, expected)) return challenge;
@@ -83,6 +84,7 @@ export class WhatsAppController implements BeforeApplicationShutdown {
 
   /** Verificação do webhook feita pela Meta ao configurar o app. */
   @Get(':key')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
   async verify(@Param('key') key: string, @Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string) {
     const { secrets } = await this.load(key);
     if (mode === 'subscribe' && secrets.verifyToken && typeof token === 'string' && safeEqual(token, secrets.verifyToken)) {
