@@ -120,6 +120,9 @@ export function templateVarCount(t: WaTemplate) {
 export const WHATSAPP_WINDOW_MS = 24 * 3600_000;
 
 /** Ligação entre ramais (histórico; gravação por link assinado e temporário). */
+export const INTERNAL_CALL_LABEL: Record<InternalCallRow['status'], string> = {
+  ringing: 'Tocando', answered: 'Em ligação', completed: 'Atendida', unanswered: 'Não atendida', busy: 'Ocupado', failed: 'Não completada',
+};
 export interface InternalCallRow {
   id: string;
   status: 'ringing' | 'answered' | 'completed' | 'unanswered' | 'busy' | 'failed';

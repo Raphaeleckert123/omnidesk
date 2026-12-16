@@ -4,10 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar, Badge, Button, cx, ErrorText, Field, Input, Modal, Select, Textarea } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { clock, dateTime, timeAgo } from '@/lib/format';
+import { clock, dateTime, duration, timeAgo } from '@/lib/format';
 import { OPEN_EVENT, OPEN_KEY, usePhone } from '@/lib/phone';
 import { useSocketEvent } from '@/lib/socket';
-import { CHANNEL_LABEL, isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationView, type Department, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
+import { CHANNEL_LABEL, INTERNAL_CALL_LABEL, isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationView, type Department, type InternalCallRow, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
 
 type View = 'mine' | 'queue' | 'all' | 'closed';
 const VIEWS: { id: View; label: string; supervisorOnly?: boolean }[] = [
@@ -19,12 +19,17 @@ const VIEWS: { id: View; label: string; supervisorOnly?: boolean }[] = [
 
 const STATUS_COLOR = { bot: 'purple', queued: 'yellow', open: 'green', closed: 'gray' } as const;
 
+/** Item da lista: atendimento ou ligação entre ramais (só nos finalizados). */
+type ListItem = { at: string; conv: ConversationView; call?: undefined } | { at: string; call: InternalCallRow; conv?: undefined };
+const matchesCall = (c: InternalCallRow, q: string) => [c.fromName, c.toName, c.fromExt, c.toExt].some((v) => v.toLowerCase().includes(q));
+
 export default function InboxPage() {
   const { user } = useAuth();
   const sup = isSupervisor(user?.role);
   const [view, setView] = useState<View>('mine');
   const [search, setSearch] = useState('');
   const [lists, setLists] = useState<Record<View, ConversationView[]>>({ mine: [], queue: [], all: [], closed: [] });
+  const [calls, setCalls] = useState<InternalCallRow[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [channels, setChannels] = useState<{ id: string; type: string; name: string }[]>([]);
   const [outboundOpen, setOutboundOpen] = useState(false);
@@ -33,6 +38,7 @@ export default function InboxPage() {
   const load = useCallback(async () => {
     const views: View[] = ['mine', 'queue', ...(sup ? (['all'] as View[]) : []), 'closed'];
     const q = search.trim() ? `&search=${encodeURIComponent(search.trim())}` : '';
+    api.get<InternalCallRow[]>('/voice/internal-calls?limit=100').then((r) => setCalls(r.filter((c) => c.endedAt))).catch(() => {});
     const results = await Promise.all(views.map((v) => api.get<ConversationView[]>(`/conversations?view=${v}${q}`).catch(() => [])));
     const next = { mine: [], queue: [], all: [], closed: [] } as Record<View, ConversationView[]>;
     views.forEach((v, i) => { next[v] = results[i]!; });
@@ -61,9 +67,19 @@ export default function InboxPage() {
   useSocketEvent('conversation', scheduleReload);
   useSocketEvent('message', scheduleReload);
   useSocketEvent('connect', scheduleReload);
+  // Ligação entre ramais terminou: a gravação chega logo depois.
+  useSocketEvent<{ status: string }>('voice_internal', useCallback((e) => {
+    if (e.status === 'ended') for (const ms of [1500, 5000]) setTimeout(scheduleReload, ms);
+  }, [scheduleReload]));
 
   const onGone = useCallback(() => { setSelectedId(null); scheduleReload(); }, [scheduleReload]);
-  const current = lists[view];
+  const q = search.trim().toLowerCase();
+  const current: ListItem[] = lists[view].map((conv) => ({ at: conv.lastMessageAt ?? '', conv }));
+  if (view === 'closed') {
+    current.push(...calls.filter((c) => !q || matchesCall(c, q)).map((call) => ({ at: call.startedAt, call })));
+    current.sort((a, b) => Date.parse(b.at || '0') - Date.parse(a.at || '0'));
+  }
+  const selectedCall = calls.find((c) => c.id === selectedId);
   const counts = { mine: lists.mine.length, queue: lists.queue.length, all: lists.all.length, closed: 0 };
 
   return (
@@ -76,7 +92,7 @@ export default function InboxPage() {
           )}
           <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
             {VIEWS.filter((v) => !v.supervisorOnly || sup).map((v) => (
-              <button key={v.id} onClick={() => setView(v.id)}
+              <button key={v.id} onClick={() => { setView(v.id); if (v.id === 'closed') scheduleReload(); }}
                 className={cx('flex-1 rounded-md px-2 py-1.5 text-xs font-medium', view === v.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700')}>
                 {v.label}
                 {v.id !== 'closed' && counts[v.id] > 0 && (
@@ -89,7 +105,27 @@ export default function InboxPage() {
         </div>
         <ul className="flex-1 overflow-y-auto">
           {current.length === 0 && <li className="p-6 text-center text-sm text-slate-400">Nenhuma conversa aqui.</li>}
-          {current.map((c) => (
+          {current.map(({ conv: c, call }) => (call ? (
+            <li key={call.id}>
+              <button onClick={() => setSelectedId(call.id)}
+                className={cx('flex w-full gap-3 border-b border-slate-100 px-3 py-3 text-left hover:bg-slate-50', selectedId === call.id && 'bg-brand-50 hover:bg-brand-50')}>
+                <Avatar name={call.fromName} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="truncate text-sm font-medium">{call.fromName} → {call.toName}</span>
+                    <span className="shrink-0 text-xs text-slate-400">{timeAgo(call.startedAt)}</span>
+                  </div>
+                  <p className="truncate text-xs text-slate-500">
+                    {INTERNAL_CALL_LABEL[call.status]}{call.talkSeconds != null && ` · ${duration(call.talkSeconds)}`}{call.recording && ' · 🎙️ gravada'}
+                  </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-1">
+                    <Badge color="blue">Entre ramais</Badge>
+                    <Badge>{call.fromExt} → {call.toExt}</Badge>
+                  </div>
+                </div>
+              </button>
+            </li>
+          ) : (
             <li key={c.id}>
               <button onClick={() => setSelectedId(c.id)}
                 className={cx('flex w-full gap-3 border-b border-slate-100 px-3 py-3 text-left hover:bg-slate-50', selectedId === c.id && 'bg-brand-50 hover:bg-brand-50')}>
@@ -111,7 +147,7 @@ export default function InboxPage() {
                 </div>
               </button>
             </li>
-          ))}
+          )))}
         </ul>
       </section>
 
@@ -120,12 +156,42 @@ export default function InboxPage() {
           onOpen={(id) => { setOutboundOpen(false); setView('mine'); setSelectedId(id); scheduleReload(); }} />
       )}
 
-      {selectedId ? (
+      {selectedCall ? (
+        <InternalCallPanel key={selectedCall.id} call={selectedCall} />
+      ) : selectedId ? (
         <ConversationPanel key={selectedId} id={selectedId} onChanged={scheduleReload} onGone={onGone} />
       ) : (
         <div className="flex flex-1 items-center justify-center text-sm text-slate-400">Selecione uma conversa</div>
       )}
     </div>
+  );
+}
+
+/** Ligação entre ramais: não tem conversa nem cliente, só os dados e a gravação. */
+function InternalCallPanel({ call }: { call: InternalCallRow }) {
+  // O endereço assinado muda a cada atualização da lista: mantém o primeiro para não reiniciar o áudio.
+  const [audio, setAudio] = useState(call.recording?.url);
+  useEffect(() => { setAudio((cur) => cur ?? call.recording?.url); }, [call.recording]);
+  return (
+    <section className="flex min-w-0 flex-1 flex-col bg-slate-50">
+      <header className="border-b border-slate-200 bg-white px-5 py-3">
+        <div className="flex items-center gap-2">
+          <h2 className="truncate font-semibold">{call.fromName} → {call.toName}</h2>
+          <Badge color={call.status === 'completed' ? 'green' : 'gray'}>{INTERNAL_CALL_LABEL[call.status]}</Badge>
+        </div>
+        <p className="text-xs text-slate-500">Ligação entre ramais · {call.fromExt} → {call.toExt} · {dateTime(call.startedAt)}</p>
+      </header>
+      <div className="space-y-3 px-5 py-4 text-sm">
+        {call.status === 'completed' ? <p>Conversa de {duration(call.talkSeconds)}.</p> : <p>A ligação não foi completada{call.hangupCause && `: ${call.hangupCause}`}.</p>}
+        {audio && (
+          <div className="max-w-md rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+            <div className="mb-1">🎙️ Gravação da ligação</div>
+            <audio src={audio} controls className="h-10 w-full" />
+          </div>
+        )}
+        {!audio && call.status === 'completed' && <p className="text-slate-500">Sem gravação.</p>}
+      </div>
+    </section>
   );
 }
 

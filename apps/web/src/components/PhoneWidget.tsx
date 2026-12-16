@@ -118,6 +118,8 @@ export function PhoneDock() {
   if (!phone || !me?.enabled) return null;
   const { status } = me;
   const live = status !== 'offline';
+  // Página recarregada ou aberta em outra aba: a central ainda o dá como disponível, mas aqui não há ramal no ar.
+  const detached = live && phone.reg === 'off';
   const own = phone.extensions.find((x) => x.userId === user?.id)?.number;
   const colleagues = phone.extensions.filter((x) => x.userId !== user?.id);
   const since = call?.answeredAt ?? phone.liveSince;
@@ -173,7 +175,8 @@ export function PhoneDock() {
           <div className="truncate text-sm font-semibold">{VOICE_STATUS_LABEL[status]}{status === 'paused' && me.reason ? ` · ${me.reason}` : ''}</div>
           <div className="text-[11px] text-slate-500">
             {own ? <>Ramal <b>{own}</b></> : 'Telefone'}
-            {live && phone.reg !== 'registered' && <span className="text-amber-700"> · conectando...</span>}
+            {detached && <span className="text-red-700"> · não conectado nesta aba</span>}
+            {live && phone.reg === 'connecting' && <span className="text-amber-700"> · conectando...</span>}
             {!me.connected && live && <span className="text-red-700"> · servidor de voz fora do ar</span>}
           </div>
         </div>
@@ -276,9 +279,9 @@ export function PhoneDock() {
         {tab === 'audio' && <AudioSettings />}
 
         <div className="flex gap-1.5">
-          {!live && <Button className="flex-1" disabled={phone.busy} onClick={phone.join}><IconPhone size={15} /> Entrar no telefone</Button>}
-          {status === 'available' && <Button variant="secondary" className="flex-1 py-1.5 text-xs" onClick={() => setPauseOpen(true)}>Pausar</Button>}
-          {(status === 'paused' || status === 'wrapup') && me.reason !== 'Em ligação interna' && (
+          {(!live || detached) && <Button className="flex-1" disabled={phone.busy} onClick={phone.join}><IconPhone size={15} /> {detached ? 'Reconectar telefone' : 'Entrar no telefone'}</Button>}
+          {status === 'available' && !detached && <Button variant="secondary" className="flex-1 py-1.5 text-xs" onClick={() => setPauseOpen(true)}>Pausar</Button>}
+          {(status === 'paused' || status === 'wrapup') && !detached && me.reason !== 'Em ligação interna' && (
             <Button className="flex-1 py-1.5 text-xs" onClick={() => phone.setStatus('available')}>Ficar disponível</Button>
           )}
           {live && !inCall && <Button variant="ghost" className="py-1.5 text-xs" disabled={phone.busy} onClick={phone.leave}>Sair</Button>}
