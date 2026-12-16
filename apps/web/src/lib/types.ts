@@ -71,6 +71,8 @@ export interface VoiceMe {
   enabled: boolean; connected: boolean; status: VoiceAgentStatus; since: number | null; reason: string; call: VoiceCallView | null;
 }
 
+export interface Extension { userId: string; name: string; number: string; online: boolean }
+
 export interface VoiceBoard {
   enabled: boolean; connected: boolean;
   agents: { userId: string; name: string; status: VoiceAgentStatus; since: number | null; reason: string; callId: string | null; departmentIds: string[] }[];
@@ -116,3 +118,12 @@ export function templateVarCount(t: WaTemplate) {
 }
 
 export const WHATSAPP_WINDOW_MS = 24 * 3600_000;
+
+/** Ligação entre ramais (histórico; gravação por link assinado e temporário). */
+export interface InternalCallRow {
+  id: string;
+  status: 'ringing' | 'answered' | 'completed' | 'unanswered' | 'busy' | 'failed';
+  fromExt: string; toExt: string; fromUserId: string; toUserId: string; fromName: string; toName: string;
+  startedAt: string; answeredAt: string | null; endedAt: string | null; talkSeconds: number | null; hangupCause: string | null;
+  recording: { id: string; fileName: string; mimeType: string; size: number; url: string } | null;
+}

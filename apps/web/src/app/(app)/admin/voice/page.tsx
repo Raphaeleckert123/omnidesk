@@ -8,13 +8,14 @@ import type { Department, UserRow, VoiceMe } from '@/lib/types';
 
 interface IvrOption { digit: string; departmentId: string; priority?: number }
 interface VoiceChannel {
-  id: string; type: 'voice'; name: string; active: boolean; hasSipPassword: boolean; prompts: Record<string, string>;
+  id: string; type: 'voice'; name: string; publicKey: string; active: boolean; hasSipPassword: boolean; prompts: Record<string, string>;
   settings: {
     defaultDepartmentId?: string | null;
     trunk?: {
       host: string; port?: number; transport?: Transport; username?: string; register?: boolean; fromNumber?: string;
       srtp?: boolean; allowedIps?: string[]; maxCalls?: number;
     };
+    intercom?: boolean;
     voice?: {
       ivr?: IvrOption[]; ivrTimeoutSeconds?: number; record?: boolean; maxWaitSeconds?: number; overflowDepartmentId?: string | null;
       wrapUpSeconds?: number; ringSeconds?: number; prompts?: Record<string, string>; slaSeconds?: number; recordingRetentionDays?: number;
@@ -31,7 +32,7 @@ interface Outbound {
 }
 
 interface Form {
-  id?: string; name: string; active: boolean;
+  id?: string; name: string; active: boolean; intercom: boolean;
   host: string; port: string; transport: Transport; username: string; register: boolean; sipPassword: string; hasSipPassword: boolean;
   srtp: boolean; allowedIps: string; maxCalls: string;
   defaultDepartmentId: string; ivr: IvrOption[]; ivrTimeoutSeconds: string; record: boolean; maxWaitSeconds: string;
@@ -69,7 +70,7 @@ export default function VoiceAdminPage() {
     const v = c?.settings.voice;
     const o = v?.outbound;
     setForm({
-      id: c?.id, name: c?.name ?? 'Telefone', active: c?.active ?? true,
+      id: c?.id, name: c?.name ?? 'Telefone', active: c?.active ?? true, intercom: !!c?.settings.intercom,
       host: t?.host ?? '', port: t?.port ? String(t.port) : '', transport: t?.transport ?? 'udp', username: t?.username ?? '',
       register: t?.register ?? true, sipPassword: '', hasSipPassword: !!c?.hasSipPassword,
       srtp: !!t?.srtp, allowedIps: (t?.allowedIps ?? []).join(', '), maxCalls: t?.maxCalls ? String(t.maxCalls) : '',
@@ -92,12 +93,13 @@ export default function VoiceAdminPage() {
     setError('');
     const settings = {
       defaultDepartmentId: form.defaultDepartmentId || null,
-      trunk: {
+      intercom: form.intercom,
+      ...(form.intercom ? {} : { trunk: {
         host: form.host.trim(), transport: form.transport, register: form.register,
         ...(form.port ? { port: num(form.port, form.transport === 'tls' ? 5061 : 5060) } : {}), ...(form.username.trim() ? { username: form.username.trim() } : {}),
         srtp: form.transport === 'tls' && form.srtp, allowedIps: list(form.allowedIps),
         ...(form.maxCalls.trim() ? { maxCalls: num(form.maxCalls, 30) } : {}),
-      },
+      } }),
       voice: {
         ivr: form.ivr.filter((o) => o.departmentId).map((o) => ({ digit: o.digit, departmentId: o.departmentId, priority: o.priority ?? 0 })),
         ivrTimeoutSeconds: num(form.ivrTimeoutSeconds, 6), record: form.record, maxWaitSeconds: num(form.maxWaitSeconds, 600),
@@ -144,15 +146,20 @@ export default function VoiceAdminPage() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="font-medium">{c.name}</span>
-              <Badge color="blue">Telefone</Badge>
+              <Badge color="blue">{c.settings.intercom ? 'Interfone' : 'Telefone'}</Badge>
               {!c.active && <Badge color="red">Inativa</Badge>}
               {c.settings.voice?.record !== false && <Badge color="purple">Gravando</Badge>}
             </div>
             <Button variant="ghost" onClick={() => edit(c)}>Editar</Button>
           </div>
           <div className="grid gap-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600 md:grid-cols-2">
+            {c.settings.intercom ? (
+              <div className="md:col-span-2"><b>Página do interfone:</b>{' '}
+                <a className="text-brand-600 hover:underline" target="_blank" rel="noreferrer" href={`/interfone/${c.publicKey}`}>Abrir interfone ↗</a></div>
+            ) : (<>
             <div><b>Operadora:</b> {c.settings.trunk?.host ?? <span className="text-red-600">não configurada</span>}{c.settings.trunk?.port ? `:${c.settings.trunk.port}` : ''} ({c.settings.trunk?.transport ?? 'udp'})</div>
             <div><b>Usuário SIP:</b> {c.settings.trunk?.username || '—'} · <b>Senha:</b> {c.hasSipPassword ? 'configurada ✓' : 'não configurada'}</div>
+            </>)}
             <div><b>Setor padrão:</b> {deptName(c.settings.defaultDepartmentId)}</div>
             <div><b>Transbordo:</b> {c.settings.voice?.overflowDepartmentId ? `${deptName(c.settings.voice.overflowDepartmentId)} após ${c.settings.voice.maxWaitSeconds ?? 600}s` : `encerra após ${c.settings.voice?.maxWaitSeconds ?? 600}s`}</div>
             <div className="md:col-span-2"><b>URA:</b> {c.settings.voice?.ivr?.length
@@ -171,6 +178,11 @@ export default function VoiceAdminPage() {
           footer={<><Button variant="secondary" onClick={() => setForm(null)}>Cancelar</Button><Button onClick={save}>Salvar</Button></>}>
           <div className="max-h-[65vh] space-y-4 overflow-y-auto pr-1">
             <Field label="Nome"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.intercom} onChange={(e) => setForm({ ...form, intercom: e.target.checked })} />
+              Interfone: linha interna pelo navegador, sem operadora
+            </label>
+            {!form.intercom && (<>
             <div className="text-sm font-semibold text-slate-700">Operadora (tronco SIP)</div>
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2"><Field label="Servidor SIP" hint="Domínio ou IP informado pela operadora"><Input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="sip.operadora.com.br" /></Field></div>
@@ -201,6 +213,7 @@ export default function VoiceAdminPage() {
               </div>
               <Field label="Linhas (canais)" hint="Chamadas simultâneas contratadas"><Input value={form.maxCalls} onChange={(e) => setForm({ ...form, maxCalls: e.target.value })} placeholder="30" /></Field>
             </div>
+            </>)}
 
             <div className="text-sm font-semibold text-slate-700">URA (menu de teclas)</div>
             {form.ivr.map((o, i) => (

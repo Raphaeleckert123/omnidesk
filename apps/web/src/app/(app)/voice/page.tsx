@@ -8,7 +8,7 @@ import { useAuth } from '@/lib/auth';
 import { dateTime, duration } from '@/lib/format';
 import { requestOpenConversation } from '@/lib/phone';
 import { useSocketEvent } from '@/lib/socket';
-import { isSupervisor, VOICE_STATUS_LABEL, type VoiceBoard, type VoiceCallRow, type VoiceCallView } from '@/lib/types';
+import { isSupervisor, VOICE_STATUS_LABEL, type InternalCallRow, type VoiceBoard, type VoiceCallRow, type VoiceCallView } from '@/lib/types';
 
 const STATUS_COLOR: Record<string, 'gray' | 'green' | 'yellow' | 'blue' | 'red' | 'purple'> = {
   offline: 'gray', available: 'green', paused: 'yellow', ringing: 'blue', oncall: 'red', wrapup: 'purple',
@@ -27,6 +27,10 @@ function Stat({ label, value, tone }: { label: string; value: string | number; t
   );
 }
 
+const INTERNAL_LABEL: Record<string, string> = {
+  ringing: 'Tocando', answered: 'Em ligação', completed: 'Atendida', unanswered: 'Não atendida', busy: 'Ocupado', failed: 'Não completada',
+};
+
 const secondsSince = (ms: number | null) => (ms ? Math.max(0, Math.round((Date.now() - ms) / 1000)) : null);
 
 export default function VoicePage() {
@@ -34,10 +38,15 @@ export default function VoicePage() {
   const sup = isSupervisor(user?.role);
   const [board, setBoard] = useState<VoiceBoard | null>(null);
   const [history, setHistory] = useState<VoiceCallRow[]>([]);
+  const [internal, setInternal] = useState<InternalCallRow[]>([]);
+  const [playing, setPlaying] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [, tick] = useState(0);
 
-  const loadHistory = useCallback(() => { api.get<VoiceCallRow[]>('/voice/calls?limit=50').then(setHistory).catch(() => {}); }, []);
+  const loadHistory = useCallback(() => {
+    api.get<VoiceCallRow[]>('/voice/calls?limit=50').then(setHistory).catch(() => {});
+    api.get<InternalCallRow[]>('/voice/internal-calls?limit=50').then(setInternal).catch(() => {});
+  }, []);
   const loadBoard = useCallback(() => { if (sup) api.get<VoiceBoard>('/voice/board').then(setBoard).catch((e) => setError((e as Error).message)); }, [sup]);
 
   useEffect(() => {
@@ -48,6 +57,8 @@ export default function VoicePage() {
   }, [loadBoard, loadHistory]);
   useSocketEvent<VoiceBoard>('voice_board', useCallback((b) => setBoard(b), []));
   useSocketEvent('connect', loadBoard);
+  // Ligação interna terminou: a gravação chega logo depois.
+  useSocketEvent<{ status: string }>('voice_internal', useCallback((e) => { if (e.status === 'ended') setTimeout(loadHistory, 1500); }, [loadHistory]));
 
   async function agentState(userId: string, status: 'paused' | 'offline') {
     setError('');
@@ -169,6 +180,33 @@ export default function VoicePage() {
             ))}
           </tbody>
         </table>
+      </Card>
+
+      <Card className="p-5">
+        <h2 className="mb-1 font-semibold">{sup ? 'Ligações entre ramais' : 'Minhas ligações entre ramais'}</h2>
+        <p className="mb-3 text-xs text-slate-500">Ligações internas também passam pela central: ficam gravadas (cifradas) e registradas aqui.</p>
+        {internal.length === 0 && <p className="text-sm text-slate-500">Nenhuma ligação interna ainda.</p>}
+        {internal.length > 0 && (
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-slate-500"><tr><th className="pb-2">Quando</th><th>De</th><th>Para</th><th>Situação</th><th>Conversa</th><th className="text-right">Gravação</th></tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              {internal.map((c) => (
+                <tr key={c.id} className="align-middle">
+                  <td className="py-2">{dateTime(c.startedAt)}</td>
+                  <td>{c.fromName} <span className="text-xs text-slate-500">({c.fromExt})</span></td>
+                  <td>{c.toName} <span className="text-xs text-slate-500">({c.toExt})</span></td>
+                  <td>{INTERNAL_LABEL[c.status] ?? c.status}</td>
+                  <td>{duration(c.talkSeconds)}</td>
+                  <td className="py-1 text-right">
+                    {c.recording && playing === c.id && <audio src={c.recording.url} controls autoPlay className="ml-auto h-8 w-60" />}
+                    {c.recording && playing !== c.id && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => setPlaying(c.id)}>▶ Ouvir</Button>}
+                    {!c.recording && <span className="text-xs text-slate-400">—</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </Card>
     </div>
   );

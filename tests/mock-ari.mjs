@@ -22,7 +22,7 @@ export function startMockAri({ port = 4020, password }) {
     channels: new Map(), bridges: new Map(), playbacks: new Map(), recordings: new Map(), stored: new Map(),
     agents: new Map(), // endpoint -> { registered, mode, delayMs, talkMs }
     originates: [], dials: [], customer: {}, reloads: 0, plays: [], answered: new Set(), mutes: [], mohs: [], rings: 0, unauthorized: 0,
-    playMs: 30, longPlayMs: 60_000, seq: 0,
+    playMs: 30, longPlayMs: 60_000, seq: 0, modules: [], variables: [],
   };
   const emit = (e) => {
     const msg = JSON.stringify({ application: 'omnidesk', timestamp: new Date().toISOString(), ...e });
@@ -136,6 +136,15 @@ export function startMockAri({ port = 4020, password }) {
         emit({ type: 'StasisStart', args: ['in'], channel: chanJson(c) });
         return send(200, { chan: id });
       }
+      if (p === '/control/dial-extension') {
+        // Ramal (a_...) discou um número interno: o plano de discagem manda para a central (Stasis int,<número>).
+        const id = `${Date.now() / 1000}.${++st.seq}`;
+        const c = { id, name: `PJSIP/${b.endpoint}-${st.seq.toString(16).padStart(8, '0')}`, state: 'Ring', kind: 'a', endpoint: b.endpoint,
+          caller: { name: '', number: '' }, dialplan: { context: 'omnidesk-ramais', exten: b.exten, priority: 1 }, inStasis: true };
+        st.channels.set(id, c);
+        emit({ type: 'StasisStart', args: ['int', b.exten], channel: chanJson(c) });
+        return send(200, { chan: id });
+      }
       if (p === '/control/dtmf') { const c = st.channels.get(b.chan); if (c) emit({ type: 'ChannelDtmfReceived', digit: b.digit, channel: chanJson(c) }); return send(200, {}); }
       if (p === '/control/hangup') return send(200, { ok: destroy(b.chan, 16, 'Normal Clearing') });
       if (p === '/control/hangup-h') {
@@ -151,7 +160,7 @@ export function startMockAri({ port = 4020, password }) {
           channels: [...st.channels.values()].map((c) => ({ id: c.id, kind: c.kind, endpoint: c.endpoint, bridge: c.bridge ?? null, state: c.state })),
           bridges: [...st.bridges.entries()].map(([id, br]) => ({ id, channels: [...br.channels], recording: br.recording ?? null })),
           originates: st.originates, dials: st.dials, reloads: st.reloads, plays: st.plays, stored: [...st.stored.keys()], recordings: [...st.recordings.keys()],
-          mutes: st.mutes, mohs: st.mohs, rings: st.rings, unauthorized: st.unauthorized, sockets: sockets.size,
+          mutes: st.mutes, mohs: st.mohs, variables: st.variables, rings: st.rings, unauthorized: st.unauthorized, sockets: sockets.size,
         });
       }
       return send(404, {});
@@ -166,6 +175,9 @@ export function startMockAri({ port = 4020, password }) {
     const [res0, id, sub, sub2] = parts;
 
     if (res0 === 'asterisk' && id === 'modules' && m === 'PUT') { st.reloads++; return send(204); }
+    if (res0 === 'asterisk' && id === 'modules' && m === 'GET' && sub) {
+      return st.modules.includes(sub) ? send(200, { name: sub, status: 'Running', use_count: 0, description: sub, support_level: 'core' }) : send(404, { message: 'Module could not be found in running modules' });
+    }
     if (res0 === 'endpoints' && id === 'PJSIP' && m === 'GET') {
       return send(200, { technology: 'PJSIP', resource: sub, state: st.agents.get(sub)?.registered ? 'online' : 'offline', channel_ids: [] });
     }
@@ -182,6 +194,7 @@ export function startMockAri({ port = 4020, password }) {
       if (sub === 'answer' && m === 'POST') { c.state = 'Up'; st.answered.add(id); return send(204); }
       if (sub === 'ring') { if (m === 'POST') st.rings++; return send(204); }
       if (sub === 'mute') { st.mutes.push({ chan: id, on: m === 'POST', direction: q.get('direction') }); return send(204); }
+      if (sub === 'variable' && m === 'POST') { st.variables.push({ chan: id, variable: q.get('variable'), value: q.get('value') }); return send(204); }
       if (sub === 'moh') { st.mohs.push({ chan: id, on: m === 'POST' }); return send(204); }
       if (sub === 'play' && m === 'POST') {
         const pid = sub2 ?? randomUUID();

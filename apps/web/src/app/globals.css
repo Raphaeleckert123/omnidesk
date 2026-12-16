@@ -1,12 +1,204 @@
 @import "tailwindcss";
 
+/* Modo escuro pela classe .dark no <html> (escolha salva no navegador; ver src/lib/theme.tsx). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
-  --color-brand-50: #eef2ff;
-  --color-brand-100: #e0e7ff;
-  --color-brand-500: #6366f1;
-  --color-brand-600: #4f46e5;
-  --color-brand-700: #4338ca;
+  /* Azul da marca */
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #bfdbfe;
+  --color-brand-300: #93c5fd;
+  --color-brand-400: #60a5fa;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-brand-700: #1d4ed8;
+  --color-brand-800: #1e40af;
+  --color-brand-900: #1e3a8a;
+  /* Texto sobre fundo de cor (botões, balões): sempre branco, nos dois temas */
+  --color-on-brand: #ffffff;
+  --animate-fade-up: fade-up 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-pop-in: pop-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 html, body { height: 100%; }
 body { @apply bg-slate-100 text-slate-900 antialiased; }
+html { color-scheme: light; }
+/* Troca de tema suave (só cores; nada de mexer em layout) */
+html.theme-ready body, html.theme-ready body * {
+  transition: background-color 0.25s ease, border-color 0.25s ease, color 0.15s ease;
+}
+
+/* =============================================================================================
+   Modo escuro: em vez de escrever dark: em cada tela, redefine a paleta. Os cinzas viram azul-noite
+   (fundo escuro, texto claro) e os tons claros de alerta (amarelo, verde, vermelho...) viram tons
+   escuros translúcidos, com texto claro. Os tons fortes (500/600) continuam iguais.
+   ============================================================================================= */
+html.dark {
+  color-scheme: dark;
+  --dk-surface: #0f1a2e;
+  --color-white: var(--dk-surface);
+  --color-slate-50: #132038;
+  --color-slate-100: #0a1324;   /* fundo da página */
+  --color-slate-200: #22314d;   /* bordas */
+  --color-slate-300: #2e3f5f;   /* bordas de campos */
+  --color-slate-400: #6b7d9c;
+  --color-slate-500: #8b9ab3;
+  --color-slate-600: #a7b3c8;
+  --color-slate-700: #c5cedd;
+  --color-slate-800: #dde4ef;
+  --color-slate-900: #eef2f8;
+
+  --color-brand-50: color-mix(in oklab, #3b82f6 16%, var(--dk-surface));
+  --color-brand-100: color-mix(in oklab, #3b82f6 28%, var(--dk-surface));
+  --color-brand-200: color-mix(in oklab, #3b82f6 40%, var(--dk-surface));
+  --color-brand-700: #7cb4ff;
+  --color-brand-800: #a9ccff;
+
+  --color-amber-50: color-mix(in oklab, #f59e0b 12%, var(--dk-surface));
+  --color-amber-100: color-mix(in oklab, #f59e0b 20%, var(--dk-surface));
+  --color-amber-200: color-mix(in oklab, #f59e0b 32%, var(--dk-surface));
+  --color-amber-300: color-mix(in oklab, #f59e0b 45%, var(--dk-surface));
+  --color-amber-700: #fcd34d;
+  --color-amber-800: #fde68a;
+  --color-amber-900: #fef3c7;
+  --color-amber-950: #fffbeb;
+
+  --color-emerald-50: color-mix(in oklab, #10b981 12%, var(--dk-surface));
+  --color-emerald-100: color-mix(in oklab, #10b981 22%, var(--dk-surface));
+  --color-emerald-700: #6ee7b7;
+  --color-emerald-800: #a7f3d0;
+  --color-emerald-900: #d1fae5;
+  --color-emerald-950: #ecfdf5;
+
+  --color-red-50: color-mix(in oklab, #ef4444 12%, var(--dk-surface));
+  --color-red-100: color-mix(in oklab, #ef4444 22%, var(--dk-surface));
+  --color-red-200: color-mix(in oklab, #ef4444 34%, var(--dk-surface));
+  --color-red-300: #fca5a5;
+  --color-red-700: #fca5a5;
+  --color-red-800: #fecaca;
+  --color-red-900: #fee2e2;
+
+  --color-sky-50: color-mix(in oklab, #0ea5e9 12%, var(--dk-surface));
+  --color-sky-100: color-mix(in oklab, #0ea5e9 22%, var(--dk-surface));
+  --color-sky-800: #bae6fd;
+  --color-sky-900: #e0f2fe;
+
+  --color-violet-100: color-mix(in oklab, #8b5cf6 22%, var(--dk-surface));
+  --color-violet-800: #ddd6fe;
+  --color-violet-950: #f5f3ff;
+}
+html.dark ::placeholder { color: #5f7090; }
+html.dark ::-webkit-scrollbar { width: 10px; height: 10px; }
+html.dark ::-webkit-scrollbar-thumb { background: #2a3a58; border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+html.dark ::-webkit-scrollbar-track { background: transparent; }
+
+/* =============================================================================================
+   Efeito de cor percorrendo o espectro (RGB). Fica nos detalhes de destaque (logo, faixa do topo,
+   fundo do login). Desliga com a opção "Animação de cores" ou com "reduzir movimento" do sistema.
+   ============================================================================================= */
+@property --hue {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 220;
+}
+@keyframes hue-cycle {
+  from { --hue: 220; }
+  to { --hue: 580; }
+}
+.rgb-flow {
+  --c1: oklch(0.62 0.2 var(--hue));
+  --c2: oklch(0.6 0.21 calc(var(--hue) + 45));
+  --c3: oklch(0.66 0.17 calc(var(--hue) - 40));
+  background-image: linear-gradient(120deg, var(--c1), var(--c2) 55%, var(--c3));
+  animation: hue-cycle 28s linear infinite;
+}
+.rgb-text {
+  background-image: linear-gradient(90deg, oklch(0.6 0.2 var(--hue)), oklch(0.62 0.2 calc(var(--hue) + 60)));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: hue-cycle 28s linear infinite;
+}
+/* Faixa fina no topo do painel */
+.rgb-line {
+  height: 2px;
+  background-image: linear-gradient(90deg, oklch(0.62 0.2 var(--hue)), oklch(0.65 0.2 calc(var(--hue) + 90)), oklch(0.62 0.2 calc(var(--hue) + 180)), oklch(0.62 0.2 var(--hue)));
+  background-size: 200% 100%;
+  animation: hue-cycle 28s linear infinite, slide-x 8s linear infinite;
+}
+@keyframes slide-x { to { background-position: -200% 0; } }
+
+/* Sem animação de cores: fica no azul da marca */
+html.no-rgb .rgb-flow, html.no-rgb .rgb-text, html.no-rgb .rgb-line, html.no-rgb .login-aurora { animation: none; --hue: 225; }
+
+/* ---------------- Tela de login ---------------- */
+.login-aurora {
+  position: absolute;
+  inset: -20%;
+  filter: blur(70px);
+  opacity: 0.55;
+  animation: hue-cycle 40s linear infinite;
+  pointer-events: none;
+}
+html.dark .login-aurora { opacity: 0.4; }
+.login-aurora > span {
+  position: absolute;
+  width: 42vmax;
+  height: 42vmax;
+  border-radius: 9999px;
+  animation: drift 22s ease-in-out infinite alternate;
+}
+.login-aurora > span:nth-child(1) { left: 5%; top: 10%; background: oklch(0.7 0.16 var(--hue)); }
+.login-aurora > span:nth-child(2) { right: 0%; top: 30%; background: oklch(0.68 0.17 calc(var(--hue) + 70)); animation-duration: 27s; animation-delay: -6s; }
+.login-aurora > span:nth-child(3) { left: 30%; bottom: -5%; background: oklch(0.72 0.14 calc(var(--hue) - 60)); animation-duration: 31s; animation-delay: -12s; }
+@keyframes drift {
+  0% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(6vmax, -4vmax) scale(1.08); }
+  100% { transform: translate(-5vmax, 5vmax) scale(0.95); }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes float-y {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+.animate-float { animation: float-y 5s ease-in-out infinite; }
+/* Borda do cartão do login com brilho de cor que gira devagar */
+.glow-border { position: relative; }
+.glow-border::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(140deg, oklch(0.65 0.2 var(--hue) / 0.7), transparent 40%, transparent 60%, oklch(0.65 0.2 calc(var(--hue) + 90) / 0.7));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: hue-cycle 28s linear infinite;
+  pointer-events: none;
+}
+/* Brilho que passa pelo botão ao passar o mouse */
+.shine { position: relative; overflow: hidden; }
+.shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-120%);
+  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.28) 50%, transparent 70%);
+  transition: transform 0.7s ease;
+  pointer-events: none;
+}
+.shine:hover::after { transform: translateX(120%); }
+
+@media (prefers-reduced-motion: reduce) {
+  .rgb-flow, .rgb-text, .rgb-line, .login-aurora, .login-aurora > span, .glow-border::before, .animate-float { animation: none !important; }
+  .animate-fade-up, .animate-pop-in { animation: none !important; }
+}

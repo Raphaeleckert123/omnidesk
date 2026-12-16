@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { IconBell, IconBellOff } from '@/components/icons';
 import { cx } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -16,7 +17,7 @@ type ConvEvent = Partial<ConversationView> & { id: string; status: ConversationV
  *  - atendimentos comigo: o cliente manda mensagem numa conversa sua, ou uma conversa é atribuída a você
  * Também mostra os botões para ligar e desligar cada som (a escolha fica salva neste navegador).
  */
-export function SoundAlerts() {
+export function SoundAlerts({ compact = false }: { compact?: boolean }) {
   const { user } = useAuth();
   const [prefs, setPrefs] = useState<SoundPrefs>({ queue: true, message: true });
   const prefsRef = useRef(prefs);
@@ -80,19 +81,19 @@ export function SoundAlerts() {
   }
 
   return (
-    <div className="flex gap-1">
-      <SoundToggle on={prefs.queue} onClick={() => toggle('queue')} label="Fila" title="Som quando entra conversa na fila" />
-      <SoundToggle on={prefs.message} onClick={() => toggle('message')} label="Meus" title="Som para mensagens nos seus atendimentos e conversas atribuídas a você" />
+    <div className={cx('flex gap-1', compact && 'flex-col')}>
+      <SoundToggle compact={compact} on={prefs.queue} onClick={() => toggle('queue')} label="Fila" title="Som quando entra conversa na fila" />
+      <SoundToggle compact={compact} on={prefs.message} onClick={() => toggle('message')} label="Meus" title="Som para mensagens nos seus atendimentos e conversas atribuídas a você" />
     </div>
   );
 }
 
-function SoundToggle({ on, onClick, label, title }: { on: boolean; onClick(): void; label: string; title: string }) {
+function SoundToggle({ on, onClick, label, title, compact }: { on: boolean; onClick(): void; label: string; title: string; compact?: boolean }) {
   return (
     <button onClick={onClick} title={`${title}: ${on ? 'ligado' : 'desligado'}`} aria-pressed={on}
-      className={cx('flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium',
-        on ? 'bg-brand-50 text-brand-700' : 'bg-slate-100 text-slate-400 line-through')}>
-      <span aria-hidden>{on ? '🔔' : '🔕'}</span>{label}
+      className={cx('flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition',
+        on ? 'bg-brand-50 text-brand-700' : 'bg-slate-100 text-slate-400', !on && !compact && 'line-through')}>
+      {on ? <IconBell size={14} /> : <IconBellOff size={14} />}{compact ? <span className="sr-only">{label}</span> : label}
     </button>
   );
 }

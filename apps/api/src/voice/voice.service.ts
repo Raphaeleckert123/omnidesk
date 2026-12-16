@@ -14,9 +14,10 @@ import type { CallStatus } from '../entities/voice-call.entity.js';
 import type { VoiceSettings } from '../entities/channel.entity.js';
 import { MediaService } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
+import { InternalCallsService } from './internal-calls.service.js';
 import { AcdStore, queueScore, type AgentState, type AgentVoiceStatus, type LiveCall } from './acd.store.js';
 import { AriClient, AriError, type AriChannel, type AriEvent } from './ari.client.js';
-import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredentials, channelIdFromEndpoint, trunkEndpoint } from './asterisk-config.service.js';
+import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredentials, channelIdFromEndpoint, intercomEndpoint, intercomSipPassword, trunkEndpoint } from './asterisk-config.service.js';
 import { checkAllowed, dialString, failureText, NumberError, numberVariants, outboundRules, parseNumber } from './outbound.js';
 import type { PromptName } from './prompts.js';
 
@@ -53,6 +54,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     private readonly realtime: RealtimeService,
     private readonly media: MediaService,
     private readonly audit: AuditService,
+    private readonly internal: InternalCallsService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
@@ -145,12 +147,24 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     return next;
   }
 
+  /**
+   * Buffer de variação (jitter buffer) adaptativo no áudio que chega de cada lado da chamada: absorve atrasos
+   * irregulares da internet ou da operadora, que viram picotes e falas "robóticas". Ajusta sozinho o atraso
+   * (normalmente 40 a 200 ms). Sem o módulo, a chamada segue normal.
+   */
+  private async smoothAudio(node: number, chanId: string) {
+    await this.ari.quiet(node, 'POST', `/channels/${chanId}/variable`, { variable: 'JITTERBUFFER(adaptive)', value: 'default' });
+  }
+
   async onEvent(e: AriEvent) {
     const chan = e.channel;
     switch (e.type) {
       case 'StasisStart': {
         if (!chan) return;
+        if (['in', 'out', 'outc', 'agent'].includes(e.args?.[0] ?? '') && chan.dialplan?.exten !== 'h') void this.smoothAudio(e.node, chan.id);
         // "h" = extensão de fim de chamada do Asterisk: nunca é uma chamada nova.
+        if (e.args?.[0] === 'int' && e.args[1] && chan.dialplan?.exten !== 'h') return this.run(chan.id, () => this.internal.start(e.node, chan, e.args![1]!));
+        if (e.args?.[0] === 'intb' && e.args[1]) return this.run(`i:${e.args[1]}`, () => this.internal.answered(chan.id, e.args![1]!));
         if (e.args?.[0] === 'in' && chan.dialplan?.exten !== 'h') return this.run(chan.id, () => this.inbound(e.node, chan));
         if ((e.args?.[0] === 'out' || e.args?.[0] === 'outc') && e.args[1]) {
           const call = await this.store.getCall(e.args[1]);
@@ -177,6 +191,8 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       case 'ChannelDestroyed':
       case 'StasisEnd': {
         if (!chan) return;
+        const internalId = await this.internal.byChannel(chan.id);
+        if (internalId) return this.run(`i:${internalId}`, () => this.internal.channelGone(internalId, e.cause ?? 0));
         const ref = await this.store.byChannel(chan.id);
         if (!ref) return;
         const call = await this.store.getCall(ref.callId);
@@ -193,6 +209,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       }
       case 'RecordingFinished': {
         const name = e.recording?.name;
+        if (name?.startsWith('omni_i_')) { void this.internal.saveRecording(e.node, name); return; }
         if (name?.startsWith('omni_')) void this.saveRecording(e.node, name, e.recording?.duration ?? 0);
         return;
       }
@@ -227,6 +244,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         });
       }
     }
+    await this.internal.reconcile(node, exists);
   }
 
   // ---------------- Chamada recebida ----------------
@@ -241,7 +259,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       return;
     }
     const tenantId = channel.tenantId;
-    const maxCalls = channel.settings?.trunk?.maxCalls;
+    const maxCalls = channel.settings?.intercom ? 1 : channel.settings?.trunk?.maxCalls;
     if (maxCalls && (await this.activeOnChannel(tenantId, channel.id)) >= maxCalls) {
       // Limite do tronco: protege contra inundação de chamadas e mantém a central dentro do que ela aguenta.
       this.logger.warn(`Canal ${channel.name}: ${maxCalls} chamadas simultâneas (limite); chamada recusada`);
@@ -743,6 +761,28 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       displayName: u.name,
       iceServers: config.voice.iceServers,
     };
+  }
+
+  /** Dados para a página pública do interfone. A credencial só serve para chamar a fila deste canal. */
+  async intercom(key: string) {
+    const ch = await this.channels.findOneBy({ publicKey: key, type: 'voice', active: true });
+    if (!ch?.settings?.intercom || !this.ari.enabled || config.voice.sipProxy) throw new NotFoundException('Interfone não encontrado');
+    const endpoint = intercomEndpoint(ch.id);
+    if (!this.asteriskConfig.hasEndpoint(endpoint)) await this.asteriskConfig.sync();
+    return {
+      name: ch.name, wsUrl: config.voice.sipWsUrl, domain: config.voice.sipDomain, username: endpoint,
+      password: intercomSipPassword(ch.id, ch.publicKey), iceServers: config.voice.iceServers,
+    };
+  }
+
+  /** Lista de ramais da empresa (quem é quem e quem está com o telefone ligado). */
+  async extensions(user: AuthUser) {
+    if (!this.ari.enabled || config.voice.sipProxy) return [];
+    const numbers = await this.asteriskConfig.extensions(user.tenantId);
+    const users = await this.users.find({ where: { tenantId: user.tenantId, active: true }, order: { createdAt: 'ASC' } });
+    return Promise.all(users.map(async (u) => ({
+      userId: u.id, name: u.name, number: numbers.get(u.id) ?? '', online: await this.endpointOnline(u.id).catch(() => false),
+    })));
   }
 
   async myState(user: AuthUser) {

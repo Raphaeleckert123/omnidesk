@@ -42,14 +42,16 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-full items-center justify-center p-4">
-      <div className="w-full max-w-sm">
-        <div className="mb-8 text-center">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-brand-600 text-xl font-bold text-white">O</div>
-          <h1 className="text-2xl font-semibold">OmniDesk</h1>
+    <main className="relative flex min-h-full items-center justify-center overflow-hidden p-4">
+      <div className="login-aurora" aria-hidden><span /><span /><span /></div>
+      <div className="relative w-full max-w-sm">
+        <div className="mb-8 animate-fade-up text-center">
+          <div className="rgb-flow animate-float mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl text-xl font-bold text-on-brand shadow-lg shadow-brand-600/30">O</div>
+          <h1 className="text-2xl font-semibold">Omni<span className="rgb-text">Desk</span></h1>
           <p className="text-sm text-slate-500">Central de atendimento</p>
         </div>
-        <form onSubmit={submit} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+        <form onSubmit={submit} style={{ animationDelay: '90ms' }}
+          className="glow-border animate-fade-up space-y-4 rounded-2xl border border-slate-200 bg-white/85 p-6 shadow-xl shadow-slate-900/5 backdrop-blur">
           {!mfaToken ? (
             <>
               <Field label="E-mail">
@@ -66,11 +68,11 @@ export default function LoginPage() {
             </Field>
           )}
           <ErrorText>{error}</ErrorText>
-          <Button type="submit" className="w-full" disabled={busy}>{busy ? 'Entrando...' : mfaToken ? 'Verificar' : 'Entrar'}</Button>
+          <Button type="submit" className="shine w-full" disabled={busy}>{busy ? 'Entrando...' : mfaToken ? 'Verificar' : 'Entrar'}</Button>
           {mfaToken && <Button type="button" variant="ghost" className="w-full" onClick={() => { setMfaToken(null); setCode(''); }}>Voltar</Button>}
         </form>
         {allowSignup && !mfaToken && (
-          <p className="mt-4 text-center text-sm text-slate-500">
+          <p className="mt-4 animate-fade-up text-center text-sm text-slate-500" style={{ animationDelay: '180ms' }}>
             Nova empresa? <Link href="/signup" className="font-medium text-brand-600 hover:underline">Criar conta</Link>
           </p>
         )}

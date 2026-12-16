@@ -19,6 +19,8 @@ export interface ChannelSettings {
   color?: string;
   /** Voz: tronco SIP da operadora (a senha fica em `secrets`). */
   trunk?: TrunkSettings;
+  /** Voz: linha interna do tipo interfone (página /interfone no navegador), sem operadora. */
+  intercom?: boolean;
   /** Voz: URA, fila, gravação e tempos. */
   voice?: VoiceSettings;
 }

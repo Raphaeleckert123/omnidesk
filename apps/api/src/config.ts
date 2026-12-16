@@ -51,6 +51,8 @@ export const config = {
   port: Number(process.env.PORT ?? 3001),
   corsOrigins: (process.env.CORS_ORIGINS ?? 'http://localhost:3000').split(',').map((s) => s.trim()).filter(Boolean),
   publicApiUrl: process.env.PUBLIC_API_URL ?? 'http://localhost:3001',
+  /** Chave do canal de webchat aberto pelo endereço curto /chat. Vazio = desligado. */
+  chatPageChannel: process.env.CHAT_PAGE_CHANNEL?.trim() || null,
   databaseUrl: required('DATABASE_URL'),
   redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
   dbSync: process.env.DB_SYNC === 'true',
@@ -103,6 +105,8 @@ export const config = {
      * Redes internas que podem falar SIP com o Asterisk além das operadoras: o Caddy (WebSocket dos ramais) e a
      * própria máquina. Todo o resto é recusado pela ACL do PJSIP.
      */
+    /** Grava as ligações entre ramais (padrão: sim). VOIP_RECORD_INTERNAL=false desliga. */
+    recordInternal: process.env.VOIP_RECORD_INTERNAL !== 'false',
     trustedNets: (process.env.VOIP_SIP_TRUSTED_NETS || '127.0.0.0/8,172.16.0.0/12').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean),
     /** Servidores STUN/TURN para o navegador (JSON). Na rede local/VPN normalmente não precisa. */
     iceServers: (() => { try { return JSON.parse(process.env.VOIP_ICE_SERVERS || '[]'); } catch { return []; } })() as unknown[],

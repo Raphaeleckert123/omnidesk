@@ -29,7 +29,7 @@ function BlockNodeImpl({ type, data, selected }: NodeProps) {
   return (
     <div className={`w-64 rounded-xl border bg-white text-left shadow-sm ${selected ? 'ring-2 ring-brand-500' : ''}`} style={{ borderColor: meta.color }}>
       {t !== 'start' && <Handle type="target" position={Position.Left} className="!h-3 !w-3 !border-2 !border-white" style={{ background: meta.color }} />}
-      <div className="flex items-center gap-2 rounded-t-xl px-3 py-1.5 text-xs font-semibold text-white" style={{ background: meta.color }}>
+      <div className="flex items-center gap-2 rounded-t-xl px-3 py-1.5 text-xs font-semibold text-on-brand" style={{ background: meta.color }}>
         <span>{meta.label}</span>
         {data.title ? <span className="truncate font-normal opacity-80">· {String(data.title)}</span> : null}
       </div>

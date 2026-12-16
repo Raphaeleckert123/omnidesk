@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select, Textarea } from '@/components/ui';
 import { api } from '@/lib/api';
+import { apiOrigin } from '@/lib/origin';
 import type { Department } from '@/lib/types';
 
 interface Channel {
@@ -80,11 +81,13 @@ export default function ChannelsPage() {
             {c.embedSnippet && (
               <div className="space-y-2">
                 <p className="text-xs text-slate-500">Cole este código antes de &lt;/body&gt; no site:</p>
-                <pre className="overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">{c.embedSnippet}</pre>
+                <pre className="overflow-x-auto rounded-lg bg-[#0b1220] p-3 text-xs text-[#e5ecf6]">{c.embedSnippet}</pre>
                 <div className="flex gap-2">
                   <Button variant="secondary" onClick={() => navigator.clipboard.writeText(c.embedSnippet!)}>Copiar código</Button>
                   <a className="inline-flex items-center rounded-lg px-3 text-sm text-brand-600 hover:underline" target="_blank" rel="noreferrer"
-                    href={`${process.env.NEXT_PUBLIC_WS_URL ?? 'http://localhost:3001'}/demo.html?channel=${c.publicKey}`}>Abrir página de teste ↗</a>
+                    href={`${apiOrigin()}/demo.html?channel=${c.publicKey}`}>Abrir página de teste ↗</a>
+                  <a className="inline-flex items-center rounded-lg px-3 text-sm text-brand-600 hover:underline" target="_blank" rel="noreferrer"
+                    href={`${apiOrigin()}/chat.html?channel=${c.publicKey}`}>Abrir chat em tela cheia ↗</a>
                 </div>
               </div>
             )}

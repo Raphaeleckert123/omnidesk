@@ -43,8 +43,9 @@ import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
 import { AcdStore } from './voice/acd.store.js';
 import { AriClient } from './voice/ari.client.js';
 import { AsteriskConfigService } from './voice/asterisk-config.service.js';
-import { VoiceController } from './voice/voice.controller.js';
+import { IntercomController, VoiceController } from './voice/voice.controller.js';
 import { VoiceService } from './voice/voice.service.js';
+import { InternalCallsService } from './voice/internal-calls.service.js';
 
 @Module({
   imports: [
@@ -56,7 +57,7 @@ import { VoiceService } from './voice/voice.service.js';
   controllers: [
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, DashboardController, AuditController, WebchatController, WhatsAppController,
-    FlowsController, SettingsController, MediaController, AiController, VoiceController, BackupsController,
+    FlowsController, SettingsController, MediaController, AiController, VoiceController, IntercomController, BackupsController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ClientThrottlerGuard },
@@ -65,7 +66,7 @@ import { VoiceService } from './voice/voice.service.js';
     RedisService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, AiService, KnowledgeService, BackupsService,
-    AriClient, AcdStore, AsteriskConfigService, VoiceService,
+    AriClient, AcdStore, AsteriskConfigService, VoiceService, InternalCallsService,
   ],
 })
 export class AppModule {}

@@ -9,11 +9,12 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
-import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
+import { ClientIp, CurrentUser, Public, Roles } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
 import { Channel, DepartmentMember } from '../entities/index.js';
 import { assertTelephonyWav, isPromptName, MAX_PROMPT_BYTES, PROMPTS } from './prompts.js';
+import { InternalCallsService } from './internal-calls.service.js';
 import { VoiceService } from './voice.service.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -47,12 +48,26 @@ class SkillDto {
   @IsInt() @Min(1) @Max(10) skill: number;
 }
 
+/** Interfone no navegador (página /interfone/CHAVE do painel): quem toca não tem login, como no webchat. */
+@Public()
+@Controller('public/interfone')
+export class IntercomController {
+  constructor(private readonly voice: VoiceService) {}
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Get(':key')
+  get(@Param('key') key: string) {
+    return this.voice.intercom(key);
+  }
+}
+
 /** PABX virtual: telefone do atendente, controle da chamada, painel ao vivo e áudios da URA. */
 @Controller('voice')
 @Roles('admin', 'supervisor', 'agent')
 export class VoiceController {
   constructor(
     private readonly voice: VoiceService,
+    private readonly internal: InternalCallsService,
     private readonly audit: AuditService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(DepartmentMember) private readonly members: Repository<DepartmentMember>,
@@ -62,6 +77,11 @@ export class VoiceController {
   @Get('softphone')
   softphone(@CurrentUser() user: AuthUser) {
     return this.voice.softphone(user);
+  }
+
+  @Get('extensions')
+  extensions(@CurrentUser() user: AuthUser) {
+    return this.voice.extensions(user);
   }
 
   @Get('me')
@@ -117,6 +137,12 @@ export class VoiceController {
   @Get('calls')
   calls(@CurrentUser() user: AuthUser, @Query('limit') limit?: string) {
     return this.voice.history(user, Number(limit) || 100);
+  }
+
+  /** Ligações entre ramais, com gravação (supervisor vê todas; atendente, as suas). */
+  @Get('internal-calls')
+  internalCalls(@CurrentUser() user: AuthUser, @Query('limit') limit?: string) {
+    return this.internal.history(user, Number(limit) || 100);
   }
 
   /** Painel ao vivo: atendentes, filas, chamadas em curso e indicadores do dia. */
