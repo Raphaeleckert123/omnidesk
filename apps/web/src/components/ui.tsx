@@ -6,9 +6,9 @@ const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).jo
 
 type Variant = 'primary' | 'secondary' | 'danger' | 'ghost';
 const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-brand-600 text-white hover:bg-brand-700 disabled:bg-brand-600/50',
+  primary: 'bg-brand-600 text-on-brand shadow-sm shadow-brand-600/25 hover:bg-brand-500 active:scale-[0.98] disabled:bg-brand-600/50 disabled:shadow-none',
   secondary: 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 disabled:opacity-50',
-  danger: 'bg-red-600 text-white hover:bg-red-700 disabled:bg-red-600/50',
+  danger: 'bg-red-600 text-on-brand hover:bg-red-500 active:scale-[0.98] disabled:bg-red-600/50',
   ghost: 'text-slate-600 hover:bg-slate-100 disabled:opacity-50',
 };
 
@@ -63,8 +63,8 @@ export function Modal({ open, title, onClose, children, footer }: { open: boolea
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onMouseDown={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-lg rounded-xl bg-white shadow-xl" onMouseDown={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]" onMouseDown={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-lg animate-pop-in rounded-xl border border-slate-200 bg-white shadow-xl" onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
           <h2 className="text-base font-semibold">{title}</h2>
           <button onClick={onClose} className="text-2xl leading-none text-slate-400 hover:text-slate-600" aria-label="Fechar">&times;</button>

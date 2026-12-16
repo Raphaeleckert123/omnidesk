@@ -80,7 +80,7 @@ export default function ChannelsPage() {
             {c.embedSnippet && (
               <div className="space-y-2">
                 <p className="text-xs text-slate-500">Cole este código antes de &lt;/body&gt; no site:</p>
-                <pre className="overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">{c.embedSnippet}</pre>
+                <pre className="overflow-x-auto rounded-lg bg-[#0b1220] p-3 text-xs text-[#e5ecf6]">{c.embedSnippet}</pre>
                 <div className="flex gap-2">
                   <Button variant="secondary" onClick={() => navigator.clipboard.writeText(c.embedSnippet!)}>Copiar código</Button>
                   <a className="inline-flex items-center rounded-lg px-3 text-sm text-brand-600 hover:underline" target="_blank" rel="noreferrer"

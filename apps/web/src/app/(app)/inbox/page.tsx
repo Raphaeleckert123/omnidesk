@@ -271,7 +271,7 @@ function Bubble({ m }: { m: Message }) {
       <div className={cx(
         'max-w-[70%] rounded-2xl px-3.5 py-2 text-sm shadow-sm',
         fromContact && 'rounded-bl-sm bg-white text-slate-900',
-        !fromContact && !note && m.senderType === 'agent' && 'rounded-br-sm bg-brand-600 text-white',
+        !fromContact && !note && m.senderType === 'agent' && 'rounded-br-sm bg-brand-600 text-on-brand',
         m.senderType === 'bot' && 'rounded-br-sm bg-violet-100 text-violet-950',
         note && 'rounded-br-sm border border-amber-300 bg-amber-50 text-amber-950',
       )}>
@@ -469,7 +469,7 @@ function Attachment({ media, type, light }: { media: NonNullable<Message['media'
   if (type === 'video') return <video controls src={media.url} className="mb-1 max-h-64 max-w-full rounded-lg" />;
   return (
     <a href={media.url} target="_blank" rel="noreferrer"
-      className={cx('mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-sm', light ? 'bg-white/15 hover:bg-white/25' : 'bg-slate-100 hover:bg-slate-200')}>
+      className={cx('mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-sm', light ? 'bg-on-brand/15 hover:bg-on-brand/25' : 'bg-slate-100 hover:bg-slate-200')}>
       <span className="text-lg">📄</span>
       <span className="min-w-0"><span className="block truncate font-medium">{media.fileName}</span><span className="text-xs opacity-70">{formatSize(media.size)}</span></span>
     </a>

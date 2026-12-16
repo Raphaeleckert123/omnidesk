@@ -145,11 +145,21 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     return next;
   }
 
+  /**
+   * Buffer de variação (jitter buffer) adaptativo no áudio que chega de cada lado da chamada: absorve atrasos
+   * irregulares da internet ou da operadora, que viram picotes e falas "robóticas". Ajusta sozinho o atraso
+   * (normalmente 40 a 200 ms). Sem o módulo, a chamada segue normal.
+   */
+  private async smoothAudio(node: number, chanId: string) {
+    await this.ari.quiet(node, 'POST', `/channels/${chanId}/variable`, { variable: 'JITTERBUFFER(adaptive)', value: 'default' });
+  }
+
   async onEvent(e: AriEvent) {
     const chan = e.channel;
     switch (e.type) {
       case 'StasisStart': {
         if (!chan) return;
+        if (['in', 'out', 'outc', 'agent'].includes(e.args?.[0] ?? '') && chan.dialplan?.exten !== 'h') void this.smoothAudio(e.node, chan.id);
         // "h" = extensão de fim de chamada do Asterisk: nunca é uma chamada nova.
         if (e.args?.[0] === 'in' && chan.dialplan?.exten !== 'h') return this.run(chan.id, () => this.inbound(e.node, chan));
         if ((e.args?.[0] === 'out' || e.args?.[0] === 'outc') && e.args[1]) {

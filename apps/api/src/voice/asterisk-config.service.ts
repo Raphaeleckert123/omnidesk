@@ -161,6 +161,29 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
   }
 
   /** Conteúdo do arquivo (também usado nos testes). */
+  /**
+   * Codecs dos ramais (navegador). Opus é o melhor para internet (banda larga, corrige perda de pacotes), mas o
+   * Asterisk só converte Opus para o telefone da operadora se o módulo codec_opus estiver carregado em TODOS os
+   * servidores; senão a chamada não teria como ser convertida. G.722 (banda larga) sempre existe no Asterisk.
+   */
+  private opusCache: { at: number; ok: boolean } | null = null;
+  async agentCodecs(): Promise<string> {
+    const now = Date.now();
+    if (!this.opusCache || now - this.opusCache.at > 5 * 60_000) {
+      let ok = config.voice.ariUrls.length > 0;
+      for (let node = 0; ok && node < config.voice.ariUrls.length; node++) {
+        try {
+          const mod = await this.ari.request<{ status?: string }>(node, 'GET', '/asterisk/modules/codec_opus.so');
+          ok = mod?.status === 'Running';
+        } catch {
+          ok = false;
+        }
+      }
+      this.opusCache = { at: now, ok };
+    }
+    return this.opusCache.ok ? 'opus,g722,alaw,ulaw' : 'g722,alaw,ulaw';
+  }
+
   async render(): Promise<{ text: string; endpoints: Set<string> }> {
     const voice = await this.channels.find({
       where: { type: 'voice', active: true },
@@ -213,7 +236,7 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       endpoints.add(id);
       trunkOut.push(
         `; ---- Tronco do canal "${name}" ----`,
-        `[${id}]`, 'type=endpoint', `transport=${transport}`, 'context=omnidesk-entrada', 'disallow=all', 'allow=alaw,ulaw',
+        `[${id}]`, 'type=endpoint', `transport=${transport}`, 'context=omnidesk-entrada', 'disallow=all', 'allow=alaw,ulaw,g722',
         `aors=${id}`, ...(hasAuth ? [`outbound_auth=${id}-auth`] : []),
         ...(user ? [`from_user=${user}`] : []), `from_domain=${t.host}`,
         'direct_media=no', 'tone_zone=br', 'rtp_symmetric=yes', 'force_rport=yes', 'rewrite_contact=yes', 'dtmf_mode=rfc4733',
@@ -250,18 +273,19 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       out.push(
         '; ---- Kamailio (ramais dos atendentes) ----',
         '[kamailio]', 'type=endpoint', 'transport=transport-udp', 'webrtc=yes', 'context=omnidesk-agentes',
-        'disallow=all', 'allow=alaw,ulaw', 'aors=kamailio', 'allow_subscribe=no', `from_domain=${fromDomain}`, '',
+        'disallow=all', `allow=${await this.agentCodecs()}`, 'aors=kamailio', 'allow_subscribe=no', `from_domain=${fromDomain}`, '',
         '[kamailio]', 'type=aor', `contact=sip:${proxy}`, 'qualify_frequency=0', '',
       );
       for (const u of agents) endpoints.add(agentEndpoint(u.id));
       return { text: out.join('\n'), endpoints };
     }
+    const agentAllow = `allow=${await this.agentCodecs()}`;
     for (const u of agents) {
       const id = agentEndpoint(u.id);
       endpoints.add(id);
       const display = u.name.replace(/[^\p{L}\p{N} _.-]/gu, '').slice(0, 60) || 'Atendente';
       out.push(
-        `[${id}]`, 'type=endpoint', 'transport=transport-ws', 'webrtc=yes', 'context=omnidesk-agentes', 'disallow=all', 'allow=alaw,ulaw',
+        `[${id}]`, 'type=endpoint', 'transport=transport-ws', 'webrtc=yes', 'context=omnidesk-agentes', 'disallow=all', agentAllow,
         `auth=${id}-auth`, `aors=${id}`, `callerid="${display}" <${id}>`, 'allow_subscribe=no', 'device_state_busy_at=1',
         `from_domain=${fromDomain}`, '',
         `[${id}-auth]`, 'type=auth', 'auth_type=userpass', `username=${id}`, `password=${agentSipPassword(u.id, u.tokenVersion)}`, '',
