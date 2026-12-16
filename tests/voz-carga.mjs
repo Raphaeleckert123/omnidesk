@@ -133,7 +133,23 @@ const lastEnd = new Map();
 let overlaps = 0;
 for (const x of answered) { if ((lastEnd.get(x.agent) ?? 0) > x.a + 5) overlaps++; lastEnd.set(x.agent, Math.max(lastEnd.get(x.agent) ?? 0, x.e)); }
 check(overlaps === 0, 'nenhum atendente com duas chamadas ao mesmo tempo');
-check(new Set(answered.map((x) => x.agent)).size >= Math.min(AGENTS, CALLS) * 0.9, `trabalho distribuído entre ${new Set(answered.map((x) => x.agent)).size} atendentes`);
+// Distribuição: a fila prefere quem tem mais habilidade e, entre os de mesma habilidade, quem está livre há mais
+// tempo. Quantos níveis entram em ação depende de quantas chamadas acontecem ao mesmo tempo (máquina mais lenta =
+// conversas mais longas = mais níveis), então o teste confere a regra, não um número fixo de atendentes.
+const skillOf = new Map(users.map((u, i) => [u.id, 1 + (i % 10)]));
+const perAgent = new Map(users.map((u) => [u.id, 0]));
+for (const x of answered) perAgent.set(x.agent, (perAgent.get(x.agent) ?? 0) + 1);
+const levels = new Map(); // nível -> chamadas de cada atendente do nível
+for (const [id, n] of perAgent) levels.set(skillOf.get(id), [...(levels.get(skillOf.get(id)) ?? []), n]);
+const usedLevels = [...levels.keys()].filter((l) => levels.get(l).some((n) => n > 0)).sort((a, b) => b - a);
+const avg = (l) => levels.get(l).reduce((a, b) => a + b, 0) / levels.get(l).length;
+// Níveis usados são os mais altos, sem pular nenhum
+check(usedLevels.length > 0 && usedLevels.every((l, i) => l === 10 - i), `prefere habilidade maior: níveis usados ${usedLevels.join(', ')}`);
+// Dentro de um nível que foi usado em pelo menos duas rodadas, todo mundo do nível recebeu chamada
+const busyLevels = usedLevels.filter((l) => avg(l) >= 2);
+check(busyLevels.every((l) => levels.get(l).every((n) => n > 0)), `rodízio justo dentro de cada nível (${busyLevels.length} níveis cheios, todos com chamadas para todos)`);
+check(usedLevels.length < 2 || avg(usedLevels[0]) >= avg(usedLevels[usedLevels.length - 1]), `nível mais alto atende mais (média ${avg(usedLevels[0]).toFixed(1)} contra ${avg(usedLevels[usedLevels.length - 1]).toFixed(1)} no mais baixo usado)`);
+console.log(`     trabalho distribuído entre ${new Set(answered.map((x) => x.agent)).size} de ${AGENTS} atendentes`);
 const p95r = pct(reaction, 95);
 check(p95r < 1000, `fila reage rápido: chamada oferecida ao atendente livre em p50 ${pct(reaction, 50)} ms / p95 ${p95r} ms`);
 console.log(`
