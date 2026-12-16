@@ -8,3 +8,6 @@ dist/
 next-env.d.ts
 apps/api/storage/
 /backups/
+dump.rdb
+
+deploy/.atualizando/

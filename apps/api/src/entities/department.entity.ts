@@ -18,4 +18,6 @@ export class DepartmentMember {
   @PrimaryColumn('uuid') departmentId: string;
   @Index() @PrimaryColumn('uuid') userId: string;
   @Index() @Column('uuid') tenantId: string;
+  /** Habilidade do atendente nesta fila de voz (1 a 10): chamadas vão primeiro para quem tem a maior. */
+  @Column({ type: 'smallint', default: 5 }) voiceSkill: number;
 }

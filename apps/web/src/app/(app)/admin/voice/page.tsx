@@ -1,0 +1,393 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select } from '@/components/ui';
+import { api } from '@/lib/api';
+import { dateTime } from '@/lib/format';
+import type { Department, UserRow, VoiceMe } from '@/lib/types';
+
+interface IvrOption { digit: string; departmentId: string; priority?: number }
+interface VoiceChannel {
+  id: string; type: 'voice'; name: string; active: boolean; hasSipPassword: boolean; prompts: Record<string, string>;
+  settings: {
+    defaultDepartmentId?: string | null;
+    trunk?: {
+      host: string; port?: number; transport?: Transport; username?: string; register?: boolean; fromNumber?: string;
+      srtp?: boolean; allowedIps?: string[]; maxCalls?: number;
+    };
+    voice?: {
+      ivr?: IvrOption[]; ivrTimeoutSeconds?: number; record?: boolean; maxWaitSeconds?: number; overflowDepartmentId?: string | null;
+      wrapUpSeconds?: number; ringSeconds?: number; prompts?: Record<string, string>; slaSeconds?: number; recordingRetentionDays?: number;
+      outbound?: Outbound;
+    };
+  };
+}
+
+type Transport = 'udp' | 'tcp' | 'tls';
+interface Outbound {
+  enabled?: boolean; mobile?: boolean; landline?: boolean; tollFree?: boolean; international?: boolean; countryCodes?: string[];
+  blockedPrefixes?: string[]; maxPerAgentHour?: number; maxConcurrent?: number; maxPerDay?: number;
+  manualDial?: 'nobody' | 'supervisors' | 'everyone'; dialFormat?: 'e164' | 'ddd' | 'zero_ddd' | 'csp'; csp?: string; onlyBusinessHours?: boolean;
+}
+
+interface Form {
+  id?: string; name: string; active: boolean;
+  host: string; port: string; transport: Transport; username: string; register: boolean; sipPassword: string; hasSipPassword: boolean;
+  srtp: boolean; allowedIps: string; maxCalls: string;
+  defaultDepartmentId: string; ivr: IvrOption[]; ivrTimeoutSeconds: string; record: boolean; maxWaitSeconds: string;
+  overflowDepartmentId: string; wrapUpSeconds: string; ringSeconds: string; slaSeconds: string; retention: string;
+  out: Required<Pick<Outbound, 'enabled' | 'mobile' | 'landline' | 'tollFree' | 'international' | 'manualDial' | 'dialFormat' | 'onlyBusinessHours'>>;
+  outCountries: string; outBlocked: string; outHour: string; outConcurrent: string; outDay: string; outCsp: string;
+}
+
+const list = (s: string) => s.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+
+const num = (s: string, fallback: number) => (s.trim() === '' || Number.isNaN(Number(s)) ? fallback : Math.round(Number(s)));
+
+export default function VoiceAdminPage() {
+  const [items, setItems] = useState<VoiceChannel[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [users, setUsers] = useState<UserRow[]>([]);
+  const [status, setStatus] = useState<VoiceMe | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
+  const [error, setError] = useState('');
+  const [msg, setMsg] = useState('');
+
+  const load = useCallback(() => {
+    api.get<VoiceChannel[]>('/channels').then((all) => setItems(all.filter((c) => c.type === 'voice'))).catch(() => {});
+    api.get<Department[]>('/departments').then(setDepartments).catch(() => {});
+    api.get<UserRow[]>('/users').then(setUsers).catch(() => {});
+    api.get<VoiceMe>('/voice/me').then(setStatus).catch(() => setStatus(null));
+  }, []);
+  useEffect(load, [load]);
+
+  const deptName = (id?: string | null) => departments.find((d) => d.id === id)?.name ?? '—';
+
+  function edit(c?: VoiceChannel) {
+    setError('');
+    const t = c?.settings.trunk;
+    const v = c?.settings.voice;
+    const o = v?.outbound;
+    setForm({
+      id: c?.id, name: c?.name ?? 'Telefone', active: c?.active ?? true,
+      host: t?.host ?? '', port: t?.port ? String(t.port) : '', transport: t?.transport ?? 'udp', username: t?.username ?? '',
+      register: t?.register ?? true, sipPassword: '', hasSipPassword: !!c?.hasSipPassword,
+      srtp: !!t?.srtp, allowedIps: (t?.allowedIps ?? []).join(', '), maxCalls: t?.maxCalls ? String(t.maxCalls) : '',
+      slaSeconds: String(v?.slaSeconds ?? 20), retention: v?.recordingRetentionDays ? String(v.recordingRetentionDays) : '',
+      out: {
+        enabled: !!o?.enabled, mobile: o?.mobile ?? true, landline: o?.landline ?? true, tollFree: o?.tollFree ?? true,
+        international: !!o?.international, manualDial: o?.manualDial ?? 'supervisors', dialFormat: o?.dialFormat ?? 'ddd',
+        onlyBusinessHours: !!o?.onlyBusinessHours,
+      },
+      outCountries: (o?.countryCodes ?? []).join(', '), outBlocked: (o?.blockedPrefixes ?? []).join(', '),
+      outHour: String(o?.maxPerAgentHour ?? 60), outConcurrent: String(o?.maxConcurrent ?? 10), outDay: String(o?.maxPerDay ?? 2000), outCsp: o?.csp ?? '',
+      defaultDepartmentId: c?.settings.defaultDepartmentId ?? '', ivr: v?.ivr ?? [],
+      ivrTimeoutSeconds: String(v?.ivrTimeoutSeconds ?? 6), record: v?.record ?? true, maxWaitSeconds: String(v?.maxWaitSeconds ?? 600),
+      overflowDepartmentId: v?.overflowDepartmentId ?? '', wrapUpSeconds: String(v?.wrapUpSeconds ?? 10), ringSeconds: String(v?.ringSeconds ?? 20),
+    });
+  }
+
+  async function save() {
+    if (!form) return;
+    setError('');
+    const settings = {
+      defaultDepartmentId: form.defaultDepartmentId || null,
+      trunk: {
+        host: form.host.trim(), transport: form.transport, register: form.register,
+        ...(form.port ? { port: num(form.port, form.transport === 'tls' ? 5061 : 5060) } : {}), ...(form.username.trim() ? { username: form.username.trim() } : {}),
+        srtp: form.transport === 'tls' && form.srtp, allowedIps: list(form.allowedIps),
+        ...(form.maxCalls.trim() ? { maxCalls: num(form.maxCalls, 30) } : {}),
+      },
+      voice: {
+        ivr: form.ivr.filter((o) => o.departmentId).map((o) => ({ digit: o.digit, departmentId: o.departmentId, priority: o.priority ?? 0 })),
+        ivrTimeoutSeconds: num(form.ivrTimeoutSeconds, 6), record: form.record, maxWaitSeconds: num(form.maxWaitSeconds, 600),
+        overflowDepartmentId: form.overflowDepartmentId || null, wrapUpSeconds: num(form.wrapUpSeconds, 10), ringSeconds: num(form.ringSeconds, 20),
+        slaSeconds: num(form.slaSeconds, 20), recordingRetentionDays: num(form.retention, 0),
+        outbound: {
+          ...form.out, countryCodes: list(form.outCountries), blockedPrefixes: list(form.outBlocked),
+          maxPerAgentHour: num(form.outHour, 60), maxConcurrent: num(form.outConcurrent, 10), maxPerDay: num(form.outDay, 2000),
+          ...(form.out.dialFormat === 'csp' ? { csp: form.outCsp.trim() } : {}),
+        },
+      },
+    };
+    const secrets = form.sipPassword ? { sipPassword: form.sipPassword } : undefined;
+    try {
+      if (form.id) await api.patch(`/channels/${form.id}`, { name: form.name, active: form.active, settings, ...(secrets ? { secrets } : {}) });
+      else await api.post('/channels', { type: 'voice', name: form.name, settings, ...(secrets ? { secrets } : {}) });
+      setForm(null);
+      load();
+    } catch (e) { setError((e as Error).message); }
+  }
+
+  const usedDigits = new Set(form?.ivr.map((o) => o.digit));
+  const nextDigit = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].find((d) => !usedDigits.has(d));
+
+  return (
+    <div className="max-w-4xl space-y-6">
+      <PageHeader title="Telefonia (PABX)" description="Linha da operadora, URA, filas por setor e gravação das chamadas."
+        actions={<Button onClick={() => edit()}>+ Linha de telefone</Button>} />
+
+      {status && !status.enabled && (
+        <div className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          O servidor de voz não está configurado nesta instalação (variáveis ARI_URL e ARI_PASSWORD). Veja “PABX virtual” no deploy/README.md.
+        </div>
+      )}
+      {status?.enabled && (
+        <div className={`rounded-lg px-4 py-3 text-sm ${status.connected ? 'bg-emerald-50 text-emerald-900' : 'bg-red-50 text-red-800'}`}>
+          {status.connected ? 'Servidor de voz (Asterisk) conectado.' : 'Servidor de voz (Asterisk) sem conexão com o OmniDesk.'}
+        </div>
+      )}
+      <ErrorText>{msg}</ErrorText>
+
+      {items.map((c) => (
+        <Card key={c.id} className="space-y-4 p-5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="font-medium">{c.name}</span>
+              <Badge color="blue">Telefone</Badge>
+              {!c.active && <Badge color="red">Inativa</Badge>}
+              {c.settings.voice?.record !== false && <Badge color="purple">Gravando</Badge>}
+            </div>
+            <Button variant="ghost" onClick={() => edit(c)}>Editar</Button>
+          </div>
+          <div className="grid gap-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600 md:grid-cols-2">
+            <div><b>Operadora:</b> {c.settings.trunk?.host ?? <span className="text-red-600">não configurada</span>}{c.settings.trunk?.port ? `:${c.settings.trunk.port}` : ''} ({c.settings.trunk?.transport ?? 'udp'})</div>
+            <div><b>Usuário SIP:</b> {c.settings.trunk?.username || '—'} · <b>Senha:</b> {c.hasSipPassword ? 'configurada ✓' : 'não configurada'}</div>
+            <div><b>Setor padrão:</b> {deptName(c.settings.defaultDepartmentId)}</div>
+            <div><b>Transbordo:</b> {c.settings.voice?.overflowDepartmentId ? `${deptName(c.settings.voice.overflowDepartmentId)} após ${c.settings.voice.maxWaitSeconds ?? 600}s` : `encerra após ${c.settings.voice?.maxWaitSeconds ?? 600}s`}</div>
+            <div className="md:col-span-2"><b>URA:</b> {c.settings.voice?.ivr?.length
+              ? c.settings.voice.ivr.map((o) => `${o.digit} → ${deptName(o.departmentId)}${o.priority ? ` (prioridade ${o.priority})` : ''}`).join(' · ')
+              : 'sem menu (vai direto para o setor padrão)'}</div>
+          </div>
+          <Prompts channel={c} onDone={(m) => { setMsg(m); load(); }} />
+        </Card>
+      ))}
+      {items.length === 0 && <p className="text-sm text-slate-500">Nenhuma linha de telefone ainda.</p>}
+
+      <Skills departments={departments} users={users} onSaved={load} />
+
+      {form && (
+        <Modal open title={`${form.id ? 'Editar' : 'Nova'} linha de telefone`} onClose={() => setForm(null)}
+          footer={<><Button variant="secondary" onClick={() => setForm(null)}>Cancelar</Button><Button onClick={save}>Salvar</Button></>}>
+          <div className="max-h-[65vh] space-y-4 overflow-y-auto pr-1">
+            <Field label="Nome"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+            <div className="text-sm font-semibold text-slate-700">Operadora (tronco SIP)</div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2"><Field label="Servidor SIP" hint="Domínio ou IP informado pela operadora"><Input value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="sip.operadora.com.br" /></Field></div>
+              <Field label="Porta"><Input value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} placeholder="5060" /></Field>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Usuário / conta SIP"><Input value={form.username} autoComplete="off" onChange={(e) => setForm({ ...form, username: e.target.value })} /></Field>
+              <Field label="Senha SIP" hint={form.hasSipPassword ? 'Deixe em branco para manter a atual.' : 'Guardada cifrada.'}>
+                <Input type="password" autoComplete="new-password" value={form.sipPassword} onChange={(e) => setForm({ ...form, sipPassword: e.target.value })} />
+              </Field>
+            </div>
+            <div className="flex items-center gap-6 text-sm">
+              <label className="flex items-center gap-2"><input type="checkbox" checked={form.register} onChange={(e) => setForm({ ...form, register: e.target.checked })} /> Registrar na operadora</label>
+              <label className="flex items-center gap-2">Transporte
+                <Select className="w-24 py-1" value={form.transport} onChange={(e) => setForm({ ...form, transport: e.target.value as Transport })}>
+                  <option value="udp">UDP</option><option value="tcp">TCP</option><option value="tls">TLS</option>
+                </Select>
+              </label>
+              {form.transport === 'tls' && (
+                <label className="flex items-center gap-2"><input type="checkbox" checked={form.srtp} onChange={(e) => setForm({ ...form, srtp: e.target.checked })} /> Áudio criptografado (SRTP)</label>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2">
+                <Field label="IPs da operadora" hint="Só esses IPs (e o servidor acima) podem mandar chamadas. Separe por vírgula; aceita faixa (ex.: 200.1.2.0/24).">
+                  <Input value={form.allowedIps} onChange={(e) => setForm({ ...form, allowedIps: e.target.value })} placeholder="200.1.2.3, 200.1.2.0/24" />
+                </Field>
+              </div>
+              <Field label="Linhas (canais)" hint="Chamadas simultâneas contratadas"><Input value={form.maxCalls} onChange={(e) => setForm({ ...form, maxCalls: e.target.value })} placeholder="30" /></Field>
+            </div>
+
+            <div className="text-sm font-semibold text-slate-700">URA (menu de teclas)</div>
+            {form.ivr.map((o, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <Select className="w-20" value={o.digit} onChange={(e) => setForm({ ...form, ivr: form.ivr.map((x, j) => (j === i ? { ...x, digit: e.target.value } : x)) })}>
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((d) => <option key={d} value={d} disabled={d !== o.digit && usedDigits.has(d)}>{d}</option>)}
+                </Select>
+                <Select value={o.departmentId} onChange={(e) => setForm({ ...form, ivr: form.ivr.map((x, j) => (j === i ? { ...x, departmentId: e.target.value } : x)) })}>
+                  <option value="">Setor...</option>
+                  {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </Select>
+                <Select className="w-36" title="Prioridade na fila" value={String(o.priority ?? 0)}
+                  onChange={(e) => setForm({ ...form, ivr: form.ivr.map((x, j) => (j === i ? { ...x, priority: Number(e.target.value) } : x)) })}>
+                  {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((p) => <option key={p} value={p}>{p ? `Prioridade ${p}` : 'Prioridade normal'}</option>)}
+                </Select>
+                <button className="text-xl text-slate-400 hover:text-red-600" aria-label="Remover" onClick={() => setForm({ ...form, ivr: form.ivr.filter((_, j) => j !== i) })}>×</button>
+              </div>
+            ))}
+            {nextDigit && <Button variant="secondary" onClick={() => setForm({ ...form, ivr: [...form.ivr, { digit: nextDigit, departmentId: '', priority: 0 }] })}>+ Opção</Button>}
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Setor padrão" hint="Sem tecla ou sem URA">
+                <Select value={form.defaultDepartmentId} onChange={(e) => setForm({ ...form, defaultDepartmentId: e.target.value })}>
+                  <option value="">Primeiro setor da lista</option>
+                  {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </Select>
+              </Field>
+              <Field label="Espera pela tecla (s)"><Input value={form.ivrTimeoutSeconds} onChange={(e) => setForm({ ...form, ivrTimeoutSeconds: e.target.value })} /></Field>
+            </div>
+
+            <div className="text-sm font-semibold text-slate-700">Fila</div>
+            <div className="grid grid-cols-3 gap-3">
+              <Field label="Toque no ramal (s)" hint="Depois passa ao próximo"><Input value={form.ringSeconds} onChange={(e) => setForm({ ...form, ringSeconds: e.target.value })} /></Field>
+              <Field label="Pós-atendimento (s)" hint="Antes da próxima"><Input value={form.wrapUpSeconds} onChange={(e) => setForm({ ...form, wrapUpSeconds: e.target.value })} /></Field>
+              <Field label="Espera máxima (s)"><Input value={form.maxWaitSeconds} onChange={(e) => setForm({ ...form, maxWaitSeconds: e.target.value })} /></Field>
+            </div>
+            <Field label="Depois da espera máxima">
+              <Select value={form.overflowDepartmentId} onChange={(e) => setForm({ ...form, overflowDepartmentId: e.target.value })}>
+                <option value="">Tocar o aviso “sem atendimento” e encerrar</option>
+                {departments.map((d) => <option key={d.id} value={d.id}>Transbordar para {d.name}</option>)}
+              </Select>
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Meta de atendimento (s)" hint="Nível de serviço: atendidas até este tempo"><Input value={form.slaSeconds} onChange={(e) => setForm({ ...form, slaSeconds: e.target.value })} /></Field>
+              <Field label="Guardar gravações por (dias)" hint="Vazio = para sempre. Depois disso o áudio é apagado."><Input value={form.retention} onChange={(e) => setForm({ ...form, retention: e.target.value })} placeholder="365" /></Field>
+            </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.record} onChange={(e) => setForm({ ...form, record: e.target.checked })} />
+              Gravar chamadas atendidas (avise o cliente no áudio de saudação)
+            </label>
+
+            <div className="text-sm font-semibold text-slate-700">Ligações de saída (botão Ligar)</div>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.out.enabled} onChange={(e) => setForm({ ...form, out: { ...form.out, enabled: e.target.checked } })} />
+              Atendentes podem ligar para clientes por esta linha
+            </label>
+            {form.out.enabled && (
+              <>
+                <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                  {([['mobile', 'Celular'], ['landline', 'Fixo'], ['tollFree', '0800 / 0300'], ['international', 'Internacional']] as const).map(([k, label]) => (
+                    <label key={k} className="flex items-center gap-2"><input type="checkbox" checked={form.out[k]} onChange={(e) => setForm({ ...form, out: { ...form.out, [k]: e.target.checked } })} /> {label}</label>
+                  ))}
+                </div>
+                {form.out.international && (
+                  <Field label="Países liberados (DDI)" hint="Ex.: 1, 351. Vazio = todos (cuidado: é onde acontece a fraude de tarifação).">
+                    <Input value={form.outCountries} onChange={(e) => setForm({ ...form, outCountries: e.target.value })} />
+                  </Field>
+                )}
+                <div className="grid grid-cols-3 gap-3">
+                  <Field label="Por atendente/hora"><Input value={form.outHour} onChange={(e) => setForm({ ...form, outHour: e.target.value })} /></Field>
+                  <Field label="Ao mesmo tempo"><Input value={form.outConcurrent} onChange={(e) => setForm({ ...form, outConcurrent: e.target.value })} /></Field>
+                  <Field label="Por dia (empresa)"><Input value={form.outDay} onChange={(e) => setForm({ ...form, outDay: e.target.value })} /></Field>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Digitar número livre" hint="Ligar para o contato da conversa é sempre permitido">
+                    <Select value={form.out.manualDial} onChange={(e) => setForm({ ...form, out: { ...form.out, manualDial: e.target.value as Form['out']['manualDial'] } })}>
+                      <option value="nobody">Ninguém</option><option value="supervisors">Só supervisores</option><option value="everyone">Todos</option>
+                    </Select>
+                  </Field>
+                  <Field label="Formato que a operadora espera">
+                    <Select value={form.out.dialFormat} onChange={(e) => setForm({ ...form, out: { ...form.out, dialFormat: e.target.value as Form['out']['dialFormat'] } })}>
+                      <option value="ddd">DDD + número (11988887777)</option><option value="zero_ddd">0 + DDD + número</option>
+                      <option value="csp">0 + operadora + DDD + número</option><option value="e164">+55 11 98888-7777</option>
+                    </Select>
+                  </Field>
+                </div>
+                {form.out.dialFormat === 'csp' && <Field label="Código da operadora (CSP)"><Input value={form.outCsp} onChange={(e) => setForm({ ...form, outCsp: e.target.value })} placeholder="21" /></Field>}
+                <Field label="Prefixos bloqueados" hint="Ex.: 11 4004 (números que começam assim). 0500 e 0900 já são bloqueados sempre.">
+                  <Input value={form.outBlocked} onChange={(e) => setForm({ ...form, outBlocked: e.target.value })} />
+                </Field>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={form.out.onlyBusinessHours} onChange={(e) => setForm({ ...form, out: { ...form.out, onlyBusinessHours: e.target.checked } })} />
+                  Só no horário de atendimento
+                </label>
+              </>
+            )}
+            {form.id && (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Linha ativa
+              </label>
+            )}
+            <ErrorText>{error}</ErrorText>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+/** Áudios da URA: WAV mono 8 kHz 16 bits (o formato que o Asterisk toca sem converter). */
+function Prompts({ channel, onDone }: { channel: VoiceChannel; onDone(msg: string): void }) {
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const target = useRef('');
+
+  async function send(file: File) {
+    setBusy(target.current);
+    setError('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      await api.upload(`/voice/channels/${channel.id}/prompts/${target.current}`, fd);
+      onDone('');
+    } catch (e) { setError((e as Error).message); } finally {
+      setBusy('');
+      if (input.current) input.current.value = '';
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="text-sm font-semibold text-slate-700">Áudios</div>
+      <ul className="divide-y divide-slate-100 text-sm">
+        {Object.entries(channel.prompts).map(([name, label]) => {
+          const sent = channel.settings.voice?.prompts?.[name];
+          return (
+            <li key={name} className="flex items-center justify-between gap-3 py-1.5">
+              <div className="min-w-0">
+                <div className="truncate">{label}</div>
+                <div className="text-xs text-slate-500">{sent ? `Enviado em ${dateTime(sent)}` : 'Não enviado (fica em silêncio)'}</div>
+              </div>
+              <Button variant="secondary" className="shrink-0 px-2 py-1 text-xs" disabled={!!busy}
+                onClick={() => { target.current = name; input.current?.click(); }}>{busy === name ? 'Enviando...' : sent ? 'Trocar' : 'Enviar'}</Button>
+            </li>
+          );
+        })}
+      </ul>
+      <input ref={input} type="file" accept=".wav,audio/wav" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void send(f); }} />
+      <p className="text-xs text-slate-500">Formato: WAV mono, 8000 Hz, 16 bits. Para converter: <code>ffmpeg -i audio.mp3 -ar 8000 -ac 1 -acodec pcm_s16le audio.wav</code></p>
+      <ErrorText>{error}</ErrorText>
+    </div>
+  );
+}
+
+/** Habilidade de cada atendente por setor: na fila, quem tem nota maior recebe a chamada primeiro. */
+function Skills({ departments, users, onSaved }: { departments: Department[]; users: UserRow[]; onSaved(): void }) {
+  const [error, setError] = useState('');
+  const name = (id: string) => users.find((u) => u.id === id)?.name ?? '...';
+
+  async function set(deptId: string, userId: string, skill: number) {
+    setError('');
+    try { await api.put(`/voice/departments/${deptId}/skills`, { userId, skill }); onSaved(); } catch (e) { setError((e as Error).message); }
+  }
+
+  return (
+    <Card className="space-y-3 p-5">
+      <div>
+        <h2 className="font-semibold">Habilidade por setor</h2>
+        <p className="text-xs text-slate-500">De 1 a 10. Com várias pessoas livres, a chamada vai para a de maior habilidade; no empate, para quem está livre há mais tempo. Os membros de cada setor são definidos em Setores.</p>
+      </div>
+      {departments.map((d) => (
+        <div key={d.id}>
+          <div className="text-sm font-medium">{d.name}</div>
+          {d.memberIds.length === 0 && <div className="text-xs text-slate-500">Sem membros.</div>}
+          <div className="mt-1 flex flex-wrap gap-2">
+            {d.memberIds.map((uid) => (
+              <label key={uid} className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-1 text-xs">
+                {name(uid)}
+                <select className="rounded border border-slate-300 bg-white px-1" value={d.voiceSkills?.[uid] ?? 5} onChange={(e) => set(d.id, uid, Number(e.target.value))}>
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+        </div>
+      ))}
+      <ErrorText>{error}</ErrorText>
+    </Card>
+  );
+}

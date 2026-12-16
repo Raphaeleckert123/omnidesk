@@ -16,6 +16,8 @@ services:
       ACME_EMAIL: "${ACME_EMAIL:?defina ACME_EMAIL no .env para os avisos do certificado HTTPS}"
       # Redes que podem usar o painel (rede local + VPN). O resto da internet só alcança webchat e webhook.
       PANEL_ALLOWED_NETWORKS: "${PANEL_ALLOWED_NETWORKS:-private_ranges}"
+      # WebSocket dos ramais: Asterisk (padrão) ou Kamailio (172.31.255.1:8080).
+      VOIP_SIP_WS_UPSTREAM: "${VOIP_SIP_WS_UPSTREAM:-172.31.255.1:8088}"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -34,8 +36,11 @@ services:
       PUBLIC_API_URL: https://${DOMAIN}
       # A API só lê a pasta de backups, para mostrar no painel se os arquivos ainda estão no servidor.
       BACKUP_DIR: /backups
+      # PABX: a API fala com o Asterisk pela rede interna omni-voip (Asterisk escuta só em 172.31.255.1).
+      ARI_URL: ${ARI_URL:-}
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups:ro
+    networks: [default, voip]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -86,8 +91,82 @@ services:
     ports: ["127.0.0.1:3002:3001"]
     volumes: [kuma:/app/data]
 
+  # PABX virtual (opcional): docker compose ... --profile voz up -d
+  # Rede do próprio servidor: SIP das operadoras (5060) e áudio (RTP_START-RTP_END UDP) sem NAT do Docker.
+  # ARI e WebSocket dos ramais escutam só em 172.31.255.1 (rede interna omni-voip): a API chega direto
+  # e o Caddy entrega o WebSocket aos navegadores da rede da empresa/VPN em wss://DOMAIN/sip.
+  asterisk:
+    network_mode: host
+    ports: !reset []
+    depends_on: [api]
+    environment:
+      ASTERISK_HTTP_BIND: 172.31.255.1
+      RTP_START: ${RTP_START:-10000}
+      RTP_END: ${RTP_END:-20000}
+      ASTERISK_EXTERNAL_IP: ${ASTERISK_EXTERNAL_IP:-}
+      ASTERISK_STUN: ${ASTERISK_STUN:-}
+      ASTERISK_TLS_VERIFY: ${ASTERISK_TLS_VERIFY:-yes}
+
+  # Bloqueio automático no firewall de quem insiste em falar SIP sem ser operadora (ou erra senha de ramal).
+  # Lê os logs do Asterisk e bloqueia o IP por 24 h (mais tempo a cada reincidência, até 30 dias).
+  # F2B_IGNORE_IPS: IPs das operadoras e da rede da empresa, que nunca são bloqueados.
+  fail2ban:
+    image: crazymax/fail2ban:1.1.0@sha256:2bc26b68f373ce6e52bbd181de2937a6694f72b74ddf15bbd1b25e90553dcda3
+    profiles: [voz]
+    restart: unless-stopped
+    network_mode: host
+    cap_add: [NET_ADMIN, NET_RAW]
+    environment:
+      F2B_IGNORE_IPS: ${F2B_IGNORE_IPS:-}
+      TZ: UTC
+    volumes:
+      - fail2ban_data:/data
+      - voip_logs:/var/log/asterisk:ro
+      - ./deploy/fail2ban/filter.d/omnidesk-asterisk.conf:/data/filter.d/omnidesk-asterisk.conf:ro
+      - ./deploy/fail2ban/jail.d/omnidesk.conf:/data/jail.d/omnidesk.conf:ro
+    # Gera a lista de IPs que nunca são bloqueados (só aceita números, pontos, dois-pontos, barras e espaços).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        printf '[DEFAULT]\nignoreip = 127.0.0.1/8 ::1 172.16.0.0/12 %s\n' "$$(printf %s "$$F2B_IGNORE_IPS" | tr -cd '0-9a-fA-F.:/ ')"
+        > /data/jail.d/zz-ignore.local && exec /entrypoint.sh fail2ban-server -f -x -v start
+
+  # Kamailio na frente dos Asterisk (opcional): docker compose ... --profile voz --profile kamailio up -d
+  # Recebe a operadora (5060 UDP/TCP e, com certificado em deploy/kamailio/tls, 5061 TLS), distribui as chamadas
+  # entre os Asterisk de KAMAILIO_ASTERISK_NODES e registra os ramais do painel (WebSocket em 172.31.255.1:8080).
+  # No mesmo servidor do Asterisk: ASTERISK_SIP_PORT=5080, VOIP_SIP_PROXY=127.0.0.1, VOIP_SIP_WS_UPSTREAM=172.31.255.1:8080.
+  kamailio:
+    image: kamailio/kamailio-ci:latest@sha256:dfe570e3c9c2bfaee55be7ca66fbb14324afb20ab2070380fed1f6ab58f594c0
+    profiles: [kamailio]
+    restart: unless-stopped
+    network_mode: host
+    depends_on: [api]
+    environment:
+      KAMAILIO_SECRET: ${VOIP_KAMAILIO_SECRET:?defina VOIP_KAMAILIO_SECRET no .env}
+      KAMAILIO_PUBLIC_IP: ${KAMAILIO_PUBLIC_IP:?defina KAMAILIO_PUBLIC_IP no .env (IP que a operadora usa)}
+      KAMAILIO_ASTERISK_NODES: ${KAMAILIO_ASTERISK_NODES:-127.0.0.1:5080}
+      KAMAILIO_WS_BIND: 172.31.255.1
+      KAMAILIO_TLS_VERIFY: ${ASTERISK_TLS_VERIFY:-yes}
+    volumes:
+      - ./deploy/kamailio/kamailio.cfg:/etc/kamailio/omnidesk.cfg:ro
+      - ./deploy/kamailio/entrypoint.sh:/omnidesk-entrypoint.sh:ro
+      - ./deploy/kamailio/tls:/etc/kamailio/tls:ro
+    entrypoint: ["/bin/sh", "/omnidesk-entrypoint.sh"]
+
+networks:
+  voip:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: omni-voip
+    ipam:
+      config:
+        - subnet: 172.31.255.0/24
+          gateway: 172.31.255.1
+
 volumes:
   caddy_data:
   caddy_config:
   caddy_logs:
   kuma:
+  fail2ban_data:

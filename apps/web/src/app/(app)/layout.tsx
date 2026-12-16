@@ -3,9 +3,12 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
+import { PhoneWidget } from '@/components/PhoneWidget';
+import { SoundAlerts } from '@/components/sound-alerts';
 import { Avatar, cx } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { PhoneProvider } from '@/lib/phone';
 import { SocketProvider, useSocket, useSocketEvent } from '@/lib/socket';
 import { ROLE_LABEL, type Role } from '@/lib/types';
 
@@ -15,11 +18,13 @@ const NAV: { section?: string; items: NavItem[] }[] = [
   { items: [
     { href: '/inbox', label: 'Atendimentos' },
     { href: '/dashboard', label: 'Painel', roles: ['admin', 'supervisor'] },
+    { href: '/voice', label: 'Telefone' },
   ] },
   { section: 'Configurações', items: [
     { href: '/admin/users', label: 'Usuários', roles: ['admin'] },
     { href: '/admin/departments', label: 'Setores', roles: ['admin'] },
     { href: '/admin/channels', label: 'Canais', roles: ['admin'] },
+    { href: '/admin/voice', label: 'Telefonia (PABX)', roles: ['admin'] },
     { href: '/admin/flows', label: 'Fluxos (chatbot/URA)', roles: ['admin'] },
     { href: '/admin/business-hours', label: 'Horário de atendimento', roles: ['admin'] },
     { href: '/admin/ai', label: 'Inteligência artificial', roles: ['admin'] },
@@ -41,7 +46,9 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   }
   return (
     <SocketProvider>
-      <Shell>{children}</Shell>
+      <PhoneProvider>
+        <Shell>{children}</Shell>
+      </PhoneProvider>
     </SocketProvider>
   );
 }
@@ -104,6 +111,8 @@ function Shell({ children }: { children: ReactNode }) {
         </nav>
 
         <div className="space-y-3 border-t border-slate-200 p-3">
+          <PhoneWidget />
+          <SoundAlerts />
           <button onClick={toggleStatus} disabled={busy}
             className={cx('flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium', available ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800')}>
             <span className="flex items-center gap-2">

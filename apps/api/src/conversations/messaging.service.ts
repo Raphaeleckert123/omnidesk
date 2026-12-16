@@ -23,7 +23,7 @@ export interface NewMessage {
 export type MessageView = Message & { media: MediaView | null };
 
 const PREVIEW: Record<MessageType, string> = {
-  text: '', image: '📷 Imagem', audio: '🎤 Áudio', video: '🎬 Vídeo', document: '📄 Documento', template: '',
+  text: '', image: '📷 Imagem', audio: '🎤 Áudio', video: '🎬 Vídeo', document: '📄 Documento', template: '', call: '',
 };
 
 /** Grava mensagens, atualiza a conversa e notifica painel e cliente. */

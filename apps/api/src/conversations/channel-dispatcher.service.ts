@@ -43,6 +43,12 @@ export class ChannelDispatcher {
         message.deliveryStatus = 'sent';
         return;
       }
+      case 'voice': {
+        // Telefone: o registro da chamada fica só no painel; não há mensagem para entregar ao cliente.
+        await this.messages.update(message.id, { deliveryStatus: 'sent' });
+        message.deliveryStatus = 'sent';
+        return;
+      }
       case 'whatsapp': {
         const contact = await this.contacts.findOneByOrFail({ id: conversation.contactId });
         try {

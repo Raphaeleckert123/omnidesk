@@ -5,8 +5,9 @@ import { Avatar, Badge, Button, cx, ErrorText, Field, Input, Modal, Select, Text
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { clock, dateTime, timeAgo } from '@/lib/format';
+import { OPEN_EVENT, OPEN_KEY, usePhone } from '@/lib/phone';
 import { useSocketEvent } from '@/lib/socket';
-import { isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationView, type Department, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
+import { CHANNEL_LABEL, isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationView, type Department, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
 
 type View = 'mine' | 'queue' | 'all' | 'closed';
 const VIEWS: { id: View; label: string; supervisorOnly?: boolean }[] = [
@@ -18,21 +19,6 @@ const VIEWS: { id: View; label: string; supervisorOnly?: boolean }[] = [
 
 const STATUS_COLOR = { bot: 'purple', queued: 'yellow', open: 'green', closed: 'gray' } as const;
 
-/** Bipe curto para avisar de novo atendimento (sem arquivo de áudio). */
-function beep() {
-  try {
-    const ctx = new AudioContext();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.frequency.value = 880;
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.25);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.25);
-  } catch { /* navegador sem áudio */ }
-}
-
 export default function InboxPage() {
   const { user } = useAuth();
   const sup = isSupervisor(user?.role);
@@ -43,8 +29,6 @@ export default function InboxPage() {
   const [channels, setChannels] = useState<{ id: string; type: string; name: string }[]>([]);
   const [outboundOpen, setOutboundOpen] = useState(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mineIds = useRef<Set<string>>(new Set());
-  const loadedOnce = useRef(false);
 
   const load = useCallback(async () => {
     const views: View[] = ['mine', 'queue', ...(sup ? (['all'] as View[]) : []), 'closed'];
@@ -53,10 +37,6 @@ export default function InboxPage() {
     const next = { mine: [], queue: [], all: [], closed: [] } as Record<View, ConversationView[]>;
     views.forEach((v, i) => { next[v] = results[i]!; });
 
-    // Avisa com um bipe quando uma conversa nova cai em "Meus" (exceto no primeiro carregamento).
-    if (loadedOnce.current && next.mine.some((c) => !mineIds.current.has(c.id))) beep();
-    loadedOnce.current = true;
-    mineIds.current = new Set(next.mine.map((c) => c.id));
     setLists(next);
   }, [search, sup]);
 
@@ -66,6 +46,14 @@ export default function InboxPage() {
   }, [load]);
 
   useEffect(() => { void load(); }, [load]);
+  // Aberto a partir do telefone (chamada em curso): seleciona a conversa da ligação.
+  useEffect(() => {
+    const open = (id: string | null) => { if (id) { setSelectedId(id); sessionStorage.removeItem(OPEN_KEY); } };
+    open(sessionStorage.getItem(OPEN_KEY));
+    const onOpen = (e: Event) => open((e as CustomEvent<string>).detail);
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_EVENT, onOpen);
+  }, []);
   useEffect(() => { api.get<{ id: string; type: string; name: string }[]>('/channels/active').then(setChannels).catch(() => {}); }, []);
   const hasWhatsApp = channels.some((c) => c.type === 'whatsapp');
   useEffect(() => { document.title = lists.mine.length ? `(${lists.mine.length}) OmniDesk` : 'OmniDesk'; }, [lists.mine.length]);
@@ -113,7 +101,7 @@ export default function InboxPage() {
                   </div>
                   <p className="truncate text-xs text-slate-500">{c.lastMessagePreview ?? '—'}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-1">
-                    <Badge color="blue">{c.channel.type === 'whatsapp' ? 'WhatsApp' : 'Webchat'}</Badge>
+                    <Badge color="blue">{CHANNEL_LABEL[c.channel.type] ?? 'Webchat'}</Badge>
                     {c.department && <Badge>{c.department.name}</Badge>}
                     {c.status !== 'closed' && c.aiInsights?.urgency === 'alta' && <Badge color="red">Urgente</Badge>}
                     {c.status !== 'closed' && c.aiInsights?.sentiment === 'negativo' && <Badge color="red">🙁</Badge>}
@@ -148,6 +136,8 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
   const [messages, setMessages] = useState<Message[]>([]);
   const [error, setError] = useState('');
   const [transferOpen, setTransferOpen] = useState(false);
+  const phone = usePhone();
+  const [calling, setCalling] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true); // a lista está "colada" no fim? (para rolar quando uma imagem termina de carregar)
 
@@ -183,8 +173,12 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
   if (!conv) return <div className="flex flex-1 items-center justify-center text-sm text-slate-400">Carregando...</div>;
 
   const mine = conv.assignedUser?.id === user?.id;
-  const canAccept = conv.status === 'queued' || conv.status === 'bot' || (conv.status === 'open' && !mine && sup);
-  const canManage = conv.status !== 'closed' && (mine || sup);
+  // Chamadas de telefone são distribuídas e transferidas pelo telefone do painel, não por aqui.
+  const isVoice = conv.channel.type === 'voice';
+  const canAccept = !isVoice && (conv.status === 'queued' || conv.status === 'bot' || (conv.status === 'open' && !mine && sup));
+  const canManage = !isVoice && conv.status !== 'closed' && (mine || sup);
+  // Ligar para o cliente com um clique (a central confere se a ligação de saída está liberada e o número).
+  const canCall = !!phone?.me?.enabled && !phone.me.call && (!!conv.contact.phone || ['voice', 'whatsapp'].includes(conv.channel.type));
 
   async function act(fn: () => Promise<unknown>) {
     setError('');
@@ -212,6 +206,12 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
             </p>
           </div>
           <div className="flex gap-2">
+            {canCall && (
+              <Button variant="secondary" disabled={calling} title="Ligar para o cliente pelo telefone do painel"
+                onClick={async () => { setCalling(true); setError(''); const ok = await phone!.dial({ conversationId: id }); setCalling(false); if (!ok) setError('Não foi possível ligar: veja o aviso no telefone (barra lateral).'); }}>
+                📞 Ligar
+              </Button>
+            )}
             {canAccept && <Button onClick={() => act(() => api.post(`/conversations/${id}/accept`))}>{conv.status === 'open' ? 'Assumir' : 'Atender'}</Button>}
             {canManage && <Button variant="secondary" onClick={() => setTransferOpen(true)}>Transferir</Button>}
             {canManage && (
@@ -246,6 +246,17 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
 }
 
 function Bubble({ m }: { m: Message }) {
+  if (m.senderType === 'system' && m.media) {
+    // Gravação de chamada (nota interna com o áudio).
+    return (
+      <div className="flex justify-center">
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          <div className="mb-1">🎙️ {m.body} · {clock(m.createdAt)}</div>
+          <Attachment media={m.media} type={m.type} light={false} />
+        </div>
+      </div>
+    );
+  }
   if (m.senderType === 'system') {
     return (
       <div className="flex justify-center">
@@ -297,8 +308,10 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
   const fileRef = useRef<HTMLInputElement>(null);
 
   const isWhatsApp = conv.channel.type === 'whatsapp';
+  const isVoice = conv.channel.type === 'voice';
   const windowOpen = !isWhatsApp || (!!conv.lastInboundAt && Date.now() - new Date(conv.lastInboundAt).getTime() < WHATSAPP_WINDOW_MS);
-  const canSendToClient = canReply && windowOpen;
+  // Telefone: com o cliente se fala na ligação; aqui ficam só as notas internas (também depois de encerrada).
+  const canSendToClient = canReply && windowOpen && !isVoice;
 
   useEffect(() => { api.get<QuickReply[]>('/quick-replies').then(setReplies).catch(() => {}); }, []);
   // Ao perder a permissão, força nota interna; ao ganhar (ex.: clicou em Atender), volta a falar com o cliente.
@@ -307,7 +320,7 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
   const slash = text.startsWith('/') && !text.includes(' ') ? text.slice(1).toLowerCase() : null;
   const suggestions = useMemo(() => (slash === null ? [] : replies.filter((r) => r.shortcut.startsWith(slash)).slice(0, 6)), [slash, replies]);
 
-  if (conv.status === 'closed') return <div className="border-t border-slate-200 bg-white px-5 py-4 text-center text-sm text-slate-500">Atendimento finalizado.</div>;
+  if (conv.status === 'closed' && !isVoice) return <div className="border-t border-slate-200 bg-white px-5 py-4 text-center text-sm text-slate-500">Atendimento finalizado.</div>;
 
   async function send() {
     const body = text.trim();
@@ -411,7 +424,7 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
             <label className={cx('flex items-center gap-2 text-xs', canSendToClient ? 'text-slate-600' : 'text-slate-400')}>
               <input type="checkbox" checked={internal} disabled={!canSendToClient} onChange={(e) => setInternal(e.target.checked)} />
               Nota interna
-              {!canReply && <span>(assuma o atendimento para responder ao cliente)</span>}
+              {isVoice ? <span>(chamada telefônica: registre aqui o que foi tratado)</span> : !canReply && <span>(assuma o atendimento para responder ao cliente)</span>}
             </label>
             {isWhatsApp && canReply && windowOpen && (
               <button className="text-xs font-medium text-brand-600 hover:underline" onClick={() => setTemplateOpen(true)}>Template</button>
