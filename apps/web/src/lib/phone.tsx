@@ -17,6 +17,40 @@ type Reg = 'off' | 'connecting' | 'registered';
 export interface InternalCall { name: string; number: string; state: 'calling' | 'ringing' | 'live' }
 const EXTENSION = /^\d{4}$/;
 
+/** Preferências de áudio do telefone (guardadas neste navegador). */
+export interface AudioPrefs {
+  micId: string;
+  speakerId: string;
+  /** 0 a 1. */
+  volume: number;
+  /** Cancelamento de eco, redução de ruído e ganho automático do microfone (o navegador faz). */
+  echo: boolean;
+  noise: boolean;
+  agc: boolean;
+}
+const AUDIO_KEY = 'omnidesk:audio';
+const AUDIO_DEFAULT: AudioPrefs = { micId: '', speakerId: '', volume: 1, echo: true, noise: true, agc: true };
+function loadAudioPrefs(): AudioPrefs {
+  try { return { ...AUDIO_DEFAULT, ...JSON.parse(localStorage.getItem(AUDIO_KEY) ?? '{}') }; } catch { return AUDIO_DEFAULT; }
+}
+/** Restrições do microfone: voz mono, com os tratamentos do navegador ligados. */
+export function micConstraints(p: AudioPrefs): MediaTrackConstraints {
+  return {
+    ...(p.micId ? { deviceId: { exact: p.micId } } : {}),
+    echoCancellation: p.echo, noiseSuppression: p.noise, autoGainControl: p.agc, channelCount: 1,
+  };
+}
+
+/** Qualidade medida da ligação em curso (a cada 2 s). */
+export interface CallQuality {
+  level: 'boa' | 'regular' | 'ruim';
+  /** Perda de pacotes recebidos (%), variação (ms), ida e volta (ms) e codec em uso. */
+  loss: number;
+  jitter: number;
+  rtt: number | null;
+  codec: string;
+}
+
 interface PhoneCtx {
   me: VoiceMe | null;
   reg: Reg;
@@ -38,6 +72,14 @@ interface PhoneCtx {
   /** Liga para o contato de uma conversa ou para um número digitado. Devolve true se a ligação começou. */
   dial(target: { conversationId?: string; number?: string }): Promise<boolean>;
   clearError(): void;
+  /** Ligação em curso no ramal (cliente ou interna): momento em que foi atendida. */
+  liveSince: number | null;
+  muted: boolean;
+  toggleMute(): void;
+  sendDtmf(digit: string): void;
+  quality: CallQuality | null;
+  audioPrefs: AudioPrefs;
+  setAudioPrefs(p: Partial<AudioPrefs>): void;
 }
 
 const Ctx = createContext<PhoneCtx | null>(null);
@@ -99,6 +141,46 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   const pendingDial = useRef<{ target: { conversationId?: string; number?: string }; done(ok: boolean): void } | null>(null);
   const autoAnswer = useRef<(s: RTCSession) => void>(() => undefined);
   const ring = useRef(ringer());
+  const [prefs, setPrefs] = useState<AudioPrefs>(AUDIO_DEFAULT);
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const [muted, setMuted] = useState(false);
+  const [quality, setQuality] = useState<CallQuality | null>(null);
+  const [liveSince, setLiveSince] = useState<number | null>(null);
+  useEffect(() => setPrefs(loadAudioPrefs()), []);
+
+  const setAudioPrefs = useCallback((p: Partial<AudioPrefs>) => {
+    setPrefs((cur) => {
+      const next = { ...cur, ...p };
+      try { localStorage.setItem(AUDIO_KEY, JSON.stringify(next)); } catch { /* sem armazenamento */ }
+      return next;
+    });
+  }, []);
+
+  // Alto-falante escolhido e volume no áudio da ligação.
+  useEffect(() => {
+    const el = audio.current as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
+    if (!el) return;
+    el.volume = Math.min(1, Math.max(0, prefs.volume));
+    if (el.setSinkId) void el.setSinkId(prefs.speakerId).catch(() => undefined);
+  }, [prefs.volume, prefs.speakerId]);
+
+  // Trocou o microfone (ou os tratamentos) no meio da ligação: troca a faixa sem derrubar a chamada.
+  useEffect(() => {
+    const pc = session?.connection;
+    if (!pc || !session?.isEstablished()) return;
+    let cancelled = false;
+    void navigator.mediaDevices.getUserMedia({ audio: micConstraints(prefs) }).then((stream) => {
+      const track = stream.getAudioTracks()[0];
+      const sender = pc.getSenders().find((x) => x.track?.kind === 'audio');
+      if (cancelled || !track || !sender) { stream.getTracks().forEach((t) => t.stop()); return; }
+      const old = sender.track;
+      track.enabled = !muted;
+      void sender.replaceTrack(track).then(() => old?.stop());
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefs.micId, prefs.echo, prefs.noise, prefs.agc]);
 
   useEffect(() => {
     api.get<VoiceMe>('/voice/me').then(setMe).catch(() => setMe(null));
@@ -122,6 +204,33 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     if (incoming) ring.current.start();
     else ring.current.stop();
   }, [incoming]);
+
+  const established = !!session && session.isEstablished() && !session.isEnded();
+  useEffect(() => {
+    if (!established) { setLiveSince(null); setQuality(null); setMuted(false); return; }
+    setLiveSince((v) => v ?? Date.now());
+    const pc = session?.connection;
+    if (!pc) return;
+    let prev: { lost: number; recv: number } | null = null;
+    const t = window.setInterval(async () => {
+      try {
+        const stats = await pc.getStats();
+        let lost = 0, recv = 0, jitter = 0, rtt: number | null = null, codecId = '', codec = '';
+        stats.forEach((r) => {
+          if (r.type === 'inbound-rtp' && r.kind === 'audio') { lost = r.packetsLost ?? 0; recv = r.packetsReceived ?? 0; jitter = (r.jitter ?? 0) * 1000; codecId = r.codecId ?? ''; }
+          if (r.type === 'candidate-pair' && r.nominated && r.currentRoundTripTime !== undefined) rtt = r.currentRoundTripTime * 1000;
+        });
+        if (codecId) codec = String(stats.get(codecId)?.mimeType ?? '').replace(/^audio\//, '');
+        const dl = prev ? lost - prev.lost : lost;
+        const dr = prev ? recv - prev.recv : recv;
+        prev = { lost, recv };
+        const loss = dl + dr > 0 ? Math.max(0, (dl / (dl + dr)) * 100) : 0;
+        const level: CallQuality['level'] = loss > 5 || jitter > 60 || (rtt ?? 0) > 400 ? 'ruim' : loss > 1.5 || jitter > 30 || (rtt ?? 0) > 250 ? 'regular' : 'boa';
+        setQuality({ level, loss: Math.round(loss * 10) / 10, jitter: Math.round(jitter), rtt: rtt === null ? null : Math.round(rtt), codec });
+      } catch { /* ligação acabou */ }
+    }, 2000);
+    return () => window.clearInterval(t);
+  }, [established, session]);
 
   const stopUa = useCallback(() => {
     wantAvailable.current = false;
@@ -165,7 +274,8 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     setBusy(true);
     try {
       // Pede o microfone antes de entrar: sem ele não adianta receber chamadas.
-      const mic = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);
+      const mic = await navigator.mediaDevices.getUserMedia({ audio: micConstraints(prefsRef.current) })
+        .catch(() => navigator.mediaDevices.getUserMedia({ audio: true })).catch(() => null);
       if (!mic) throw new Error('Libere o microfone no navegador para usar o telefone.');
       mic.getTracks().forEach((t) => t.stop());
       const c = await api.get<Softphone>('/voice/softphone');
@@ -260,7 +370,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
 
   const answerSession = useCallback((s: RTCSession) => {
     try {
-      s.answer({ mediaConstraints: { audio: true, video: false }, pcConfig: { iceServers: creds.current?.iceServers ?? [] } });
+      s.answer({ mediaConstraints: { audio: micConstraints(prefsRef.current), video: false }, pcConfig: { iceServers: creds.current?.iceServers ?? [] } });
     } catch { /* já encerrada */ }
   }, []);
   autoAnswer.current = answerSession;
@@ -278,7 +388,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
       const c = creds.current;
       if (!agent || !c) return false;
       if (extensions.some((x) => x.number === ext && c.username === `a_${x.userId.replace(/-/g, '')}`)) { setError('Esse é o seu próprio ramal.'); return false; }
-      const s = agent.call(`sip:${ext}@${c.uri.split('@')[1]}`, { mediaConstraints: { audio: true, video: false }, pcConfig: { iceServers: c.iceServers } });
+      const s = agent.call(`sip:${ext}@${c.uri.split('@')[1]}`, { mediaConstraints: { audio: micConstraints(prefsRef.current), video: false }, pcConfig: { iceServers: c.iceServers } });
       wire(s);
       s.on('failed', (e) => {
         if (e.cause === 'Canceled') return;
@@ -325,7 +435,21 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     try { session?.terminate(); } catch { /* já encerrada */ }
   }, [session]);
 
+  const toggleMute = useCallback(() => {
+    if (!session || !session.isEstablished()) return;
+    try {
+      if (muted) session.unmute({ audio: true }); else session.mute({ audio: true });
+      setMuted(!muted);
+    } catch { /* já encerrada */ }
+  }, [muted, session]);
+
+  const sendDtmf = useCallback((digit: string) => {
+    if (!/^[0-9*#]$/.test(digit) || !session?.isEstablished()) return;
+    try { session.sendDTMF(digit, { transportType: 'RFC2833' as never }); } catch { /* já encerrada */ }
+  }, [session]);
+
   const value: PhoneCtx = {
+    liveSince, muted, toggleMute, sendDtmf, quality, audioPrefs: prefs, setAudioPrefs,
     internal, extensions, loadExtensions, hangupInternal,
     me, reg, error, incoming, busy, join, leave, setStatus, answer, reject,
     hangup: () => callAction((id) => api.post(`/voice/calls/${id}/hangup`)),

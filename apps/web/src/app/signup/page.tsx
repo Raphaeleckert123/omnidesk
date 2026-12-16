@@ -29,10 +29,12 @@ export default function SignupPage() {
   }
 
   return (
-    <main className="flex min-h-full items-center justify-center p-4">
-      <div className="w-full max-w-sm">
-        <h1 className="mb-6 text-center text-2xl font-semibold">Criar conta da empresa</h1>
-        <form onSubmit={submit} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+    <main className="relative flex min-h-full items-center justify-center overflow-hidden p-4">
+      <div className="login-aurora" aria-hidden><span /><span /><span /></div>
+      <div className="relative w-full max-w-sm">
+        <h1 className="mb-6 animate-fade-up text-center text-2xl font-semibold">Criar conta da <span className="rgb-text">empresa</span></h1>
+        <form onSubmit={submit} style={{ animationDelay: '90ms' }}
+          className="glow-border animate-fade-up space-y-4 rounded-2xl border border-slate-200 bg-white/85 p-6 shadow-xl shadow-slate-900/5 backdrop-blur">
           <Field label="Nome da empresa"><Input required value={form.companyName} onChange={set('companyName')} autoFocus /></Field>
           <Field label="Seu nome"><Input required value={form.name} onChange={set('name')} /></Field>
           <Field label="E-mail"><Input type="email" autoComplete="username" required value={form.email} onChange={set('email')} /></Field>
@@ -40,7 +42,7 @@ export default function SignupPage() {
             <Input type="password" autoComplete="new-password" required minLength={10} value={form.password} onChange={set('password')} />
           </Field>
           <ErrorText>{error}</ErrorText>
-          <Button type="submit" className="w-full" disabled={busy}>{busy ? 'Criando...' : 'Criar conta'}</Button>
+          <Button type="submit" className="shine w-full" disabled={busy}>{busy ? 'Criando...' : 'Criar conta'}</Button>
         </form>
         <p className="mt-4 text-center text-sm text-slate-500">
           Já tem conta? <Link href="/login" className="font-medium text-brand-600 hover:underline">Entrar</Link>
