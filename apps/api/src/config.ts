@@ -97,6 +97,20 @@ export const config = {
   backupDir: process.env.BACKUP_DIR || null,
   /** Pasta onde a API grava os próprios logs (um arquivo por dia). Vazio = só na saída padrão. */
   logDir: process.env.LOG_DIR || null,
+  /**
+   * Armazenamento externo compatível com S3 para anexos (cifrados antes de sair do servidor). Sem MEDIA_S3_BUCKET,
+   * tudo fica no disco (MEDIA_DIR). MEDIA_S3_SCOPE=recordings (padrão) manda só as gravações de chamadas; all = todos.
+   */
+  mediaS3: process.env.MEDIA_S3_BUCKET ? {
+    endpoint: process.env.MEDIA_S3_ENDPOINT || `https://s3.${process.env.MEDIA_S3_REGION || 'us-east-1'}.amazonaws.com`,
+    region: process.env.MEDIA_S3_REGION || 'us-east-1',
+    bucket: process.env.MEDIA_S3_BUCKET,
+    accessKey: process.env.MEDIA_S3_ACCESS_KEY ?? '',
+    secretKey: process.env.MEDIA_S3_SECRET_KEY ?? '',
+    pathStyle: (process.env.MEDIA_S3_PATH_STYLE ?? 'true') !== 'false',
+    prefix: (process.env.MEDIA_S3_PREFIX ?? 'omnidesk/').replace(/^\/+/, ''),
+    scope: process.env.MEDIA_S3_SCOPE === 'all' ? 'all' as const : 'recordings' as const,
+  } : null,
   /** Dias de logs guardados em LOG_DIR. */
   logKeepDays: Math.max(1, Number(process.env.LOG_KEEP_DAYS ?? 30) || 30),
 };
