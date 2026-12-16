@@ -3,6 +3,17 @@ import { NextResponse, type NextRequest } from 'next/server';
 // Endereço do tempo real (Socket.IO). Em produção atrás do Caddy é o mesmo domínio do painel.
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? 'http://localhost:3001';
 
+// Softphone falando direto com o Asterisk (sem Caddy na frente), ex.: ws://localhost:8088/ws. Vazio = mesmo domínio.
+const SIP_WS_URL = process.env.VOIP_SIP_WS_URL;
+
+function sipOrigin(): string {
+  try {
+    return SIP_WS_URL ? ` ${new URL(SIP_WS_URL).origin}` : '';
+  } catch {
+    return '';
+  }
+}
+
 function wsOrigins(): string {
   try {
     const u = new URL(WS_URL);
@@ -28,7 +39,7 @@ export function proxy(request: NextRequest) {
     "img-src 'self' blob: data:",
     "media-src 'self' blob:",
     "font-src 'self' data:",
-    `connect-src 'self' ${wsOrigins()}${isDev ? ' ws://localhost:* http://localhost:*' : ''}`,
+    `connect-src 'self' ${wsOrigins()}${sipOrigin()}${isDev ? ' ws://localhost:* http://localhost:*' : ''}`,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",

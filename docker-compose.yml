@@ -98,6 +98,9 @@ services:
         NEXT_PUBLIC_WS_URL: ${PUBLIC_API_URL:-http://localhost:3001}
     restart: unless-stopped
     depends_on: [api]
+    environment:
+      # Libera no painel a conexão do softphone com o Asterisk (Content-Security-Policy).
+      VOIP_SIP_WS_URL: ${VOIP_SIP_WS_URL:-}
     ports: ["3000:3000"]
 
   # PABX virtual (Asterisk 22): só sobe com --profile voz. Cuida do áudio; URA e filas ficam na API.
