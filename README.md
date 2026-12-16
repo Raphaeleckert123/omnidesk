@@ -181,7 +181,14 @@ Na rede local o chat é HTTP, sem criptografia: use só para demonstração.
 **Painel, telefone e interfone em outro computador:** o navegador só libera o microfone com HTTPS. No `.env`, preencha
 `LAN_IP` (IP deste computador) e `COMPOSE_PROFILES=voz,lan`, rode `docker compose up -d --build` e abra `https://LAN_IP`.
 O certificado é próprio, então o navegador avisa na primeira vez. Cada usuário tem um ramal (1001, 1002...) e liga para
-os colegas por **Ligar para ramal ou número**. O interfone é uma linha criada em **Telefonia (PABX)**.
+os colegas pelo telefone flutuante (canto da tela). Ligações entre ramais também passam pela central: ficam gravadas
+(cifradas) e aparecem em **Telefone → Ligações entre ramais**. O interfone é uma linha criada em **Telefonia (PABX)**.
+
+**Telefone do painel:** fica flutuando no canto da tela; arraste pela alça e minimize no `–` (vira uma pílula com o
+tempo da ligação e abre sozinho quando chega chamada). Na aba **Áudio** escolha microfone e fone, volume e os
+tratamentos de voz (eco, ruído, ganho), com medidor e teste de som. Durante a ligação: mudo, teclado (tons para menus
+automáticos), espera, transferir e o indicador de qualidade (perda, variação e atraso da rede). O menu lateral recolhe
+na seta `‹` e o tema (claro, escuro ou do sistema, com ou sem a animação de cores) fica no rodapé do menu.
 
 ### Testes
 
