@@ -1,6 +1,7 @@
 // Painel da plataforma (Vision Networks): criar empresa cliente, ver o consumo, suspender e reativar.
 // Roda com o seed da Empresa Demo (primeira empresa = dona da plataforma) e ALLOW_SIGNUP=true.
 import { createHmac } from 'node:crypto';
+import { generate } from 'otplib';
 import { io } from 'socket.io-client';
 
 const API = process.env.API_URL ?? 'http://localhost:3001';
@@ -33,6 +34,12 @@ check((await http('GET', '/api/platform/access', null, otherT)).data.canManage =
 check((await http('GET', '/api/platform/tenants', null, otherT)).status === 403, 'acesso: admin de outra empresa não lista clientes');
 check((await http('POST', '/api/platform/tenants', { companyName: 'Empresa Intrusa', adminName: 'Intruso', adminEmail: 'intruso@intrusa.local' }, otherT)).status === 403, 'acesso: admin de outra empresa não cria clientes');
 check((await http('GET', '/api/backups/access', null, owner)).data.canManage === true, 'backups: continua com o administrador da plataforma');
+
+// Gerenciar clientes exige o 2FA ligado em quem administra a plataforma
+let r0 = await http('POST', '/api/platform/tenants', { companyName: 'Sem Dois Fatores', adminName: 'Fulano', adminEmail: 'fulano@semdois.local' }, owner);
+check(r0.status === 403 && /2FA/.test(r0.data.message), 'criar: exige 2FA de quem administra a plataforma');
+const totp = (await http('POST', '/api/auth/2fa/setup', {}, owner)).data;
+check((await http('POST', '/api/auth/2fa/enable', { code: await generate({ secret: totp.secret }) }, owner)).status === 204, 'administrador da plataforma ativa o 2FA');
 
 // Criar empresa cliente
 let r = await http('POST', '/api/platform/tenants', { companyName: 'Padaria Pão Quente', adminName: 'Marta Dona', adminEmail: 'Marta@PaoQuente.local' }, owner);

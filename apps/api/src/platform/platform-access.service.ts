@@ -25,6 +25,13 @@ export class PlatformAccessService {
     return (await this.ownerTenantId()) === user.tenantId;
   }
 
+  /** O usuário (alvo de uma alteração) é administrador da plataforma? */
+  async isAdminUser(u: Pick<User, 'id' | 'tenantId' | 'role' | 'email'>): Promise<boolean> {
+    if (u.role !== 'admin') return false;
+    if (config.platformAdminEmails.length) return config.platformAdminEmails.includes(u.email.toLowerCase());
+    return (await this.ownerTenantId()) === u.tenantId;
+  }
+
   /** A primeira empresa cadastrada: a dona da instalação. Nunca pode ser suspensa. */
   async ownerTenantId(): Promise<string | null> {
     const [first] = await this.tenants.find({ select: sel<Tenant>('id'), order: { createdAt: 'ASC' }, take: 1 });

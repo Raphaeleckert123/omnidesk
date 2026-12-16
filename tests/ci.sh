@@ -34,6 +34,8 @@ cd "$ROOT/tests"
 fresh
 node fluxo-atendimento.test.mjs
 node seguranca.test.mjs
+# Administrador da plataforma por e-mail (protege a conta dele de outros admins da mesma empresa)
+export PLATFORM_ADMIN_EMAILS=admin@teste.invalid
 fresh
 node fase2.test.mjs
 node fase3.test.mjs
@@ -41,6 +43,7 @@ node cripto.test.mjs
 node backup.test.mjs
 node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON notificacoes.test.mjs
 node whatsapp-conexao.test.mjs
+node endurecimento.test.mjs
 node plataforma.test.mjs
 # Painel restrito à rede da empresa / VPN
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"

@@ -81,15 +81,18 @@ Segurança e LGPD da Fase 3:
 - **2FA (TOTP)** com QR Code; segredo criptografado no banco.
 - **Proteção contra força bruta sem permitir que estranhos tranquem contas:** 5 senhas erradas bloqueiam só o par conta + IP por 15 min; ataques distribuídos (muitas falhas na conta ou na empresa) passam a exigir um aparelho já conectado, e quem já está logado naquele navegador continua entrando. Contadores no Redis. Mais **limite de requisições** por IP (mais restrito no login).
 - **2FA resistente a força bruta e reuso:** no máximo 5 códigos por login e 15 por conta a cada 15 min; cada etapa de verificação e cada código valem uma única vez.
+- **Sessão roubada não chuta senha nem código:** trocar a senha e ligar ou desligar o 2FA aceitam 5 erros por conta a cada 15 min (registrados na auditoria); o código do 2FA usado uma vez não serve de novo.
+- **2FA perdido:** o administrador desliga o 2FA de outra pessoa (*Usuários > Editar > Desligar 2FA*); as sessões dela caem na hora e o fato fica na auditoria.
+- **Conta do administrador da plataforma protegida:** com `PLATFORM_ADMIN_EMAILS`, outros administradores da mesma empresa não trocam a senha dela, não rebaixam, não desativam nem desligam o 2FA. Criar, suspender e reativar empresas clientes exige 2FA ligado.
 - **Webchat:** limite de mensagens por visitante (não só por IP).
 - **IA protegida contra falas forjadas:** cada mensagem vai ao modelo marcada com quem a enviou, e o cliente não consegue se passar por atendente dentro do texto.
 - **Painel só pela rede da empresa ou VPN** (`PANEL_ALLOWED_NETWORKS`): da internet, só o webchat, o webhook oficial do WhatsApp e links de mídia assinados respondem. Conferido no Caddy e na API.
 - **Acesso remoto só com liberação e 2FA** (`PANEL_REMOTE_NETWORKS`): pela VPN de acesso remoto (Tailscale ou WireGuard), o painel só abre para contas que o admin liberou e que têm 2FA ativo; o 2FA não pode ser desligado de fora da empresa.
 - **IPv6 e HTTP/3** em produção; limites de tentativa contam a faixa /64 inteira, e a proteção SSRF reconhece IPv4 escondido em formatos IPv6.
 - **Logout encerra o token de acesso na hora** (não só a renovação) e derruba o tempo real daquela sessão.
-- **Painel com Content-Security-Policy (nonce por requisição) e HSTS**; a API recusa subir com segredos de exemplo.
-- **Access token** de 15 minutos, guardado só na memória do navegador. **Refresh token** em cookie `HttpOnly` + `SameSite=Strict`, guardado no banco só como hash e **trocado a cada uso**. Se um token antigo for reutilizado (sinal de roubo), a sessão inteira é revogada.
-- Desativar um usuário, mudar o perfil ou trocar a senha **derruba o acesso em até 10 segundos**, inclusive a conexão em tempo real.
+- **Painel com Content-Security-Policy (nonce por requisição) e HSTS**; a API recusa subir com segredos de exemplo, com os dois segredos JWT iguais ou com `DB_SYNC=true` em produção.
+- **Access token** de 15 minutos, guardado só na memória do navegador. **Refresh token** em cookie `HttpOnly` + `SameSite=Strict`, guardado no banco só como hash e **trocado a cada uso** (de forma atômica: dois pedidos simultâneos com o mesmo token não abrem duas sessões). Se um token antigo for reutilizado (sinal de roubo), a sessão inteira é revogada.
+- Desativar um usuário, mudar o perfil ou trocar a senha **derruba o acesso** (na hora no servidor que recebeu a mudança, em até 10 segundos nos demais), inclusive a conexão em tempo real.
 - **Isolamento por empresa e por setor** em todas as consultas. Atendente só vê conversas dele ou da fila dos seus setores. Eventos em tempo real só vão para quem pode ver.
 - Segredos dos canais (tokens da Meta) **criptografados com AES-256-GCM** e nunca devolvidos pela API.
 - **Conteúdo criptografado em repouso**: texto das mensagens, prévias, nomes e arquivos de anexo, análises da IA
@@ -166,6 +169,7 @@ node cripto.test.mjs                    # criptografia em repouso (depois da Fas
 node backup.test.mjs                    # backup completo e restauração (depois do cripto; precisa do age, LOG_DIR e BACKUP_DIR)
 node notificacoes.test.mjs              # regras dos avisos do navegador aplicadas aos eventos reais da API
 node whatsapp-conexao.test.mjs          # conexão rápida do WhatsApp contra a Meta simulada (META_* de teste, ver tests/ci.sh)
+node endurecimento.test.mjs             # tentativas com sessão aberta, renovação simultânea, reset do 2FA, conta do admin da plataforma
 node plataforma.test.mjs                # empresas clientes: criar, consumo, suspender (painel, webchat, WhatsApp) e reativar
 node acesso-remoto.test.mjs             # zona remota (VPN, PANEL_* de teste em tests/ci.sh): só contas liberadas e com 2FA, nada de desligar o 2FA de fora
 ```

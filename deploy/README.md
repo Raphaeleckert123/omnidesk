@@ -290,6 +290,10 @@ Cada cliente é uma empresa separada no mesmo servidor, com dados isolados. Quem
 A sua empresa (a primeira) nunca pode ser suspensa. Criações, suspensões e reativações ficam na auditoria da
 plataforma e na do cliente; tentativas de login durante a suspensão também.
 
+Para criar, suspender ou reativar empresas, **ative o 2FA** em *Minha conta* (a tela recusa sem ele).
+Recomendado preencher `PLATFORM_ADMIN_EMAILS` com o seu e-mail: assim outro administrador da sua empresa não consegue
+trocar a sua senha, desligar o seu 2FA, rebaixar ou desativar a sua conta.
+
 Deixe `ALLOW_SIGNUP=false` para que só você crie empresas.
 
 ## Por que assim (segurança)

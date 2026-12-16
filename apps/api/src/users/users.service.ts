@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { PlatformAccessService } from '../platform/platform-access.service.js';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
@@ -19,6 +20,7 @@ export class UsersService {
     private readonly realtime: RealtimeService,
     private readonly routing: RoutingService,
     private readonly tokens: TokenVerifier,
+    private readonly platform: PlatformAccessService,
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(Department) private readonly departments: Repository<Department>,
     @InjectRepository(DepartmentMember) private readonly members: Repository<DepartmentMember>,
@@ -59,6 +61,30 @@ export class UsersService {
     return { id: user.id };
   }
 
+  /**
+   * A conta de quem administra a plataforma (todas as empresas) só é alterada por outro administrador da plataforma:
+   * um administrador comum da mesma empresa não pode trocar a senha dela, rebaixar, desativar ou desligar o 2FA.
+   */
+  private async assertCanTouchPlatformAdmin(actor: AuthUser, target: User) {
+    if (target.id === actor.id || !(await this.platform.isAdminUser(target))) return;
+    if (!(await this.platform.isAdmin(actor))) {
+      throw new ForbiddenException('Esta conta administra a plataforma e só pode ser alterada por outro administrador da plataforma');
+    }
+  }
+
+  async resetTotp(actor: AuthUser, id: string, ip?: string) {
+    if (id === actor.id) throw new BadRequestException('Para desligar o seu próprio 2FA, use Minha conta');
+    const user = await this.users.findOneBy({ id, tenantId: actor.tenantId });
+    if (!user) throw new NotFoundException('Usuário não encontrado');
+    if (!user.totpEnabled) throw new BadRequestException('Este usuário não tem 2FA ativo');
+    await this.assertCanTouchPlatformAdmin(actor, user);
+    await this.users.update(id, { totpEnabled: false, totpSecret: null, tokenVersion: user.tokenVersion + 1 });
+    await this.auth.revokeAllSessions(id);
+    this.tokens.invalidate(id);
+    this.realtime.disconnectUser(id);
+    await this.audit.log({ tenantId: actor.tenantId, userId: actor.id, action: 'user.2fa_reset', entity: 'user', entityId: id, ip });
+  }
+
   async update(actor: AuthUser, id: string, dto: UpdateUserDto, ip?: string) {
     const user = await this.users.findOneBy({ id, tenantId: actor.tenantId });
     if (!user) throw new NotFoundException('Usuário não encontrado');
@@ -69,6 +95,7 @@ export class UsersService {
       const admins = await this.users.countBy({ tenantId: actor.tenantId, role: 'admin', active: true });
       if (admins <= 1) throw new BadRequestException('A empresa precisa de ao menos um administrador ativo');
     }
+    if (dto.password || dto.active === false || (dto.role && dto.role !== user.role)) await this.assertCanTouchPlatformAdmin(actor, user);
     await this.assertDepartments(actor.tenantId, dto.departmentIds);
 
     const revokeSessions = dto.active === false || (dto.role && dto.role !== user.role) || !!dto.password;

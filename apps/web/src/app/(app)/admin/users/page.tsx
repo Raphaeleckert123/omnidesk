@@ -27,6 +27,18 @@ export default function UsersPage() {
 
   const deptName = (id: string) => departments.find((d) => d.id === id)?.name ?? '?';
 
+  async function reset2fa() {
+    if (!form?.id || !confirm(`Desligar o 2FA de ${form.name}? A pessoa sai de todos os aparelhos e precisa ativar de novo em Minha conta, na rede da empresa.`)) return;
+    setError('');
+    try {
+      await api.post(`/users/${form.id}/reset-2fa`);
+      setForm({ ...form, totpEnabled: false });
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   async function save() {
     if (!form) return;
     setError('');
@@ -137,6 +149,12 @@ export default function UsersPage() {
                 que a pessoa ativa em Minha conta estando na rede da empresa.
                 {form.id && (form.totpEnabled ? ' O 2FA desta conta está ativo.' : ' Esta conta ainda não ativou o 2FA.')}
               </p>
+            </div>
+          )}
+          {form.id && form.id !== me?.id && form.totpEnabled && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm">
+              <span className="text-slate-600">Verificação em duas etapas ativa. Perdeu o celular?</span>
+              <Button variant="secondary" className="shrink-0" onClick={reset2fa}>Desligar 2FA</Button>
             </div>
           )}
           <ErrorText>{error}</ErrorText>

@@ -1,4 +1,4 @@
-import { Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Param, Post, Query, Req } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Header, HttpCode, Logger, NotFoundException, Param, Post, Query, Req } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { RawBodyRequest } from '@nestjs/common';
@@ -43,6 +43,7 @@ export class WhatsAppController {
    * (configurado uma vez no painel da Meta) e encaminha cada evento para o canal do número certo.
    */
   @Get('app')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
   verifyApp(@Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string) {
     const expected = config.meta.webhookVerifyToken;
     if (mode === 'subscribe' && expected && typeof token === 'string' && safeEqual(token, expected)) return challenge;
@@ -74,6 +75,7 @@ export class WhatsAppController {
 
   /** Verificação do webhook feita pela Meta ao configurar o app. */
   @Get(':key')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
   async verify(@Param('key') key: string, @Query('hub.mode') mode: string, @Query('hub.verify_token') token: string, @Query('hub.challenge') challenge: string) {
     const { secrets } = await this.load(key);
     if (mode === 'subscribe' && secrets.verifyToken && typeof token === 'string' && safeEqual(token, secrets.verifyToken)) {
