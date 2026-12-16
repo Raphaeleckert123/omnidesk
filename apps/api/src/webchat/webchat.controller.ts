@@ -11,6 +11,7 @@ import { Public } from '../common/decorators.js';
 import type { VisitorAuth } from '../common/types.js';
 import { toVisitorMessage } from '../conversations/channel-dispatcher.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
+import { TenantStatusService } from '../common/tenant-status.service.js';
 import { MessagingService } from '../conversations/messaging.service.js';
 import { Channel, Contact, Conversation, Message } from '../entities/index.js';
 import { VisitorTokenService } from './visitor-token.service.js';
@@ -57,6 +58,7 @@ export class WebchatController {
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Conversation) private readonly convRepo: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
+    private readonly tenantStatus: TenantStatusService,
   ) {}
 
   @Get(':key/config')
@@ -104,6 +106,7 @@ export class WebchatController {
     if ((await this.redis.hit(`wc:msg:${v.contactId}`, 60)) > config.visitorMessagesPerMinute) {
       throw new HttpException('Muitas mensagens em pouco tempo. Aguarde um instante.', HttpStatus.TOO_MANY_REQUESTS);
     }
+    await this.assertOpen(v.tenantId);
     const channel = await this.channels.findOneByOrFail({ id: v.channelId, tenantId: v.tenantId });
     const contact = await this.contacts.findOneByOrFail({ id: v.contactId, tenantId: v.tenantId });
     const msg = await this.conversations.handleInbound({ channel, contact, body: dto.body });
@@ -113,7 +116,15 @@ export class WebchatController {
   private async findChannel(key: string) {
     const ch = await this.channels.findOneBy({ publicKey: key, type: 'webchat', active: true });
     if (!ch) throw new NotFoundException('Canal não encontrado');
+    await this.assertOpen(ch.tenantId);
     return ch;
+  }
+
+  /** Empresa suspensa: o widget mostra que o atendimento está indisponível. */
+  private async assertOpen(tenantId: string) {
+    if (await this.tenantStatus.isSuspended(tenantId)) {
+      throw new HttpException('Atendimento indisponível no momento.', HttpStatus.SERVICE_UNAVAILABLE);
+    }
   }
 }
 

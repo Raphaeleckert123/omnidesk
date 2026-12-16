@@ -8,6 +8,7 @@ import { Repository } from 'typeorm';
 import { Public } from '../common/decorators.js';
 import { config } from '../config.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
+import { TenantStatusService } from '../common/tenant-status.service.js';
 import { Channel, Contact, Message } from '../entities/index.js';
 import type { DeliveryStatus } from '../entities/message.entity.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
@@ -33,6 +34,7 @@ export class WhatsAppController {
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
+    private readonly tenantStatus: TenantStatusService,
   ) {}
 
   /**
@@ -106,6 +108,11 @@ export class WhatsAppController {
   }
 
   private async process(channel: Channel, value: WebhookValue) {
+    // Empresa suspensa: as mensagens novas não entram (sem resposta automática nem fila) até reativar.
+    if (value.messages?.length && (await this.tenantStatus.isSuspended(channel.tenantId))) {
+      this.logger.warn(`Empresa ${channel.tenantId} suspensa: ${value.messages.length} mensagem(ns) do WhatsApp ignorada(s)`);
+      value = { ...value, messages: [] };
+    }
     for (const m of value.messages ?? []) {
       try {
         await this.handleMessage(channel, m, value.contacts ?? []);

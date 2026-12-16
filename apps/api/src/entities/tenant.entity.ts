@@ -47,5 +47,8 @@ export class Tenant {
   @Column({ length: 120 }) name: string;
   @Column({ length: 60, unique: true }) slug: string;
   @Column({ type: 'jsonb', default: {} }) settings: TenantSettings;
+  /** Suspensa pelo administrador da plataforma: ninguém entra no painel e os canais param de atender. */
+  @Column({ type: 'timestamptz', nullable: true }) suspendedAt: Date | null;
+  @Column({ type: 'varchar', length: 300, nullable: true }) suspendReason: string | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
 }

@@ -21,6 +21,7 @@ WhatsApp Cloud API, editor visual de fluxos (chatbot/URA), mídias e painel em t
 | **Webchat** | Widget para qualquer site, com uma linha de código. Cor e nome configuráveis. Reconecta sozinho e recupera o histórico. |
 | **WhatsApp (Cloud API oficial)** | Webhook com verificação da Meta e validação da assinatura HMAC; recebimento de texto, botões e respostas de listas; envio de texto; status de entrega (enviado/entregue/lido/falhou); eventos duplicados ignorados. |
 | **Painel de indicadores** | Fila, em atendimento, finalizados hoje, espera média, tempo da 1ª resposta, duração média, situação por setor e por atendente. |
+| **Empresas clientes (plataforma)** | Tela só do administrador da plataforma: cria a empresa com o primeiro administrador (senha provisória mostrada uma vez), mostra o uso de cada cliente (usuários, canais, conversas, mensagens recebidas e enviadas no período, arquivos, IA do mês, última mensagem) e suspende ou reativa. Suspensa, a equipe sai na hora e não entra, o chat do site some e o WhatsApp para de receber; nada é apagado. |
 | **Auditoria** | Logins, falhas, bloqueios, 2FA, alterações de usuários, setores, canais, transferências e finalizações. |
 | **API REST** | Tudo que o painel faz está disponível em `/api/*` (lista abaixo). |
 
@@ -165,6 +166,7 @@ node cripto.test.mjs                    # criptografia em repouso (depois da Fas
 node backup.test.mjs                    # backup completo e restauração (depois do cripto; precisa do age, LOG_DIR e BACKUP_DIR)
 node notificacoes.test.mjs              # regras dos avisos do navegador aplicadas aos eventos reais da API
 node whatsapp-conexao.test.mjs          # conexão rápida do WhatsApp contra a Meta simulada (META_* de teste, ver tests/ci.sh)
+node plataforma.test.mjs                # empresas clientes: criar, consumo, suspender (painel, webchat, WhatsApp) e reativar
 node acesso-remoto.test.mjs             # zona remota (VPN, PANEL_* de teste em tests/ci.sh): só contas liberadas e com 2FA, nada de desligar o 2FA de fora
 ```
 

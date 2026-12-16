@@ -60,6 +60,11 @@ export const config = {
   tenantFailLimit: Number(process.env.LOGIN_TENANT_FAIL_LIMIT ?? 100),
   /** Quem pode ver e pedir backups do servidor. Vazio = administradores da primeira empresa cadastrada. */
   backupAdminEmails: (process.env.BACKUP_ADMIN_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+  /**
+   * Administradores da plataforma (quem vende o OmniDesk): criam, suspendem e acompanham as empresas clientes.
+   * Vazio = os de BACKUP_ADMIN_EMAILS; se também vazio, os administradores da primeira empresa cadastrada.
+   */
+  platformAdminEmails: (process.env.PLATFORM_ADMIN_EMAILS || process.env.BACKUP_ADMIN_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
   /** Pasta de backups vista pela API (só leitura), para mostrar no painel se os arquivos ainda existem. */
   backupDir: process.env.BACKUP_DIR || null,
   /** Pasta onde a API grava os próprios logs (um arquivo por dia). Vazio = só na saída padrão. */

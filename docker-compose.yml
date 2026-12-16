@@ -60,6 +60,8 @@ services:
       LOG_KEEP_DAYS: ${LOG_KEEP_DAYS:-30}
       # Quem vê e pede backups no painel. Vazio = administradores da primeira empresa cadastrada.
       BACKUP_ADMIN_EMAILS: ${BACKUP_ADMIN_EMAILS:-}
+      # Quem administra as empresas clientes (tela "Empresas clientes"). Vazio = mesma regra dos backups.
+      PLATFORM_ADMIN_EMAILS: ${PLATFORM_ADMIN_EMAILS:-}
       # Conexão rápida do WhatsApp (botão "Conectar WhatsApp"): app da Meta do provedor. Vazio = só conexão manual.
       META_APP_ID: ${META_APP_ID:-}
       META_APP_SECRET: ${META_APP_SECRET:-}

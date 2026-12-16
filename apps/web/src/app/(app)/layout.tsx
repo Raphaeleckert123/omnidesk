@@ -11,7 +11,7 @@ import { SocketProvider, useSocket, useSocketEvent } from '@/lib/socket';
 import { ROLE_LABEL, type Role } from '@/lib/types';
 
 /** fullLoad: abre com recarga da página, para valerem os cabeçalhos de segurança próprios daquela tela. */
-interface NavItem { href: string; label: string; roles?: Role[]; platform?: boolean; fullLoad?: boolean }
+interface NavItem { href: string; label: string; roles?: Role[]; platform?: 'backups' | 'clients'; fullLoad?: boolean }
 
 const NAV: { section?: string; items: NavItem[] }[] = [
   { items: [
@@ -28,7 +28,10 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     { href: '/admin/knowledge', label: 'Base de conhecimento', roles: ['admin', 'supervisor'] },
     { href: '/admin/quick-replies', label: 'Respostas rápidas', roles: ['admin', 'supervisor'] },
     { href: '/admin/audit', label: 'Auditoria', roles: ['admin'] },
-    { href: '/admin/backups', label: 'Backups', roles: ['admin'], platform: true },
+    { href: '/admin/backups', label: 'Backups', roles: ['admin'], platform: 'backups' },
+  ] },
+  { section: 'Plataforma', items: [
+    { href: '/admin/clients', label: 'Empresas clientes', roles: ['admin'], platform: 'clients' },
   ] },
 ];
 
@@ -57,11 +60,12 @@ function Shell({ children }: { children: ReactNode }) {
   // No celular o menu vira uma gaveta, que fecha sozinha ao trocar de tela.
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => { setMenuOpen(false); }, [pathname]);
-  // Backups cobrem o servidor inteiro: o menu só aparece para o administrador da plataforma.
-  const [platformAdmin, setPlatformAdmin] = useState(false);
+  // Backups e empresas clientes cobrem o servidor inteiro: só aparecem para o administrador da plataforma.
+  const [platform, setPlatform] = useState({ backups: false, clients: false });
   useEffect(() => {
     if (user?.role !== 'admin') return;
-    api.get<{ canManage: boolean }>('/backups/access').then((r) => setPlatformAdmin(r.canManage)).catch(() => {});
+    api.get<{ canManage: boolean }>('/backups/access').then((r) => setPlatform((p) => ({ ...p, backups: r.canManage }))).catch(() => {});
+    api.get<{ canManage: boolean }>('/platform/access').then((r) => setPlatform((p) => ({ ...p, clients: r.canManage }))).catch(() => {});
   }, [user?.role]);
 
   useSocketEvent<{ status: 'available' | 'paused' }>('agent_status', ({ status }) => user && setUser({ ...user, agentStatus: status }));
@@ -108,7 +112,7 @@ function Shell({ children }: { children: ReactNode }) {
 
         <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-2">
           {NAV.map((group, i) => {
-            const items = group.items.filter((it) => (!it.roles || it.roles.includes(user.role)) && (!it.platform || platformAdmin));
+            const items = group.items.filter((it) => (!it.roles || it.roles.includes(user.role)) && (!it.platform || platform[it.platform]));
             if (!items.length) return null;
             return (
               <div key={i}>

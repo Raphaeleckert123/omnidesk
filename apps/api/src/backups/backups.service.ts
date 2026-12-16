@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { In, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { config } from '../config.js';
-import { BackupRun, Tenant, User } from '../entities/index.js';
-import { sel, type AuthUser } from '../common/types.js';
+import { BackupRun } from '../entities/index.js';
+import type { AuthUser } from '../common/types.js';
+import { PlatformAccessService } from '../platform/platform-access.service.js';
 
 /** Pedido parado na fila há mais que isso: o serviço de backup provavelmente não está rodando. */
 const STALLED_MS = 3 * 60_000;
@@ -20,19 +21,13 @@ const STALLED_MS = 3 * 60_000;
 export class BackupsService {
   constructor(
     @InjectRepository(BackupRun) private readonly runs: Repository<BackupRun>,
-    @InjectRepository(User) private readonly users: Repository<User>,
-    @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
     private readonly audit: AuditService,
+    private readonly platform: PlatformAccessService,
   ) {}
 
   async canManage(user: AuthUser): Promise<boolean> {
-    if (user.role !== 'admin') return false;
-    if (config.backupAdminEmails.length) {
-      const u = await this.users.findOne({ where: { id: user.id }, select: sel<User>('id', 'email') });
-      return !!u && config.backupAdminEmails.includes(u.email.toLowerCase());
-    }
-    const [first] = await this.tenants.find({ select: sel<Tenant>('id'), order: { createdAt: 'ASC' }, take: 1 });
-    return first?.id === user.tenantId;
+    // BACKUP_ADMIN_EMAILS, se preenchido, manda; senão vale a regra geral de administrador da plataforma.
+    return this.platform.isAdmin(user, config.backupAdminEmails.length ? config.backupAdminEmails : config.platformAdminEmails);
   }
 
   private async assertCanManage(user: AuthUser) {

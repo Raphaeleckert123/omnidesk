@@ -41,6 +41,7 @@ node cripto.test.mjs
 node backup.test.mjs
 node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON notificacoes.test.mjs
 node whatsapp-conexao.test.mjs
+node plataforma.test.mjs
 # Painel restrito à rede da empresa / VPN
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
 # Acesso remoto pela VPN (ex.: Tailscale) só para contas liberadas e com 2FA

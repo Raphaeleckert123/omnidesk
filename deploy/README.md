@@ -272,6 +272,26 @@ omni up -d --build
 
 As migrações do banco rodam sozinhas quando a API sobe. Faça um backup antes de atualizar (painel ou `omni exec backup sh /backup.sh now`).
 
+## 9. Empresas clientes (vender o OmniDesk para outras empresas)
+
+Cada cliente é uma empresa separada no mesmo servidor, com dados isolados. Quem administra a plataforma
+(`PLATFORM_ADMIN_EMAILS`; vazio = mesma regra dos backups: a primeira empresa cadastrada, a sua) vê no menu
+*Plataforma > Empresas clientes*:
+
+- **Nova empresa:** nome da empresa, nome e e-mail do administrador. A senha provisória aparece **uma única vez**:
+  passe por um canal seguro e peça para ele trocar a senha e ativar o 2FA no primeiro acesso.
+- **Uso de cada cliente:** usuários, canais, conversas e mensagens (recebidas e enviadas) no período escolhido,
+  espaço dos arquivos, consumo de IA no mês e a data da última mensagem. Serve de base para a cobrança.
+- **Suspender** (com motivo opcional, que só você vê): a equipe do cliente sai do painel na hora e não consegue entrar,
+  o chat do site some e as mensagens novas do WhatsApp **não entram no sistema** enquanto durar a suspensão
+  (o webhook responde normalmente para a Meta não insistir). Nada é apagado.
+- **Reativar:** tudo volta como estava; a equipe entra de novo com as mesmas senhas.
+
+A sua empresa (a primeira) nunca pode ser suspensa. Criações, suspensões e reativações ficam na auditoria da
+plataforma e na do cliente; tentativas de login durante a suspensão também.
+
+Deixe `ALLOW_SIGNUP=false` para que só você crie empresas.
+
 ## Por que assim (segurança)
 
 - **Só o Caddy fica exposto**, em IPv4 e IPv6, com HTTP/1.1, HTTP/2 e HTTP/3. API e painel escutam só em `127.0.0.1`; banco e Redis ficam na rede interna do Docker.
