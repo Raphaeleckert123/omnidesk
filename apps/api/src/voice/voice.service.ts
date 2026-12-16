@@ -16,7 +16,7 @@ import { MediaService } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { AcdStore, queueScore, type AgentState, type AgentVoiceStatus, type LiveCall } from './acd.store.js';
 import { AriClient, AriError, type AriChannel, type AriEvent } from './ari.client.js';
-import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredentials, channelIdFromEndpoint, trunkEndpoint } from './asterisk-config.service.js';
+import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredentials, channelIdFromEndpoint, intercomEndpoint, intercomSipPassword, trunkEndpoint } from './asterisk-config.service.js';
 import { checkAllowed, dialString, failureText, NumberError, numberVariants, outboundRules, parseNumber } from './outbound.js';
 import type { PromptName } from './prompts.js';
 
@@ -251,7 +251,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       return;
     }
     const tenantId = channel.tenantId;
-    const maxCalls = channel.settings?.trunk?.maxCalls;
+    const maxCalls = channel.settings?.intercom ? 1 : channel.settings?.trunk?.maxCalls;
     if (maxCalls && (await this.activeOnChannel(tenantId, channel.id)) >= maxCalls) {
       // Limite do tronco: protege contra inundação de chamadas e mantém a central dentro do que ela aguenta.
       this.logger.warn(`Canal ${channel.name}: ${maxCalls} chamadas simultâneas (limite); chamada recusada`);
@@ -753,6 +753,28 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       displayName: u.name,
       iceServers: config.voice.iceServers,
     };
+  }
+
+  /** Dados para a página pública do interfone. A credencial só serve para chamar a fila deste canal. */
+  async intercom(key: string) {
+    const ch = await this.channels.findOneBy({ publicKey: key, type: 'voice', active: true });
+    if (!ch?.settings?.intercom || !this.ari.enabled || config.voice.sipProxy) throw new NotFoundException('Interfone não encontrado');
+    const endpoint = intercomEndpoint(ch.id);
+    if (!this.asteriskConfig.hasEndpoint(endpoint)) await this.asteriskConfig.sync();
+    return {
+      name: ch.name, wsUrl: config.voice.sipWsUrl, domain: config.voice.sipDomain, username: endpoint,
+      password: intercomSipPassword(ch.id, ch.publicKey), iceServers: config.voice.iceServers,
+    };
+  }
+
+  /** Lista de ramais da empresa (quem é quem e quem está com o telefone ligado). */
+  async extensions(user: AuthUser) {
+    if (!this.ari.enabled || config.voice.sipProxy) return [];
+    const numbers = await this.asteriskConfig.extensions(user.tenantId);
+    const users = await this.users.find({ where: { tenantId: user.tenantId, active: true }, order: { createdAt: 'ASC' } });
+    return Promise.all(users.map(async (u) => ({
+      userId: u.id, name: u.name, number: numbers.get(u.id) ?? '', online: await this.endpointOnline(u.id).catch(() => false),
+    })));
   }
 
   async myState(user: AuthUser) {

@@ -43,7 +43,7 @@ import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
 import { AcdStore } from './voice/acd.store.js';
 import { AriClient } from './voice/ari.client.js';
 import { AsteriskConfigService } from './voice/asterisk-config.service.js';
-import { VoiceController } from './voice/voice.controller.js';
+import { IntercomController, VoiceController } from './voice/voice.controller.js';
 import { VoiceService } from './voice/voice.service.js';
 
 @Module({
@@ -56,7 +56,7 @@ import { VoiceService } from './voice/voice.service.js';
   controllers: [
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, DashboardController, AuditController, WebchatController, WhatsAppController,
-    FlowsController, SettingsController, MediaController, AiController, VoiceController, BackupsController,
+    FlowsController, SettingsController, MediaController, AiController, VoiceController, IntercomController, BackupsController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ClientThrottlerGuard },

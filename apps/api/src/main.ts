@@ -38,6 +38,8 @@ async function bootstrap() {
           styleSrc: ["'self'", "'unsafe-inline'"],
           connectSrc: ["'self'", 'ws:', 'wss:'],
           imgSrc: ["'self'", 'data:'],
+          // Sem HTTPS (rede local), esta regra faria o navegador pedir widget.js por https:// e a página não abriria.
+          ...(config.publicApiUrl.startsWith('http://') ? { upgradeInsecureRequests: null } : {}),
         },
       },
     }),
@@ -50,6 +52,12 @@ async function bootstrap() {
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (isPublicPath(req.path) || isPanelAllowed(req.ip)) return next();
     res.status(403).json({ statusCode: 403, message: PANEL_DENIED });
+  });
+
+  // Endereço curto da página de chat, fácil de digitar no celular: /chat abre o canal de CHAT_PAGE_CHANNEL.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.path !== '/chat' || !config.chatPageChannel) return next();
+    res.redirect(`/chat.html?channel=${encodeURIComponent(config.chatPageChannel)}`);
   });
 
   // CORS: API pública do webchat aceita qualquer site; o restante só as origens do painel.

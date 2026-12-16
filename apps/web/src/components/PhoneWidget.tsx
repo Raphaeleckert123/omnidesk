@@ -32,10 +32,22 @@ export function PhoneWidget() {
   const [number, setNumber] = useState('');
   const [dialing, setDialing] = useState(false);
   const me = phone?.me;
+  const { user } = useAuth();
   useTicker(!!me?.call);
   if (!phone || !me?.enabled) return null;
   const { call, status } = me;
   const live = status !== 'offline';
+  const { internal } = phone;
+  const own = phone.extensions.find((x) => x.userId === user?.id)?.number;
+  const colleagues = phone.extensions.filter((x) => x.userId !== user?.id);
+
+  async function dial(n: string) {
+    if (!n.trim()) return;
+    setDialing(true);
+    const ok = await phone!.dial({ number: n });
+    setDialing(false);
+    if (ok) { setNumber(''); setDialOpen(false); }
+  }
 
   return (
     <div className="space-y-2 rounded-lg border border-slate-200 p-2.5">
@@ -46,17 +58,27 @@ export function PhoneWidget() {
         </span>
         {live && phone.reg !== 'registered' && <span className="text-xs text-amber-700">conectando...</span>}
       </div>
+      {own && <div className="text-xs text-slate-500">Seu ramal: <b>{own}</b></div>}
       {status === 'paused' && me.reason && <div className="text-xs text-slate-500">{me.reason}</div>}
       {!me.connected && live && <div className="text-xs text-red-700">Servidor de voz fora do ar.</div>}
 
       {phone.incoming && (
         <div className="space-y-2 rounded-lg bg-sky-50 p-2">
-          <div className="text-sm font-medium text-sky-900">{call?.contactName || call?.from || 'Chamada'}</div>
+          <div className="text-sm font-medium text-sky-900">{call?.contactName || call?.from || internal?.name || 'Chamada'}</div>
           {call && <div className="text-xs text-sky-800">{call.from} · {call.departmentName}</div>}
+          {internal && <div className="text-xs text-sky-800">Ramal {internal.number}</div>}
           <div className="flex gap-2">
             <Button className="flex-1 py-1" onClick={phone.answer}>Atender</Button>
             <Button variant="secondary" className="py-1" onClick={phone.reject}>Recusar</Button>
           </div>
+        </div>
+      )}
+
+      {internal && internal.state !== 'ringing' && (
+        <div className="space-y-2 rounded-lg bg-red-50 p-2">
+          <div className="text-sm font-medium text-red-900">{internal.name}</div>
+          <div className="text-xs text-red-800">Ramal {internal.number} · {internal.state === 'live' ? 'em ligação' : 'chamando...'}</div>
+          <Button variant="danger" className="px-2 py-1 text-xs" onClick={phone.hangupInternal}>Desligar</Button>
         </div>
       )}
 
@@ -90,22 +112,25 @@ export function PhoneWidget() {
         {(status === 'paused' || status === 'wrapup') && (
           <Button className="flex-1 py-1 text-xs" onClick={() => phone.setStatus('available')}>Ficar disponível</Button>
         )}
-        {live && !call && <Button variant="ghost" className="py-1 text-xs" disabled={phone.busy} onClick={phone.leave}>Sair</Button>}
+        {live && !call && !internal && <Button variant="ghost" className="py-1 text-xs" disabled={phone.busy} onClick={phone.leave}>Sair</Button>}
       </div>
-      {!call && !phone.incoming && (dialOpen ? (
-        <form className="flex gap-1.5" onSubmit={async (e) => {
-          e.preventDefault();
-          if (!number.trim()) return;
-          setDialing(true);
-          const ok = await phone.dial({ number });
-          setDialing(false);
-          if (ok) { setNumber(''); setDialOpen(false); }
-        }}>
-          <Input autoFocus inputMode="tel" placeholder="(11) 98888-7777" value={number} onChange={(e) => setNumber(e.target.value)} className="py-1 text-xs" />
+      {!call && !internal && !phone.incoming && (dialOpen ? (<>
+        <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); void dial(number); }}>
+          <Input autoFocus inputMode="tel" placeholder="Ramal ou número" value={number} onChange={(e) => setNumber(e.target.value)} className="py-1 text-xs" />
           <Button type="submit" className="px-2 py-1 text-xs" disabled={dialing}>Ligar</Button>
         </form>
-      ) : (
-        <button type="button" className="text-xs text-brand-700 hover:underline" onClick={() => setDialOpen(true)}>Ligar para um número</button>
+        <ul className="max-h-32 overflow-y-auto text-xs">
+          {colleagues.map((x) => (
+            <li key={x.userId}>
+              <button type="button" disabled={dialing} onClick={() => dial(x.number)} className="flex w-full items-center gap-2 rounded px-1 py-1 text-left hover:bg-slate-100">
+                <span className={cx('h-2 w-2 shrink-0 rounded-full', x.online ? 'bg-emerald-500' : 'bg-slate-300')} title={x.online ? 'Telefone ligado' : 'Telefone desligado'} />
+                <span className="tabular-nums">{x.number}</span><span className="truncate">{x.name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </>) : (
+        <button type="button" className="text-xs text-brand-700 hover:underline" onClick={() => { phone.loadExtensions(); setDialOpen(true); }}>Ligar para ramal ou número</button>
       ))}
       {phone.error && <div className="text-xs"><ErrorText>{phone.error}</ErrorText></div>}
 

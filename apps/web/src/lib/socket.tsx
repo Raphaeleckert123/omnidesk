@@ -3,8 +3,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { getAccessToken, refreshSession } from './api';
+import { apiOrigin } from './origin';
 
-const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? 'http://localhost:3001';
 const Ctx = createContext<{ socket: Socket | null; connected: boolean }>({ socket: null, connected: false });
 
 /** Conexão em tempo real do atendente. Reconecta sozinha usando o token mais recente. */
@@ -13,7 +13,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    const s = io(`${WS_URL}/agents`, {
+    const s = io(`${apiOrigin()}/agents`, {
       auth: (cb) => cb({ token: getAccessToken() }),
       transports: ['websocket', 'polling'],
     });

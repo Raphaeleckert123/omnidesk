@@ -82,6 +82,7 @@ class SettingsDto {
   @IsOptional() @IsUUID() flowId?: string | null;
   @IsOptional() @Transform(trim) @Matches(/^\d{0,30}$/, { message: 'WABA ID deve conter só números' }) wabaId?: string;
   @IsOptional() @ValidateNested() @Type(() => TrunkDto) trunk?: TrunkDto;
+  @IsOptional() @IsBoolean() intercom?: boolean;
   @IsOptional() @ValidateNested() @Type(() => VoiceDto) voice?: VoiceDto;
 }
 
@@ -231,7 +232,7 @@ export class ChannelsController {
 
   /** Setores usados na URA e no transbordo precisam ser da mesma empresa. Tronco é obrigatório no canal de voz. */
   private async assertVoice(tenantId: string, type: ChannelType, s?: SettingsDto) {
-    if ((s?.trunk || s?.voice) && type !== 'voice') throw new BadRequestException('Tronco e URA só existem no canal de voz');
+    if ((s?.trunk || s?.voice || s?.intercom) && type !== 'voice') throw new BadRequestException('Tronco e URA só existem no canal de voz');
     for (const id of [...(s?.voice?.ivr ?? []).map((o) => o.departmentId), s?.voice?.overflowDepartmentId]) {
       if (id && !(await this.departments.existsBy({ id, tenantId }))) throw new BadRequestException('Setor da URA/transbordo inválido');
     }

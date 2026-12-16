@@ -1,0 +1,27 @@
+# HTTPS na rede local, para demonstração (docker compose --profile lan). Sem isso, o navegador de outro
+# computador não libera o microfone. O certificado é próprio: o navegador avisa na primeira vez.
+{
+	# Navegador não manda o nome do site quando o endereço é um IP.
+	default_sni {$LAN_IP}
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+https://{$LAN_IP} {
+	tls internal
+	encode zstd gzip
+
+	handle /sip {
+		rewrite * /ws
+		reverse_proxy asterisk:8088
+	}
+
+	@api path /api/* /socket.io/* /widget.js /demo.html /demo.css /chat /chat.html /chat.css
+	handle @api {
+		reverse_proxy api:3001
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}
