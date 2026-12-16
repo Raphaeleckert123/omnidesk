@@ -229,7 +229,8 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       dialplan.push(
         `[${internal(t)}]`,
         ...agents.filter((u) => u.tenantId === t).flatMap((u) => [
-          `exten => ${extensions.get(u.id)},1,Dial(PJSIP/${agentEndpoint(u.id)},30)`, ' same => n,Hangup()',
+          // Passa pela central (ARI): ela confere a empresa, chama o colega, grava e registra no histórico.
+          `exten => ${extensions.get(u.id)},1,Stasis(${config.voice.app},int,${extensions.get(u.id)})`, ' same => n,Hangup()',
         ]),
         'exten => h,1,NoOp(Fim da chamada)', '',
       );

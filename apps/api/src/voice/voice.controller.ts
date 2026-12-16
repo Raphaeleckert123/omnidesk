@@ -14,6 +14,7 @@ import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
 import { Channel, DepartmentMember } from '../entities/index.js';
 import { assertTelephonyWav, isPromptName, MAX_PROMPT_BYTES, PROMPTS } from './prompts.js';
+import { InternalCallsService } from './internal-calls.service.js';
 import { VoiceService } from './voice.service.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -66,6 +67,7 @@ export class IntercomController {
 export class VoiceController {
   constructor(
     private readonly voice: VoiceService,
+    private readonly internal: InternalCallsService,
     private readonly audit: AuditService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(DepartmentMember) private readonly members: Repository<DepartmentMember>,
@@ -135,6 +137,12 @@ export class VoiceController {
   @Get('calls')
   calls(@CurrentUser() user: AuthUser, @Query('limit') limit?: string) {
     return this.voice.history(user, Number(limit) || 100);
+  }
+
+  /** Ligações entre ramais, com gravação (supervisor vê todas; atendente, as suas). */
+  @Get('internal-calls')
+  internalCalls(@CurrentUser() user: AuthUser, @Query('limit') limit?: string) {
+    return this.internal.history(user, Number(limit) || 100);
   }
 
   /** Painel ao vivo: atendentes, filas, chamadas em curso e indicadores do dia. */

@@ -14,9 +14,10 @@ import { RefreshToken } from './refresh-token.entity.js';
 import { Tenant } from './tenant.entity.js';
 import { User } from './user.entity.js';
 import { VoiceCall } from './voice-call.entity.js';
+import { InternalCall } from './internal-call.entity.js';
 
-export { AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall };
+export { AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall };
 
 export const ENTITIES = [
-  AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall,
+  AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall,
 ];

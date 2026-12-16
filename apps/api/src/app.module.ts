@@ -45,6 +45,7 @@ import { AriClient } from './voice/ari.client.js';
 import { AsteriskConfigService } from './voice/asterisk-config.service.js';
 import { IntercomController, VoiceController } from './voice/voice.controller.js';
 import { VoiceService } from './voice/voice.service.js';
+import { InternalCallsService } from './voice/internal-calls.service.js';
 
 @Module({
   imports: [
@@ -65,7 +66,7 @@ import { VoiceService } from './voice/voice.service.js';
     RedisService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, AiService, KnowledgeService, BackupsService,
-    AriClient, AcdStore, AsteriskConfigService, VoiceService,
+    AriClient, AcdStore, AsteriskConfigService, VoiceService, InternalCallsService,
   ],
 })
 export class AppModule {}

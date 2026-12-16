@@ -136,6 +136,15 @@ export function startMockAri({ port = 4020, password }) {
         emit({ type: 'StasisStart', args: ['in'], channel: chanJson(c) });
         return send(200, { chan: id });
       }
+      if (p === '/control/dial-extension') {
+        // Ramal (a_...) discou um número interno: o plano de discagem manda para a central (Stasis int,<número>).
+        const id = `${Date.now() / 1000}.${++st.seq}`;
+        const c = { id, name: `PJSIP/${b.endpoint}-${st.seq.toString(16).padStart(8, '0')}`, state: 'Ring', kind: 'a', endpoint: b.endpoint,
+          caller: { name: '', number: '' }, dialplan: { context: 'omnidesk-ramais', exten: b.exten, priority: 1 }, inStasis: true };
+        st.channels.set(id, c);
+        emit({ type: 'StasisStart', args: ['int', b.exten], channel: chanJson(c) });
+        return send(200, { chan: id });
+      }
       if (p === '/control/dtmf') { const c = st.channels.get(b.chan); if (c) emit({ type: 'ChannelDtmfReceived', digit: b.digit, channel: chanJson(c) }); return send(200, {}); }
       if (p === '/control/hangup') return send(200, { ok: destroy(b.chan, 16, 'Normal Clearing') });
       if (p === '/control/hangup-h') {

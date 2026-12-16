@@ -14,6 +14,7 @@ import type { CallStatus } from '../entities/voice-call.entity.js';
 import type { VoiceSettings } from '../entities/channel.entity.js';
 import { MediaService } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
+import { InternalCallsService } from './internal-calls.service.js';
 import { AcdStore, queueScore, type AgentState, type AgentVoiceStatus, type LiveCall } from './acd.store.js';
 import { AriClient, AriError, type AriChannel, type AriEvent } from './ari.client.js';
 import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredentials, channelIdFromEndpoint, intercomEndpoint, intercomSipPassword, trunkEndpoint } from './asterisk-config.service.js';
@@ -53,6 +54,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     private readonly realtime: RealtimeService,
     private readonly media: MediaService,
     private readonly audit: AuditService,
+    private readonly internal: InternalCallsService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
@@ -161,6 +163,8 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         if (!chan) return;
         if (['in', 'out', 'outc', 'agent'].includes(e.args?.[0] ?? '') && chan.dialplan?.exten !== 'h') void this.smoothAudio(e.node, chan.id);
         // "h" = extensão de fim de chamada do Asterisk: nunca é uma chamada nova.
+        if (e.args?.[0] === 'int' && e.args[1] && chan.dialplan?.exten !== 'h') return this.run(chan.id, () => this.internal.start(e.node, chan, e.args![1]!));
+        if (e.args?.[0] === 'intb' && e.args[1]) return this.run(`i:${e.args[1]}`, () => this.internal.answered(chan.id, e.args![1]!));
         if (e.args?.[0] === 'in' && chan.dialplan?.exten !== 'h') return this.run(chan.id, () => this.inbound(e.node, chan));
         if ((e.args?.[0] === 'out' || e.args?.[0] === 'outc') && e.args[1]) {
           const call = await this.store.getCall(e.args[1]);
@@ -187,6 +191,8 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       case 'ChannelDestroyed':
       case 'StasisEnd': {
         if (!chan) return;
+        const internalId = await this.internal.byChannel(chan.id);
+        if (internalId) return this.run(`i:${internalId}`, () => this.internal.channelGone(internalId, e.cause ?? 0));
         const ref = await this.store.byChannel(chan.id);
         if (!ref) return;
         const call = await this.store.getCall(ref.callId);
@@ -203,6 +209,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       }
       case 'RecordingFinished': {
         const name = e.recording?.name;
+        if (name?.startsWith('omni_i_')) { void this.internal.saveRecording(e.node, name); return; }
         if (name?.startsWith('omni_')) void this.saveRecording(e.node, name, e.recording?.duration ?? 0);
         return;
       }
@@ -237,6 +244,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         });
       }
     }
+    await this.internal.reconcile(node, exists);
   }
 
   // ---------------- Chamada recebida ----------------
