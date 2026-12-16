@@ -1,7 +1,9 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, createHmac, hkdfSync } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { In, Repository } from 'typeorm';
 import { decrypt } from '../common/crypto.js';
@@ -40,6 +42,27 @@ export function agentSipPassword(userId: string, tokenVersion: number) {
 export const SAFE_CONF_VALUE = /^[^\s;\\[\]"#]{1,120}$/;
 
 interface TrunkSecrets { sipPassword?: string }
+
+/** IP (v4 ou v6) ou faixa CIDR válida. */
+export function isIpOrCidr(value: string): boolean {
+  const [ip, bits, ...rest] = value.trim().split('/');
+  if (rest.length || !ip) return false;
+  const v = isIP(ip);
+  if (!v) return false;
+  if (bits === undefined) return true;
+  if (!/^\d{1,3}$/.test(bits)) return false;
+  return Number(bits) <= (v === 4 ? 32 : 128);
+}
+
+/** Endereços IP de um host (o próprio IP, se já for um). Falha de DNS = nenhum (o tronco fica sem entrada até resolver). */
+async function resolveHost(host: string): Promise<string[]> {
+  if (isIP(host)) return [host];
+  try {
+    return [...new Set((await lookup(host, { all: true })).map((a) => a.address))];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Gera a configuração dinâmica do Asterisk (troncos das operadoras e ramais WebRTC dos atendentes) num arquivo
@@ -118,39 +141,56 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       '',
     ];
     const endpoints = new Set<string>();
+    /** Quem pode falar SIP com o PABX: IPs das operadoras + redes internas. O resto é recusado (ACL). */
+    const permit = new Set<string>(config.voice.trustedNets.filter(isIpOrCidr));
+    const trunkOut: string[] = [];
 
     for (const ch of voice) {
       const t = ch.settings?.trunk;
       if (!t?.host || !SAFE_CONF_VALUE.test(t.host)) continue;
       const secrets: TrunkSecrets = ch.secrets ? JSON.parse(decrypt(ch.secrets)) : {};
       const id = trunkEndpoint(ch.id);
-      const port = t.port ?? 5060;
-      const transport = t.transport === 'tcp' ? 'transport-tcp' : 'transport-udp';
+      const tls = t.transport === 'tls';
+      const port = t.port ?? (tls ? 5061 : 5060);
+      const transport = tls ? 'transport-tls' : t.transport === 'tcp' ? 'transport-tcp' : 'transport-udp';
+      const uriParams = tls ? ';transport=tls' : t.transport === 'tcp' ? ';transport=tcp' : '';
+      const extra = (t.allowedIps ?? []).filter(isIpOrCidr);
+      const hostIps = await resolveHost(t.host);
+      for (const ip of [...hostIps, ...extra]) permit.add(ip);
       const user = t.username && SAFE_CONF_VALUE.test(t.username) ? t.username : null;
       const password = secrets.sipPassword && SAFE_CONF_VALUE.test(secrets.sipPassword) ? secrets.sipPassword : null;
       const hasAuth = !!(user && password);
       const name = ch.name.replace(/[^\p{L}\p{N} _.-]/gu, '').slice(0, 60);
       endpoints.add(id);
-      out.push(
+      trunkOut.push(
         `; ---- Tronco do canal "${name}" ----`,
         `[${id}]`, 'type=endpoint', `transport=${transport}`, 'context=omnidesk-entrada', 'disallow=all', 'allow=alaw,ulaw',
         `aors=${id}`, ...(hasAuth ? [`outbound_auth=${id}-auth`] : []),
         ...(user ? [`from_user=${user}`] : []), `from_domain=${t.host}`,
         'direct_media=no', 'tone_zone=br', 'rtp_symmetric=yes', 'force_rport=yes', 'rewrite_contact=yes', 'dtmf_mode=rfc4733',
-        'trust_id_inbound=no', 'send_pai=no', 'allow_subscribe=no', '',
-        `[${id}]`, 'type=aor', `contact=sip:${t.host}:${port}`, 'qualify_frequency=60', '',
-        `[${id}-ident]`, 'type=identify', `endpoint=${id}`, `match=${t.host}`, '',
+        'trust_id_inbound=no', 'send_pai=no', 'allow_subscribe=no',
+        ...(t.srtp && tls ? ['media_encryption=sdes', 'media_encryption_optimistic=no'] : []), '',
+        `[${id}]`, 'type=aor', `contact=sip:${t.host}:${port}${uriParams}`, 'qualify_frequency=60', '',
+        `[${id}-ident]`, 'type=identify', `endpoint=${id}`, `match=${t.host}`, ...extra.map((ip) => `match=${ip}`), '',
       );
-      if (hasAuth) out.push(`[${id}-auth]`, 'type=auth', 'auth_type=userpass', `username=${user}`, `password=${password}`, '');
+      if (hasAuth) trunkOut.push(`[${id}-auth]`, 'type=auth', 'auth_type=userpass', `username=${user}`, `password=${password}`, '');
       if (t.register && hasAuth) {
-        out.push(
+        trunkOut.push(
           `[${id}-reg]`, 'type=registration', `transport=${transport}`, `outbound_auth=${id}-auth`,
-          `server_uri=sip:${t.host}:${port}`, `client_uri=sip:${user}@${t.host}:${port}`, `contact_user=${user}`,
+          `server_uri=sip:${t.host}:${port}${uriParams}`, `client_uri=sip:${user}@${t.host}:${port}${uriParams}`, `contact_user=${user}`,
           'retry_interval=60', 'forbidden_retry_interval=600', 'fatal_retry_interval=600', 'max_retries=10000', 'expiration=300',
           'line=yes', `endpoint=${id}`, '',
         );
       }
     }
+
+    // ACL global do PJSIP: pedidos SIP (INVITE, REGISTER...) de qualquer outro IP são recusados antes de olhar
+    // usuário e senha. Tentativas de fora ficam no log de segurança (o fail2ban bloqueia quem insiste).
+    out.push(
+      '; ---- Quem pode falar SIP com o PABX ----',
+      '[omnidesk-acl]', 'type=acl', 'deny=0.0.0.0/0.0.0.0', 'deny=::/0', ...[...permit].sort().map((ip) => `permit=${ip}`), '',
+      ...trunkOut,
+    );
 
     // Domínio no "From" das chamadas para os ramais. Sem ele o Asterisk usa o nome da máquina, que pode começar
     // com número (ex.: id de container) e o softphone do navegador recusa o convite por não ser um domínio válido.

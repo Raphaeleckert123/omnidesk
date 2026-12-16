@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
@@ -16,7 +16,8 @@ import { MediaService } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { AcdStore, queueScore, type AgentState, type AgentVoiceStatus, type LiveCall } from './acd.store.js';
 import { AriClient, AriError, type AriChannel, type AriEvent } from './ari.client.js';
-import { agentEndpoint, agentSipPassword, AsteriskConfigService, channelIdFromEndpoint } from './asterisk-config.service.js';
+import { agentEndpoint, agentSipPassword, AsteriskConfigService, channelIdFromEndpoint, trunkEndpoint } from './asterisk-config.service.js';
+import { checkAllowed, dialString, failureText, NumberError, numberVariants, outboundRules, parseNumber } from './outbound.js';
 import type { PromptName } from './prompts.js';
 
 const DEFAULTS = { ivrTimeoutSeconds: 6, maxWaitSeconds: 600, wrapUpSeconds: 10, ringSeconds: 20, record: true } as const;
@@ -97,6 +98,15 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         if (!chan) return;
         // "h" = extensão de fim de chamada do Asterisk: nunca é uma chamada nova.
         if (e.args?.[0] === 'in' && chan.dialplan?.exten !== 'h') return this.run(chan.id, () => this.inbound(e.node, chan));
+        if ((e.args?.[0] === 'out' || e.args?.[0] === 'outc') && e.args[1]) {
+          const call = await this.store.getCall(e.args[1]);
+          if (call?.dir === 'out') {
+            const leg = e.args[0];
+            return this.run(call.chan, () => (leg === 'out' ? this.outAgentAnswered(call.id, chan.id) : this.outCustomerAnswered(call.id, chan.id)));
+          }
+          await this.ari.quiet(e.node, 'DELETE', `/channels/${chan.id}`);
+          return;
+        }
         if (e.args?.[0] === 'agent' && e.args[1]) {
           const call = await this.store.getCall(e.args[1]);
           if (call) return this.run(call.chan, () => this.agentAnswered(call.id, chan.id));
@@ -117,7 +127,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         if (!ref) return;
         const call = await this.store.getCall(ref.callId);
         if (!call) return;
-        if (ref.leg === 'c') return this.run(call.chan, () => this.customerGone(call.id, e.cause_txt ?? e.type));
+        if (ref.leg === 'c') return this.run(call.chan, () => this.customerGone(call.id, e.cause_txt ?? e.type, e.cause ?? 0));
         return this.run(call.chan, () => this.agentLegGone(call.id, chan.id, e.cause ?? 0, e.cause_txt ?? ''));
       }
       case 'PlaybackFinished': {
@@ -151,6 +161,11 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         await this.run(c.chan, async () => {
           const call = await this.store.getCall(c.id);
           if (!call) return;
+          if (call.dir === 'out' && call.status === 'ringing') {
+            // Saída ainda tocando no atendente: o canal do cliente nem existe ainda.
+            if (!(await exists(call.achan))) return this.finish(call, 'atendente não atendeu');
+            return;
+          }
           if (!(await exists(call.chan))) return this.finish(call, 'canal encerrado enquanto a central estava fora');
           if (call.status === 'ringing' && call.achan && !(await exists(call.achan))) {
             return this.agentLegGone(call.id, call.achan, 19, 'sem resposta');
@@ -172,11 +187,24 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       return;
     }
     const tenantId = channel.tenantId;
+    const maxCalls = channel.settings?.trunk?.maxCalls;
+    if (maxCalls && (await this.activeOnChannel(tenantId, channel.id)) >= maxCalls) {
+      // Limite do tronco: protege contra inundação de chamadas e mantém a central dentro do que ela aguenta.
+      this.logger.warn(`Canal ${channel.name}: ${maxCalls} chamadas simultâneas (limite); chamada recusada`);
+      await this.ari.quiet(node, 'DELETE', `/channels/${chan.id}`, { reason_code: '34' });
+      return;
+    }
     const v = this.settings(channel);
     const from = cleanNumber(chan.caller?.number);
     const to = cleanNumber(chan.dialplan?.exten);
 
     let contact = await this.contacts.findOneBy({ tenantId, channelType: 'voice', externalId: from });
+    if (!contact && from !== 'anonimo') {
+      // A operadora pode mandar o número em outro formato (+55, 0 + DDD...): acha o contato de ligações anteriores.
+      try {
+        contact = await this.contacts.findOne({ where: { tenantId, channelType: 'voice', externalId: In(numberVariants(parseNumber(from))) } });
+      } catch { /* número fora do padrão brasileiro: segue com o formato recebido */ }
+    }
     if (!contact) {
       contact = await this.contacts.save(this.contacts.create({
         tenantId, channelType: 'voice', externalId: from, phone: from === 'anonimo' ? null : from,
@@ -437,6 +465,12 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
   private async agentLegGone(callId: string, agentChan: string, cause: number, causeTxt: string) {
     const call = await this.store.getCall(callId);
     if (!call || call.achan !== agentChan) return;
+    if (call.dir === 'out') {
+      const why = call.status === 'answered' ? `atendente desligou${causeTxt ? ` (${causeTxt})` : ''}`
+        : call.status === 'dialing' ? 'cancelada pelo atendente'
+        : cause === 17 || cause === 21 ? 'atendente recusou' : 'atendente não atendeu';
+      return this.finish(call, why);
+    }
     if (call.status === 'ringing') {
       // Não atendeu / recusou: pausa o atendente (padrão de call center) e devolve a chamada para o início da fila.
       const reason = cause === 17 || cause === 21 ? 'Recusou chamada' : 'Não atendeu';
@@ -449,10 +483,11 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     if (call.status === 'answered') await this.finish(call, `atendente desligou${causeTxt ? ` (${causeTxt})` : ''}`);
   }
 
-  private async customerGone(callId: string, cause: string) {
+  private async customerGone(callId: string, cause: string, code = 0) {
     const call = await this.store.getCall(callId);
     if (!call) return;
-    await this.finish(call, cause);
+    if (call.dir === 'out' && call.status !== 'answered') return this.finish(call, failureText(code, cause));
+    await this.finish(call, call.dir === 'out' ? 'cliente desligou' : cause);
   }
 
   /** Devolve a chamada para a fila (não atendida pelo atendente oferecido). */
@@ -471,7 +506,9 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
   private async finish(call: LiveCall, cause: string) {
     if (!(await this.store.claimEnd(call.id))) return;
     const now = Date.now();
+    const out = call.dir === 'out';
     const final: CallStatus = call.status === 'answered' ? 'completed'
+      : out ? 'failed'
       : call.status === 'closed_hours' || call.status === 'unanswered' ? call.status : 'abandoned';
     await this.store.patchCall(call.id, { status: final });
     await this.store.dropCall(call);
@@ -490,6 +527,10 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         } else {
           await this.store.setAgent({ userId: call.agent, tenantId: call.tenantId }, 'available', { endedCall: true, expect: ['oncall'] });
         }
+      } else if (out) {
+        // Ligação de saída que não completou: o atendente volta para onde estava (livre ou na pausa).
+        const back = call.prev === 'paused' ? 'paused' : 'available';
+        await this.store.setAgent({ userId: call.agent, tenantId: call.tenantId }, back, { reason: back === 'paused' ? call.prevReason || 'Pausa' : '', expect: ['oncall'] });
       } else if (call.status === 'ringing') {
         await this.store.setAgent({ userId: call.agent, tenantId: call.tenantId }, 'available', { expect: ['ringing'] });
       }
@@ -504,7 +545,8 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     });
     const conv = await this.conversations.findOneBy({ id: call.conv });
     if (conv) {
-      const text = final === 'completed' ? `Chamada encerrada. Duração: ${fmtDuration(talk ?? 0)}`
+      const text = out ? (final === 'completed' ? `Ligação encerrada. Duração: ${fmtDuration(talk ?? 0)}` : `Ligação não completada: ${cause}`)
+        : final === 'completed' ? `Chamada encerrada. Duração: ${fmtDuration(talk ?? 0)}`
         : final === 'closed_hours' ? 'Chamada fora do horário de atendimento'
         : final === 'unanswered' ? `Chamada encerrada sem atendimento após ${fmtDuration(waited ?? 0)} na fila`
         : call.enq ? `Chamada abandonada após ${fmtDuration(waited ?? 0)} na fila` : 'Cliente desligou na URA';
@@ -535,7 +577,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       const file = await this.ari.request<Buffer>(node, 'GET', `/recordings/stored/${name}/file`);
       if (!Buffer.isBuffer(file) || file.length < 44) throw new Error('arquivo vazio');
       const { media } = await this.media.save(
-        { tenantId: call.tenantId, conversationId: call.conversationId, buffer: file, mimeType: 'audio/wav', fileName: `gravacao-${call.fromNumber}-${call.startedAt.toISOString().slice(0, 10)}.wav` },
+        { tenantId: call.tenantId, conversationId: call.conversationId, buffer: file, mimeType: 'audio/wav', fileName: `gravacao-${call.direction === 'out' ? call.toNumber : call.fromNumber}-${call.startedAt.toISOString().slice(0, 10)}.wav` },
         undefined, MAX_RECORDING_BYTES,
       );
       if (!call.recordingMediaId) await this.calls.update(call.id, { recordingMediaId: media.id });
@@ -577,6 +619,13 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         const chans = new Map((await this.channels.findBy({ id: In(channelIds) })).map((c) => [c.id, c]));
         for (const c of calls) {
           const v = this.settings(chans.get(c.channelId));
+          if (c.dir === 'out') {
+            // Segurança das ligações de saída: o Asterisk não avisou o fim do toque.
+            if (c.status === 'ringing' && now - c.ringAt > 45_000) void this.run(c.chan, () => this.finish(c, 'atendente não atendeu'));
+            else if (c.status === 'dialing' && now - c.ringAt > 100_000) void this.run(c.chan, () => this.finish(c, 'não atendeu'));
+            else if (now - c.started > 12 * 3600_000) void this.run(c.chan, () => this.finish(c, 'limite de 12 h'));
+            continue;
+          }
           if (c.status === 'ivr' && c.ivrUntil && now > c.ivrUntil) {
             void this.run(c.chan, () => this.toQueue(c.id, chans.get(c.channelId)?.settings?.defaultDepartmentId ?? null, 0, 'URA: nenhuma tecla'));
           } else if (c.status === 'queued' && c.enq && now - c.enq > v.maxWaitSeconds * 1000) {
@@ -665,6 +714,264 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     return this.myState(user);
   }
 
+  // =====================================================================================
+  // Ligações de saída (clicar para ligar)
+  // =====================================================================================
+
+  /**
+   * Atendente liga para o cliente. Primeiro toca o ramal dele (o telefone do painel atende sozinho); quando ele
+   * atende, a central liga para o cliente pelo tronco da operadora e junta os dois.
+   *
+   * Proteção contra fraude de tarifação: só tipos de número liberados no canal (internacional desligado por padrão,
+   * 0500/0900 sempre bloqueados), limite por atendente por hora, por empresa por dia e simultâneas, horário de
+   * atendimento opcional, e discagem livre (número digitado) só para quem o administrador liberar.
+   */
+  async dial(user: AuthUser, dto: { conversationId?: string; number?: string; channelId?: string }) {
+    if (!this.ari.enabled) throw new NotFoundException('PABX não configurado neste servidor');
+    const tenantId = user.tenantId;
+
+    // 1) De onde vem o número: da conversa (contato) ou digitado.
+    let source: Conversation | null = null;
+    let sourceContact: Contact | null = null;
+    if (dto.conversationId) {
+      source = await this.conversations.findOneBy({ id: dto.conversationId, tenantId });
+      if (!source) throw new NotFoundException('Conversa não encontrada');
+      if (!(await this.canSeeConversation(user, source))) throw new ForbiddenException('Você não tem acesso a esta conversa');
+      sourceContact = await this.contacts.findOneBy({ id: source.contactId, tenantId });
+    }
+    const contactNumber = sourceContact?.phone || (sourceContact?.channelType === 'voice' || sourceContact?.channelType === 'whatsapp' ? sourceContact.externalId : '');
+    const typed = (dto.number ?? '').trim();
+    const input = typed || contactNumber || '';
+    if (!input) throw new BadRequestException('Este contato não tem telefone. Digite o número.');
+
+    // 2) Canal de voz (tronco) usado para sair.
+    const channel = dto.channelId
+      ? await this.channels.findOneBy({ id: dto.channelId, tenantId, type: 'voice', active: true })
+      : (source && (await this.channels.findOneBy({ id: source.channelId, tenantId, type: 'voice', active: true })))
+        || (await this.channels.findOne({ where: { tenantId, type: 'voice', active: true }, order: { createdAt: 'ASC' } }));
+    if (!channel) throw new NotFoundException('Sua empresa não tem um canal de voz ativo');
+    const rules = outboundRules(channel.settings?.voice?.outbound);
+    if (!rules.enabled) throw new ForbiddenException('Ligações de saída estão desligadas neste canal. O administrador libera em Canais › Voz.');
+    if (!channel.settings?.trunk?.host) throw new BadRequestException('O canal de voz não tem operadora (tronco) configurada');
+
+    // 3) Número: formato, tipo liberado, discagem livre.
+    let num;
+    try {
+      num = parseNumber(input, rules.countryCodes);
+    } catch (err) {
+      if (err instanceof NumberError) throw new BadRequestException(err.message);
+      throw err;
+    }
+    const fromContact = !!contactNumber && !!sourceContact && (!typed || numberVariants(num).includes(contactNumber.replace(/[^\d+]/g, '')) || this.sameNumber(contactNumber, num.e164, rules.countryCodes));
+    if (!fromContact) {
+      const allowed = rules.manualDial === 'everyone' || (rules.manualDial === 'supervisors' && isSupervisor(user));
+      if (!allowed) throw new ForbiddenException('Você só pode ligar para contatos das suas conversas. Peça ao supervisor para liberar a discagem livre.');
+    }
+    const blocked = checkAllowed(num, rules);
+    if (blocked) {
+      await this.audit.log({ tenantId, userId: user.id, action: 'voice.outbound_blocked', entity: 'channel', entityId: channel.id, meta: { number: num.e164, reason: blocked } });
+      throw new ForbiddenException(blocked);
+    }
+    if (rules.onlyBusinessHours) {
+      const tenant = await this.tenants.findOneBy({ id: tenantId });
+      if (!isOpen(tenant?.settings?.businessHours)) throw new ForbiddenException('Ligações de saída só no horário de atendimento');
+    }
+
+    // 4) Atendente: precisa estar no PABX, com o ramal conectado e sem outra chamada.
+    const agent = await this.store.getAgent(user.id);
+    const prev = agent?.status ?? 'offline';
+    if (!['available', 'paused', 'wrapup'].includes(prev)) {
+      throw new ConflictException(prev === 'offline' ? 'Entre no PABX (telefone do painel) antes de ligar' : 'Você já está em uma chamada');
+    }
+    if (!(await this.endpointOnline(user.id))) throw new BadRequestException('Seu ramal não está conectado. Abra o telefone do painel e permita o microfone.');
+
+    // 5) Limites (trava por empresa para os simultâneos não passarem do teto com cliques ao mesmo tempo).
+    const release = await this.store.lock(`out:${tenantId}`, 5_000);
+    if (!release) throw new HttpException('Muitas ligações sendo iniciadas agora. Tente de novo.', HttpStatus.TOO_MANY_REQUESTS);
+    const hourKey = `out:a:${user.id}:${Math.floor(Date.now() / 3_600_000)}`;
+    const dayKey = `out:d:${tenantId}:${new Date().toISOString().slice(0, 10)}`;
+    let counted = false;
+    let call: LiveCall;
+    let source2 = source;
+    try {
+      const live = await this.store.getCalls(await this.store.activeCallIds(tenantId));
+      if (live.filter((c) => c.dir === 'out').length >= rules.maxConcurrent) {
+        throw new HttpException(`Limite de ${rules.maxConcurrent} ligações de saída ao mesmo tempo atingido`, HttpStatus.TOO_MANY_REQUESTS);
+      }
+      const maxCalls = channel.settings?.trunk?.maxCalls;
+      if (maxCalls && live.filter((c) => c.channelId === channel.id).length >= maxCalls) {
+        throw new HttpException('Todas as linhas da operadora estão ocupadas', HttpStatus.TOO_MANY_REQUESTS);
+      }
+      if (!(await this.store.bump(hourKey, 3_700, rules.maxPerAgentHour))) {
+        await this.audit.log({ tenantId, userId: user.id, action: 'voice.outbound_blocked', entity: 'channel', entityId: channel.id, meta: { number: num.e164, reason: 'limite por hora' } });
+        throw new HttpException(`Você chegou ao limite de ${rules.maxPerAgentHour} ligações por hora`, HttpStatus.TOO_MANY_REQUESTS);
+      }
+      if (!(await this.store.bump(dayKey, 2 * 86_400, rules.maxPerDay))) {
+        await this.store.unbump(hourKey);
+        await this.audit.log({ tenantId, userId: user.id, action: 'voice.outbound_blocked', entity: 'channel', entityId: channel.id, meta: { number: num.e164, reason: 'limite por dia' } });
+        throw new HttpException(`A empresa chegou ao limite de ${rules.maxPerDay} ligações de saída hoje`, HttpStatus.TOO_MANY_REQUESTS);
+      }
+      counted = true;
+      const ok = await this.store.setAgent({ userId: user.id, tenantId, name: user.name }, 'oncall', { expect: [prev as AgentVoiceStatus] });
+      if (!ok) throw new ConflictException('Seu status mudou agora (talvez uma chamada chegou). Tente de novo.');
+      if (prev === 'wrapup') await this.store.clearWrapUp(user.id);
+
+      // 6) Contato e conversa de voz (a ligação fica registrada como qualquer chamada).
+      const variants = numberVariants(num);
+      let contact = await this.contacts.findOne({ where: { tenantId, channelType: 'voice', externalId: In(variants) } });
+      if (!contact) {
+        contact = await this.contacts.save(this.contacts.create({
+          tenantId, channelType: 'voice', externalId: num.national, phone: num.e164,
+          name: (sourceContact?.name || num.e164).slice(0, 120),
+        }));
+      }
+      const now = new Date();
+      const conv = await this.conversations.save(this.conversations.create({
+        tenantId, contactId: contact.id, channelId: channel.id, departmentId: source?.departmentId ?? null,
+        status: 'open', assignedUserId: user.id, assignedAt: now, lastMessageAt: now,
+      }));
+      const node = this.outNode();
+      call = {
+        id: randomUUID(), tenantId, channelId: channel.id, node, chan: `omni-c-${randomUUID()}`, conv: conv.id, contact: contact.id,
+        contactName: contact.name, from: '', to: num.e164, status: 'ringing', dept: source?.departmentId ?? '', prio: 0, enq: 0,
+        started: now.getTime(), answered: 0, agent: user.id, achan: `omni-a-${randomUUID()}`, bridge: '', rec: '', ivrUntil: 0,
+        ringAt: now.getTime(), playback: '', held: 0, transfers: 0, missed: 0, target: '',
+        dir: 'out', dial: dialString(num, rules), prev, prevReason: agent?.reason ?? '',
+      };
+      await this.store.createCall(call);
+      await this.store.mapChannel(call.achan, `a:${call.id}`);
+      await this.store.setAgent({ userId: user.id, tenantId, name: user.name }, 'oncall', { call: call.id, expect: ['oncall'] });
+      await this.calls.insert({
+        id: call.id, tenantId, channelId: channel.id, conversationId: conv.id, contactId: contact.id, direction: 'out',
+        fromNumber: (channel.settings?.trunk?.username || channel.name).slice(0, 30), toNumber: num.e164, status: 'ringing',
+        startedAt: now, agentUserId: user.id, departmentId: source?.departmentId ?? null,
+      });
+      source2 = source && source.id !== conv.id ? source : null;
+    } catch (err) {
+      if (counted) {
+        await this.store.unbump(hourKey);
+        await this.store.unbump(dayKey);
+        await this.store.setAgent({ userId: user.id, tenantId }, prev as AgentVoiceStatus, { reason: agent?.reason ?? '', expect: ['oncall'] });
+      }
+      throw err;
+    } finally {
+      await release();
+    }
+
+    const conv = await this.conversations.findOneByOrFail({ id: call.conv });
+    await this.note(conv, `📞 Ligação para ${num.e164} feita por ${user.name}`, { event: 'start', callId: call.id, direction: 'out' });
+    if (source2) await this.note(source2, `📞 ${user.name} ligou para ${num.e164}`, { event: 'outbound', callId: call.id, conversationId: conv.id }, true);
+    await this.audit.log({ tenantId, userId: user.id, action: 'voice.outbound', entity: 'voice_call', entityId: call.id, meta: { number: num.e164, kind: num.kind } });
+    this.emitAgent(user.id, 'oncall', { call, departmentName: '' });
+    this.board(tenantId);
+
+    // 7) Toca o ramal do atendente. O telefone do painel reconhece o cabeçalho e atende sozinho.
+    const endpoint = config.voice.agentDial.replace('{endpoint}', agentEndpoint(user.id));
+    try {
+      await this.ari.request(call.node, 'POST', `/channels/${call.achan}`, {
+        endpoint, app: config.voice.app, appArgs: `out,${call.id}`, timeout: 30,
+        callerId: `"Ligando: ${call.contactName.replace(/"/g, '')}" <${num.e164}>`,
+      }, { variables: { 'PJSIP_HEADER(add,X-OmniDesk-Call)': call.id } });
+    } catch (err) {
+      this.logger.warn(`Ramal de ${user.id} indisponível para ligar: ${(err as Error).message}`);
+      await this.run(call.chan, () => this.finish(call, 'ramal do atendente fora do ar'));
+      throw new BadRequestException('Não foi possível chamar o seu ramal. Confira o telefone do painel.');
+    }
+    return { callId: call.id, conversationId: call.conv, number: num.e164 };
+  }
+
+  /** O atendente atendeu a própria ligação: põe ele numa ponte (ouvindo o toque) e liga para o cliente. */
+  private async outAgentAnswered(callId: string, agentChan: string) {
+    const call = await this.store.getCall(callId);
+    if (!call || call.status !== 'ringing' || call.achan !== agentChan) {
+      await this.ari.quiet(call?.node ?? 0, 'DELETE', `/channels/${agentChan}`);
+      return;
+    }
+    const bridge = `omni-b-${call.id}-0`;
+    try {
+      await this.ari.request(call.node, 'POST', `/bridges/${bridge}`, { type: 'mixing', name: `call-${call.id}` });
+      await this.ari.request(call.node, 'POST', `/bridges/${bridge}/addChannel`, { channel: agentChan });
+      await this.ari.quiet(call.node, 'POST', `/channels/${agentChan}/ring`);
+    } catch (err) {
+      this.logger.warn(`Ligação ${call.id}: ponte não criada: ${(err as Error).message}`);
+      await this.ari.quiet(call.node, 'DELETE', `/bridges/${bridge}`);
+      return this.finish(call, 'falha na central');
+    }
+    await this.store.patchCall(call.id, { status: 'dialing', bridge, ringAt: Date.now() });
+    await this.calls.update(call.id, { status: 'dialing' });
+    try {
+      await this.ari.request(call.node, 'POST', `/channels/${call.chan}`, {
+        endpoint: `PJSIP/${call.dial}@${trunkEndpoint(call.channelId)}`, app: config.voice.app, appArgs: `outc,${call.id}`, timeout: 60,
+      });
+    } catch (err) {
+      this.logger.warn(`Ligação ${call.id}: operadora recusou: ${(err as Error).message}`);
+      return this.finish({ ...call, status: 'dialing', bridge }, 'operadora indisponível');
+    }
+    this.emitAgent(call.agent, 'oncall', { call: { ...call, status: 'dialing' }, departmentName: '' });
+    this.board(call.tenantId);
+  }
+
+  /** O cliente atendeu: entra na ponte com o atendente e começa a gravar. */
+  private async outCustomerAnswered(callId: string, custChan: string) {
+    const call = await this.store.getCall(callId);
+    if (!call || call.status !== 'dialing' || call.chan !== custChan) {
+      await this.ari.quiet(call?.node ?? 0, 'DELETE', `/channels/${custChan}`);
+      return;
+    }
+    try {
+      await this.ari.quiet(call.node, 'DELETE', `/channels/${call.achan}/ring`);
+      await this.ari.request(call.node, 'POST', `/bridges/${call.bridge}/addChannel`, { channel: custChan });
+    } catch (err) {
+      this.logger.warn(`Ligação ${call.id}: cliente não entrou na ponte: ${(err as Error).message}`);
+      return this.finish(call, 'falha ao conectar');
+    }
+    const channel = await this.channels.findOneBy({ id: call.channelId });
+    const v = this.settings(channel);
+    let rec = '';
+    if (v.record) {
+      rec = `omni_${call.id.replace(/-/g, '')}_0`;
+      try {
+        await this.ari.request(call.node, 'POST', `/bridges/${call.bridge}/record`, { name: rec, format: 'wav', ifExists: 'overwrite', beep: false, terminateOn: 'none' });
+      } catch (err) {
+        this.logger.warn(`Não foi possível gravar a ligação ${call.id}: ${(err as Error).message}`);
+        rec = '';
+      }
+    }
+    const now = Date.now();
+    await this.store.patchCall(call.id, { status: 'answered', rec, answered: now });
+    await this.calls.update(call.id, { status: 'answered', answeredAt: new Date(now), waitSeconds: Math.round((now - call.started) / 1000) });
+    const conv = await this.conversations.findOneBy({ id: call.conv });
+    if (conv) {
+      await this.conversations.update(conv.id, { firstResponseAt: conv.firstResponseAt ?? new Date(now) });
+      await this.note(conv, `📞 ${call.contactName} atendeu`, { event: 'answer', callId: call.id, direction: 'out' });
+    }
+    this.emitAgent(call.agent, 'oncall', { call: { ...call, status: 'answered', answered: now }, departmentName: '' });
+    this.board(call.tenantId);
+  }
+
+  /** Servidor Asterisk para a ligação de saída. Sem proxy SIP, o ramal só está registrado no primeiro. */
+  private outNode() {
+    if (config.voice.agentDial.startsWith('PJSIP/{endpoint}') || this.ari.nodeCount <= 1) return 0;
+    this.outRr = (this.outRr + 1) % this.ari.nodeCount;
+    return this.outRr;
+  }
+
+  private outRr = 0;
+
+  private sameNumber(a: string, e164: string, countryCodes: string[]) {
+    try {
+      return parseNumber(a, countryCodes).e164 === e164;
+    } catch {
+      return false;
+    }
+  }
+
+  private async canSeeConversation(user: AuthUser, conv: Conversation) {
+    if (isSupervisor(user) || conv.assignedUserId === user.id) return true;
+    if (!conv.departmentId) return !conv.assignedUserId;
+    return this.members.existsBy({ departmentId: conv.departmentId, userId: user.id });
+  }
+
   /** Supervisor tira um atendente da fila (pausa) ou do PABX. */
   async setAgentBySupervisor(sup: AuthUser, userId: string, status: 'paused' | 'offline') {
     const u = await this.users.findOneBy({ id: userId, tenantId: sup.tenantId });
@@ -733,7 +1040,8 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       const oldChan = cur.achan;
       // Ordem importa: a chamada já volta para a fila antes de derrubar a perna do atendente,
       // assim o fim da perna não é entendido como "atendente desligou".
-      await this.store.patchCall(cur.id, { status: 'queued', agent: '', achan: '', bridge: '', rec: '', transfers: cur.transfers + 1, target, prio: Math.min(9, cur.prio + 1), held: 0, playback: '' });
+      // Ligação de saída transferida passa a se comportar como recebida (fila, oferta, devolução).
+      await this.store.patchCall(cur.id, { status: 'queued', agent: '', achan: '', bridge: '', rec: '', transfers: cur.transfers + 1, target, prio: Math.min(9, cur.prio + 1), held: 0, playback: '', dir: '', enq: cur.enq || Date.now() });
       await this.ari.quiet(cur.node, 'POST', `/bridges/${cur.bridge}/removeChannel`, { channel: cur.chan });
       await this.ari.quiet(cur.node, 'DELETE', `/channels/${oldChan}`);
       await this.ari.quiet(cur.node, 'DELETE', `/bridges/${cur.bridge}`);
@@ -784,12 +1092,15 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     ]);
     const names = new Map(users.map((u) => [u.id, u.name]));
     const start = new Date(); start.setHours(0, 0, 0, 0);
-    const today = await this.calls.find({ where: { tenantId, startedAt: MoreThanOrEqual(start) }, select: { status: true, waitSeconds: true, talkSeconds: true, answeredAt: true } });
+    const all = await this.calls.find({ where: { tenantId, startedAt: MoreThanOrEqual(start) }, select: { status: true, waitSeconds: true, talkSeconds: true, answeredAt: true, direction: true } });
+    const today = all.filter((c) => c.direction === 'in');
+    const outToday = all.filter((c) => c.direction === 'out');
     const answered = today.filter((c) => c.answeredAt);
     const abandoned = today.filter((c) => c.status === 'abandoned' || c.status === 'unanswered');
     const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0);
-    // Nível de serviço (padrão 80/20): atendidas em até 20 s ÷ (atendidas + abandonadas após 5 s).
-    const inSla = answered.filter((c) => (c.waitSeconds ?? 0) <= 20).length;
+    // Nível de serviço (padrão 80/20): atendidas no prazo do canal (20 s) ÷ (atendidas + abandonadas após 5 s).
+    const sla = await this.slaSeconds(tenantId);
+    const inSla = answered.filter((c) => (c.waitSeconds ?? 0) <= sla).length;
     const slaBase = answered.length + abandoned.filter((c) => (c.waitSeconds ?? 0) > 5).length;
     return {
       enabled: this.ari.enabled, connected: await this.ari.connected(),
@@ -810,7 +1121,9 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         received: today.length, answered: answered.length, abandoned: abandoned.length,
         averageWaitSeconds: avg(answered.map((c) => c.waitSeconds ?? 0)),
         averageTalkSeconds: avg(today.filter((c) => c.talkSeconds != null).map((c) => c.talkSeconds!)),
-        serviceLevel: slaBase ? Math.round((inSla / slaBase) * 100) : null,
+        serviceLevel: slaBase ? Math.round((inSla / slaBase) * 100) : null, slaSeconds: sla,
+        outbound: outToday.length, outboundConnected: outToday.filter((c) => c.answeredAt).length,
+        averageOutboundTalkSeconds: avg(outToday.filter((c) => c.talkSeconds != null).map((c) => c.talkSeconds!)),
       },
     };
   }
@@ -856,6 +1169,96 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     } catch {
       return false;
     }
+  }
+
+  private async slaSeconds(tenantId: string) {
+    const ch = await this.channels.findOne({ where: { tenantId, type: 'voice' }, order: { createdAt: 'ASC' } });
+    return ch?.settings?.voice?.slaSeconds ?? 20;
+  }
+
+  /**
+   * Relatório de telefonia do período (datas no fuso da empresa): totais, por dia, por hora, por setor e por
+   * atendente. Recebidas: atendidas, abandonadas, nível de serviço, TME e TMA. Saída: tentativas, completadas, TMA.
+   */
+  async reports(user: AuthUser, fromDay: string, toDay: string) {
+    const day = /^\d{4}-\d{2}-\d{2}$/;
+    if (!day.test(fromDay) || !day.test(toDay)) throw new BadRequestException('Use datas no formato AAAA-MM-DD');
+    const span = (Date.parse(toDay) - Date.parse(fromDay)) / 86_400_000;
+    if (!(span >= 0) || span > 366) throw new BadRequestException('Período inválido (máximo de 1 ano)');
+    const tenantId = user.tenantId;
+    const tenant = await this.tenants.findOneBy({ id: tenantId });
+    const tz = tenant?.settings?.businessHours?.timezone || 'America/Sao_Paulo';
+    const sla = await this.slaSeconds(tenantId);
+    // Agregado no banco: um relatório de um ano de call center não cabe na memória linha a linha.
+    const metrics = `
+      count(*) FILTER (WHERE direction = 'in')::int AS received,
+      count(*) FILTER (WHERE direction = 'in' AND "answeredAt" IS NOT NULL)::int AS answered,
+      count(*) FILTER (WHERE direction = 'in' AND status IN ('abandoned', 'unanswered'))::int AS abandoned,
+      count(*) FILTER (WHERE direction = 'in' AND status = 'closed_hours')::int AS "closedHours",
+      count(*) FILTER (WHERE direction = 'in' AND "answeredAt" IS NOT NULL AND coalesce("waitSeconds", 0) <= $4)::int AS "inSla",
+      count(*) FILTER (WHERE direction = 'in' AND status IN ('abandoned', 'unanswered') AND coalesce("waitSeconds", 0) > 5)::int AS "lateAbandoned",
+      coalesce(round(avg("waitSeconds") FILTER (WHERE direction = 'in' AND "answeredAt" IS NOT NULL)), 0)::int AS "averageWaitSeconds",
+      coalesce(round(avg("talkSeconds") FILTER (WHERE direction = 'in' AND "talkSeconds" IS NOT NULL)), 0)::int AS "averageTalkSeconds",
+      coalesce(max("waitSeconds") FILTER (WHERE direction = 'in'), 0)::int AS "longestWaitSeconds",
+      count(*) FILTER (WHERE direction = 'out')::int AS outbound,
+      count(*) FILTER (WHERE direction = 'out' AND "answeredAt" IS NOT NULL)::int AS "outboundConnected",
+      coalesce(round(avg("talkSeconds") FILTER (WHERE direction = 'out' AND "talkSeconds" IS NOT NULL)), 0)::int AS "averageOutboundTalkSeconds",
+      coalesce(sum("talkSeconds"), 0)::int AS "totalTalkSeconds"`;
+    const where = `"tenantId" = $1 AND "startedAt" >= ($2::date::timestamp AT TIME ZONE $5) AND "startedAt" < (($3::date + 1)::timestamp AT TIME ZONE $5)`;
+    const args = [tenantId, fromDay, toDay, sla, tz];
+    const q = (group: string, key: string) => this.calls.query(
+      `SELECT ${key} AS key, ${metrics} FROM voice_calls WHERE ${where} ${group ? `GROUP BY 1 ORDER BY 1` : ''}`, args,
+    ) as Promise<Record<string, string | number | null>[]>;
+    const [[total], byDay, byHour, byDept, byAgent, depts, users] = await Promise.all([
+      q('', 'NULL'),
+      q('g', `to_char("startedAt" AT TIME ZONE $5, 'YYYY-MM-DD')`),
+      q('g', `extract(hour FROM "startedAt" AT TIME ZONE $5)::int`),
+      q('g', `"departmentId"`),
+      q('g', `"agentUserId"`),
+      this.departments.find({ where: { tenantId }, select: { id: true, name: true } }),
+      this.users.find({ where: { tenantId }, select: { id: true, name: true } }),
+    ]);
+    const finish = (r: Record<string, string | number | null>): Record<string, string | number | null> => {
+      const n = (k: string) => Number(r[k] ?? 0);
+      const base = n('answered') + n('lateAbandoned');
+      const { key: _key, ...rest } = r;
+      return { ...rest, serviceLevel: base ? Math.round((n('inSla') / base) * 100) : null, abandonRate: n('received') ? Math.round((n('abandoned') / n('received')) * 100) : null };
+    };
+    const dn = new Map(depts.map((d) => [d.id, d.name]));
+    const un = new Map(users.map((u) => [u.id, u.name]));
+    return {
+      from: fromDay, to: toDay, timezone: tz, slaSeconds: sla,
+      total: finish(total!),
+      byDay: byDay.map((r) => finish({ ...r, day: r.key })),
+      byHour: byHour.map((r) => finish({ ...r, hour: r.key })),
+      byDepartment: byDept.map((r) => finish({ ...r, departmentId: r.key, name: r.key ? dn.get(String(r.key)) ?? 'Setor removido' : 'Sem setor' })),
+      byAgent: byAgent.filter((r) => r.key).map((r) => finish({ ...r, userId: r.key, name: un.get(String(r.key)) ?? 'Usuário removido' })),
+    };
+  }
+
+  /** O mesmo relatório em CSV (planilha), uma linha por dia, setor e atendente. */
+  async reportsCsv(user: AuthUser, fromDay: string, toDay: string) {
+    const r = await this.reports(user, fromDay, toDay);
+    const cols = ['received', 'answered', 'abandoned', 'abandonRate', 'serviceLevel', 'averageWaitSeconds', 'averageTalkSeconds', 'longestWaitSeconds', 'closedHours', 'outbound', 'outboundConnected', 'averageOutboundTalkSeconds', 'totalTalkSeconds'] as const;
+    const head = ['tipo', 'item', 'recebidas', 'atendidas', 'abandonadas', 'abandono_%', 'nivel_servico_%', 'tme_s', 'tma_s', 'maior_espera_s', 'fora_horario', 'saida_tentativas', 'saida_completadas', 'saida_tma_s', 'tempo_total_falado_s'];
+    // Texto vindo de cadastro (nome de setor/atendente) não pode virar fórmula na planilha.
+    const cell = (v: unknown) => {
+      let t = v == null ? '' : String(v);
+      if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+      return /[";\n,]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    };
+    const line = (kind: string, item: unknown, row: Record<string, unknown>) => [kind, item, ...cols.map((c) => row[c])].map(cell).join(',');
+    return [
+      head.join(','),
+      line('total', `${r.from} a ${r.to}`, r.total),
+      ...r.byDay.map((x) => line('dia', x.day, x)),
+      ...r.byDepartment.map((x) => line('setor', x.name, x)),
+      ...r.byAgent.map((x) => line('atendente', x.name, x)),
+    ].join('\r\n') + '\r\n';
+  }
+
+  private async activeOnChannel(tenantId: string, channelId: string) {
+    return (await this.store.getCalls(await this.store.activeCallIds(tenantId))).filter((c) => c.channelId === channelId).length;
   }
 
   private async endpointOnline(userId: string) {
@@ -911,7 +1314,8 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
 
   private callView(c: LiveCall, departmentName?: string) {
     return {
-      id: c.id, conversationId: c.conv, from: c.from, contactName: c.contactName, status: c.status, departmentId: c.dept || null,
+      id: c.id, conversationId: c.conv, from: c.dir === 'out' ? c.to : c.from, contactName: c.contactName, status: c.status,
+      direction: c.dir === 'out' ? 'out' : 'in', departmentId: c.dept || null,
       departmentName: departmentName ?? '', agentId: c.agent || null, startedAt: c.started, queuedAt: c.enq || null,
       answeredAt: c.answered || null, held: !!c.held, transfers: c.transfers,
     };

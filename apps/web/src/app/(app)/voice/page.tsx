@@ -14,8 +14,8 @@ const STATUS_COLOR: Record<string, 'gray' | 'green' | 'yellow' | 'blue' | 'red' 
   offline: 'gray', available: 'green', paused: 'yellow', ringing: 'blue', oncall: 'red', wrapup: 'purple',
 };
 const CALL_LABEL: Record<string, string> = {
-  ivr: 'Na URA', queued: 'Na fila', ringing: 'Tocando', answered: 'Em ligação', completed: 'Atendida',
-  abandoned: 'Abandonada', unanswered: 'Sem atendimento', closed_hours: 'Fora do horário',
+  ivr: 'Na URA', queued: 'Na fila', ringing: 'Tocando', dialing: 'Chamando', answered: 'Em ligação', completed: 'Atendida',
+  abandoned: 'Abandonada', unanswered: 'Sem atendimento', closed_hours: 'Fora do horário', failed: 'Não completada',
 };
 
 function Stat({ label, value, tone }: { label: string; value: string | number; tone?: string }) {
@@ -60,7 +60,8 @@ export default function VoicePage() {
 
   return (
     <div className="max-w-6xl space-y-6">
-      <PageHeader title="Telefone" description={sup ? 'Filas, atendentes e chamadas em tempo real.' : 'Suas chamadas recentes. Entre no telefone pela barra lateral.'} />
+      <PageHeader title="Telefone" description={sup ? 'Filas, atendentes e chamadas em tempo real.' : 'Suas chamadas recentes. Entre no telefone pela barra lateral.'}
+        actions={sup ? <Link href="/voice/reports"><Button variant="secondary">Relatórios</Button></Link> : undefined} />
       <ErrorText>{error}</ErrorText>
 
       {sup && board && (
@@ -76,6 +77,7 @@ export default function VoicePage() {
               tone={board.today.serviceLevel != null && board.today.serviceLevel < 80 ? 'text-red-600' : 'text-emerald-700'} />
             <Stat label="Espera média" value={duration(board.today.averageWaitSeconds)} />
             <Stat label="Conversa média" value={duration(board.today.averageTalkSeconds)} />
+            <Stat label="Ligações feitas" value={`${board.today.outbound ?? 0} (${board.today.outboundConnected ?? 0} atendidas)`} />
           </div>
           <p className="-mt-3 text-xs text-slate-500">Nível de serviço: atendidas em até 20 s ÷ (atendidas + abandonadas depois de 5 s).</p>
 
@@ -156,7 +158,7 @@ export default function VoicePage() {
             {history.map((c) => (
               <tr key={c.id}>
                 <td className="py-2">{dateTime(c.startedAt)}</td>
-                <td>{c.fromNumber}</td>
+                <td>{c.direction === 'out' ? `↗ ${c.toNumber}` : c.fromNumber}</td>
                 <td>{CALL_LABEL[c.status] ?? c.status}{c.transfers ? ` · ${c.transfers} transf.` : ''}{c.recordingMediaId ? ' · 🎙️' : ''}</td>
                 <td>{duration(c.waitSeconds)}</td>
                 <td>{duration(c.talkSeconds)}</td>

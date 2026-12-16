@@ -1,8 +1,11 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn } from 'typeorm';
 
 export type CallDirection = 'in' | 'out';
-/** ivr = na URA; queued = na fila; ringing = tocando no atendente; answered = em conversa; o resto é final. */
-export type CallStatus = 'ivr' | 'queued' | 'ringing' | 'answered' | 'completed' | 'abandoned' | 'unanswered' | 'closed_hours' | 'failed';
+/**
+ * ivr = na URA; queued = na fila; ringing = tocando no atendente; dialing = (saída) chamando o cliente;
+ * answered = em conversa; o resto é final (failed = ligação de saída não completada).
+ */
+export type CallStatus = 'ivr' | 'queued' | 'ringing' | 'dialing' | 'answered' | 'completed' | 'abandoned' | 'unanswered' | 'closed_hours' | 'failed';
 
 /** Registro de cada chamada (relatórios: TMA, TME, abandono, nível de serviço). */
 @Entity('voice_calls')

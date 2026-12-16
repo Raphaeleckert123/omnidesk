@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { Button, cx, ErrorText, Field, Modal, Select } from '@/components/ui';
+import { Button, cx, ErrorText, Field, Input, Modal, Select } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { duration } from '@/lib/format';
@@ -28,6 +28,9 @@ export function PhoneWidget() {
   const phone = usePhone();
   const [pauseOpen, setPauseOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
+  const [dialOpen, setDialOpen] = useState(false);
+  const [number, setNumber] = useState('');
+  const [dialing, setDialing] = useState(false);
   const me = phone?.me;
   useTicker(!!me?.call);
   if (!phone || !me?.enabled) return null;
@@ -57,11 +60,19 @@ export function PhoneWidget() {
         </div>
       )}
 
-      {call && status === 'oncall' && (
+      {call && status === 'oncall' && call.direction === 'out' && call.status !== 'answered' && (
+        <div className="space-y-2 rounded-lg bg-sky-50 p-2">
+          <div className="text-sm font-medium text-sky-900">Ligando para {call.contactName || call.from}</div>
+          <div className="text-xs text-sky-800">{call.from} · {call.status === 'dialing' ? 'chamando o cliente...' : 'conectando o seu telefone...'}</div>
+          <Button variant="danger" className="px-2 py-1 text-xs" onClick={phone.hangup}>Cancelar</Button>
+        </div>
+      )}
+
+      {call && status === 'oncall' && (call.direction !== 'out' || call.status === 'answered') && (
         <div className="space-y-2 rounded-lg bg-red-50 p-2">
-          <div className="text-sm font-medium text-red-900">{call.contactName || call.from}</div>
+          <div className="text-sm font-medium text-red-900">{call.direction === 'out' ? '↗ ' : ''}{call.contactName || call.from}</div>
           <div className="text-xs text-red-800">
-            {call.from} · {call.departmentName}{call.answeredAt ? ` · ${duration(Math.round((Date.now() - call.answeredAt) / 1000))}` : ''}
+            {call.from}{call.departmentName ? ` · ${call.departmentName}` : ''}{call.answeredAt ? ` · ${duration(Math.round((Date.now() - call.answeredAt) / 1000))}` : ''}
             {call.held && ' · em espera'}
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -81,6 +92,21 @@ export function PhoneWidget() {
         )}
         {live && !call && <Button variant="ghost" className="py-1 text-xs" disabled={phone.busy} onClick={phone.leave}>Sair</Button>}
       </div>
+      {!call && !phone.incoming && (dialOpen ? (
+        <form className="flex gap-1.5" onSubmit={async (e) => {
+          e.preventDefault();
+          if (!number.trim()) return;
+          setDialing(true);
+          const ok = await phone.dial({ number });
+          setDialing(false);
+          if (ok) { setNumber(''); setDialOpen(false); }
+        }}>
+          <Input autoFocus inputMode="tel" placeholder="(11) 98888-7777" value={number} onChange={(e) => setNumber(e.target.value)} className="py-1 text-xs" />
+          <Button type="submit" className="px-2 py-1 text-xs" disabled={dialing}>Ligar</Button>
+        </form>
+      ) : (
+        <button type="button" className="text-xs text-brand-700 hover:underline" onClick={() => setDialOpen(true)}>Ligar para um número</button>
+      ))}
       {phone.error && <div className="text-xs"><ErrorText>{phone.error}</ErrorText></div>}
 
       {pauseOpen && (

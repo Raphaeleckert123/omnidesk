@@ -83,6 +83,11 @@ export const config = {
     sipDomain: process.env.VOIP_SIP_DOMAIN || (() => { try { return new URL(publicApi).hostname; } catch { return 'omnidesk'; } })(),
     /** Como o Asterisk chama o ramal do atendente. Com proxy SIP (Kamailio) na frente: PJSIP/kamailio/sip:{endpoint}@kamailio */
     agentDial: process.env.VOIP_AGENT_DIAL || 'PJSIP/{endpoint}',
+    /**
+     * Redes internas que podem falar SIP com o Asterisk além das operadoras: o Caddy (WebSocket dos ramais) e a
+     * própria máquina. Todo o resto é recusado pela ACL do PJSIP.
+     */
+    trustedNets: (process.env.VOIP_SIP_TRUSTED_NETS || '127.0.0.0/8,172.16.0.0/12').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean),
     /** Servidores STUN/TURN para o navegador (JSON). Na rede local/VPN normalmente não precisa. */
     iceServers: (() => { try { return JSON.parse(process.env.VOIP_ICE_SERVERS || '[]'); } catch { return []; } })() as unknown[],
   },

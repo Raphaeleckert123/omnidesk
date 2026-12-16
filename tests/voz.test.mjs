@@ -327,6 +327,91 @@ await ctl('hangup', { chan: c10.chan });
 await until(async () => (await callBy(c10.call.id))?.status === 'completed', 'fim');
 check(!(await callBy(c10.call.id))?.recordingMediaId, 'gravação desligada no canal: chamada sem gravação');
 
+// ---------------- 10. Ligação de saída (clicar para ligar) e proteção contra fraude ----------------
+const conv10 = c10.call.conversationId;
+const raw = async (method, path, body, token) => {
+  // Sem repetir em 429: aqui o 429 é a resposta esperada (limite de ligações).
+  const r = await fetch(API + path, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined });
+  return { status: r.status, data: await r.json().catch(() => null) };
+};
+const off = await raw('POST', '/api/voice/calls/outbound', { conversationId: conv10 }, bruno.accessToken);
+check(off.status === 403 && /desligadas/.test(off.data?.message ?? ''), 'ligação de saída desligada por padrão');
+const voice10 = { ivr: [{ digit: '2', departmentId: D.Suporte }], ivrTimeoutSeconds: 2, ringSeconds: 5, wrapUpSeconds: 0, maxWaitSeconds: 600, record: true, slaSeconds: 30 };
+check((await http('PATCH', `/api/channels/${CH}`, { settings: { voice: { ...voice10, outbound: { enabled: true, dialFormat: 'csp' } } } }, A)).status === 400, 'formato com operadora (CSP) exige o código da operadora');
+check((await http('PATCH', `/api/channels/${CH}`, { settings: { voice: { ...voice10, outbound: { enabled: true, maxPerAgentHour: 3 } } } }, A)).status === 200, 'ligações de saída liberadas no canal');
+const chAfter = (await http('GET', `/api/channels`, null, A)).data.find((c) => c.id === CH);
+check(chAfter?.settings?.trunk?.host === 'sip.operadora-teste.com.br' && chAfter.settings.voice?.ivr?.length === 1, 'salvar só parte das configurações não apaga a operadora nem a URA');
+check((await http('PATCH', `/api/channels/${CH}`, { settings: { voice: { outbound: { enabled: true, maxPerAgentHour: 3 } } } }, A)).status === 200 && (await http('GET', `/api/channels`, null, A)).data.find((c) => c.id === CH)?.settings?.voice?.ivr?.length === 1, 'salvar só as regras de saída mantém a URA');
+await ctl('config', { customer: { mode: 'answer', delayMs: 60 } });
+
+const o1 = await raw('POST', '/api/voice/calls/outbound', { conversationId: conv10 }, bruno.accessToken);
+if (o1.status !== 201) console.log('     ', o1.status, JSON.stringify(o1.data));
+check(o1.status === 201 && o1.data?.number === '+5511900001111', 'atendente liga para o contato da conversa com um clique');
+const ans11 = await until(async () => { const c = await callBy(o1.data?.callId); return c?.status === 'answered' ? c : null; }, 'cliente atendeu');
+check(ans11?.direction === 'out' && ans11.agentUserId === bruno.user.id && ans11.toNumber === '+5511900001111', 'ligação registrada como saída do Bruno');
+let st10 = await ctl('state');
+const dial1 = st10.dials.find((d) => d.callId === o1.data?.callId);
+check(dial1?.number === '11900001111' && dial1.trunk === TRUNK, 'discado pelo tronco da operadora no formato DDD + número');
+const agentLeg = st10.originates.find((o) => o.callId === o1.data?.callId);
+check(agentLeg?.endpoint === ep(bruno.user.id), 'primeiro toca o ramal do próprio atendente');
+const br11 = st10.bridges.find((b) => b.channels.includes(dial1?.id));
+check(br11?.channels.length === 2 && !!br11.recording, 'atendente e cliente na mesma ponte, com gravação');
+check((await meStatus(bruno.accessToken)).status === 'oncall', 'atendente em ligação');
+check((await raw('POST', '/api/voice/calls/outbound', { conversationId: conv10 }, bruno.accessToken)).status === 409, 'não liga de novo no meio de uma ligação');
+
+// Limite de linhas do tronco: com 1 linha ocupada, a chamada recebida é recusada (não entra na central).
+check((await http('PATCH', `/api/channels/${CH}`, { settings: { trunk: { host: 'sip.operadora-teste.com.br', username: 'vision01', register: true, maxCalls: 1 } } }, A)).status === 200, 'limite de 1 linha no tronco');
+const beforeMax = (await db.query('SELECT count(*)::int AS n FROM voice_calls')).rows[0].n;
+const { chan: over } = await ctl('call', { trunk: TRUNK, from: '5511977776666', exten: '1130000000', name: '' });
+await sleep(400);
+check((await db.query('SELECT count(*)::int AS n FROM voice_calls')).rows[0].n === beforeMax && !(await ctl('state')).channels.some((c) => c.id === over), 'tronco no limite: chamada excedente recusada');
+await http('PATCH', `/api/channels/${CH}`, { settings: { trunk: { host: 'sip.operadora-teste.com.br', username: 'vision01', register: true } } }, A);
+
+await ctl('hangup', { chan: dial1.id });
+const end11 = await until(async () => { const c = await callBy(o1.data?.callId); return c?.status === 'completed' && c.recordingMediaId ? c : null; }, 'fim com gravação', 6000);
+check(!!end11?.recordingMediaId && end11.talkSeconds !== null, 'ligação encerrada, com duração e gravação na conversa');
+const m11 = await msgs(ans11.conversationId);
+check(m11.some((m) => /Ligação para \+5511900001111/.test(m.body ?? '')) && m11.some((m) => /Ligação encerrada/.test(m.body ?? '')), 'histórico da ligação na conversa');
+check((await until(async () => (await meStatus(bruno.accessToken)).status === 'available', 'Bruno livre')) === true, 'atendente volta a ficar livre');
+
+// Cliente ocupado: ligação não completada, atendente volta para onde estava.
+await ctl('config', { customer: { mode: 'busy', delayMs: 40 } });
+const o2 = await raw('POST', '/api/voice/calls/outbound', { conversationId: conv10 }, bruno.accessToken);
+const f2 = await until(async () => { const c = await callBy(o2.data?.callId); return c?.status === 'failed' ? c : null; }, 'ocupado');
+check(f2?.hangupCause === 'ocupado', 'cliente ocupado: ligação não completada com o motivo');
+check((await until(async () => (await meStatus(bruno.accessToken)).status === 'available', 'Bruno livre')) === true, 'atendente volta a ficar livre depois de ligação não completada');
+
+// Atendente recusa no próprio ramal.
+await ctl('agent', { endpoint: ep(bruno.user.id), registered: true, mode: 'reject', delayMs: 30 });
+const o3 = await raw('POST', '/api/voice/calls/outbound', { conversationId: conv10 }, bruno.accessToken);
+const f3 = await until(async () => { const c = await callBy(o3.data?.callId); return c?.status === 'failed' ? c : null; }, 'recusou');
+check(f3?.hangupCause === 'atendente recusou', 'atendente recusou no ramal: ligação cancelada');
+await ctl('agent', { endpoint: ep(bruno.user.id), registered: true, mode: 'answer', delayMs: 30 });
+await until(async () => (await meStatus(bruno.accessToken)).status === 'available', 'Bruno livre');
+
+// Limites e regras contra fraude
+const lim = await raw('POST', '/api/voice/calls/outbound', { conversationId: conv10 }, bruno.accessToken);
+check(lim.status === 429 && /3 ligações por hora/.test(lim.data?.message ?? ''), 'limite de ligações por hora do atendente');
+check((await raw('POST', '/api/voice/calls/outbound', { number: '11 98888-7777' }, ana.accessToken)).status === 403, 'atendente não digita número livre (só supervisor, por padrão)');
+const intl = await raw('POST', '/api/voice/calls/outbound', { number: '+1 212 555 0100' }, sup.accessToken);
+check(intl.status === 403 && /internacionais/i.test(intl.data?.message ?? ''), 'ligação internacional bloqueada por padrão');
+check((await raw('POST', '/api/voice/calls/outbound', { number: '0900 123 4567' }, sup.accessToken)).status >= 400, 'número 0900 (tarifado) bloqueado');
+check((await raw('POST', '/api/voice/calls/outbound', { number: '123' }, sup.accessToken)).status === 400, 'número curto recusado');
+const blockedAudit = (await db.query(`SELECT count(*)::int AS n FROM audit_logs WHERE action = 'voice.outbound_blocked'`)).rows[0].n;
+check(blockedAudit >= 2, 'tentativas bloqueadas ficam na auditoria');
+
+// Relatório de telefonia
+const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+const rep = await http('GET', `/api/voice/reports?from=${today}&to=${today}`, null, sup.accessToken);
+check(rep.status === 200 && rep.data.total.received >= 8 && rep.data.total.outbound >= 3 && rep.data.total.outboundConnected >= 1, `relatório do dia: ${rep.data.total?.received} recebidas, ${rep.data.total?.outbound} de saída`);
+check(rep.data.slaSeconds === 30 && typeof rep.data.total.serviceLevel === 'number' && rep.data.byAgent.some((a) => a.userId === bruno.user.id) && rep.data.byHour.length >= 1, 'relatório com nível de serviço no prazo do canal, por atendente e por hora');
+check((await http('GET', `/api/voice/reports?from=${today}&to=${today}`, null, ana.accessToken)).status === 403, 'atendente não abre o relatório');
+check((await http('GET', `/api/voice/reports?from=2026-01-01&to=2028-01-01`, null, sup.accessToken)).status === 400, 'período maior que 1 ano recusado');
+const csv = await fetch(`${API}/api/voice/reports.csv?from=${today}&to=${today}`, { headers: { Authorization: `Bearer ${sup.accessToken}` } });
+const csvText = await csv.text();
+check(csv.status === 200 && /text\/csv/.test(csv.headers.get('content-type') ?? '') && csvText.includes('recebidas,atendidas') && csvText.includes('atendente,'), 'relatório em planilha (CSV)');
+check((await board()).today.outbound >= 3, 'painel mostra as ligações de saída do dia');
+
 anaSock.close();
 supSock.close();
 await db.end();

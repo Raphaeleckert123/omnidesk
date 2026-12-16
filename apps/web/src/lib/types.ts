@@ -60,7 +60,9 @@ export const VOICE_STATUS_LABEL: Record<VoiceAgentStatus, string> = {
 
 export interface VoiceCallView {
   id: string; conversationId: string; from: string; contactName: string;
-  status: 'ivr' | 'queued' | 'ringing' | 'answered' | 'completed' | 'abandoned' | 'unanswered' | 'closed_hours';
+  status: 'ivr' | 'queued' | 'ringing' | 'dialing' | 'answered' | 'completed' | 'abandoned' | 'unanswered' | 'closed_hours' | 'failed';
+  /** in = recebida; out = ligação feita pelo atendente (from = número do cliente). */
+  direction: 'in' | 'out';
   departmentId: string | null; departmentName: string; agentId: string | null; agentName?: string;
   startedAt: number; queuedAt: number | null; answeredAt: number | null; held: boolean; transfers: number;
 }
@@ -74,11 +76,14 @@ export interface VoiceBoard {
   agents: { userId: string; name: string; status: VoiceAgentStatus; since: number | null; reason: string; callId: string | null; departmentIds: string[] }[];
   queues: { departmentId: string; name: string; waiting: number; longestWaitSeconds: number; agentsAvailable: number }[];
   calls: VoiceCallView[];
-  today: { received: number; answered: number; abandoned: number; averageWaitSeconds: number; averageTalkSeconds: number; serviceLevel: number | null };
+  today: {
+    received: number; answered: number; abandoned: number; averageWaitSeconds: number; averageTalkSeconds: number; serviceLevel: number | null;
+    slaSeconds: number; outbound: number; outboundConnected: number; averageOutboundTalkSeconds: number;
+  };
 }
 
 export interface VoiceCallRow {
-  id: string; conversationId: string; fromNumber: string; departmentId: string | null; agentUserId: string | null;
+  id: string; conversationId: string; direction: 'in' | 'out'; fromNumber: string; toNumber: string; departmentId: string | null; agentUserId: string | null;
   status: string; startedAt: string; answeredAt: string | null; endedAt: string | null;
   waitSeconds: number | null; talkSeconds: number | null; transfers: number; recordingMediaId: string | null; hangupCause: string | null;
 }
