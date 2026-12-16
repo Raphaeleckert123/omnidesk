@@ -1,0 +1,3 @@
+# Certificado do SIP sobre TLS do Kamailio (kamailio.crt e kamailio.key). Sem eles, só UDP/TCP.
+*
+!.gitignore

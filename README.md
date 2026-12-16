@@ -82,10 +82,13 @@ Primeira parte da Fase 5. Uma linha de telefone (tronco SIP da operadora) entra 
 | **Filas (ACD)** | Fila por setor com prioridade, habilidade do atendente (1 a 10), quem está livre há mais tempo, tempo de toque, pós-atendimento, espera máxima com transbordo para outro setor. Quem não atende ou recusa é pausado e a chamada vai ao próximo. |
 | **Telefone no navegador** | O atendente atende no painel (WebRTC), com espera, transferência para setor ou pessoa e pausas com motivo. |
 | **Supervisão ao vivo** | Filas, atendentes, chamadas em curso, nível de serviço, espera e conversa médias do dia; pausar ou tirar atendente, encerrar chamada. |
-| **Gravação** | Chamadas atendidas gravadas e guardadas cifradas no atendimento (cada ligação vira uma conversa com a linha do tempo da chamada e notas). |
+| **Gravação** | Chamadas atendidas gravadas e guardadas cifradas no atendimento (cada ligação vira uma conversa com a linha do tempo da chamada e notas). Opcional: armazenamento compatível com S3 e prazo de guarda (LGPD). |
+| **Clicar para ligar** | Ligação de saída a partir do atendimento, gravada, com regras contra fraude (tipos de número, limites por hora, por dia e simultâneas, horário). |
+| **Relatórios** | Por dia, hora, setor e atendente, com nível de serviço e abandono; planilha CSV. |
+| **Segurança da linha** | Só IPs da operadora falam com o PABX, bloqueio automático (fail2ban), SIP sobre TLS e áudio criptografado (SRTP), limite de linhas. |
 
 Asterisk faz só o áudio; filas e regras ficam na API e no Redis, com várias instâncias da API e vários Asterisk
-(e Kamailio na frente para crescer). Instalação, firewall, NAT e capacidade medida em
+(e Kamailio na frente para crescer, com configuração pronta em `deploy/kamailio`). Instalação, firewall, NAT e capacidade medida em
 **[deploy/README.md](deploy/README.md#9-pabx-virtual-telefone)**.
 
 ## Segurança
@@ -178,6 +181,7 @@ node cripto.test.mjs                    # criptografia em repouso (depois da Fas
 node backup.test.mjs                    # backup completo e restauração (depois do cripto; precisa do age, LOG_DIR e BACKUP_DIR)
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
+node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
 ```
 
 `tests/ci.sh` roda tudo isso em sequência com banco limpo, como no GitHub Actions.
@@ -262,7 +266,7 @@ só com o backup. Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 | ~~2. Automação~~ | ✅ Concluída: editor de fluxos, horário de atendimento, mídias, templates e conversa ativa |
 | ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...) |
 | 4. Integrações | Chaves de API por empresa, webhooks de saída, documentação OpenAPI, integrações com CRM/ERP |
-| 5. Voz e gestão | ✅ PABX virtual (URA, filas, telefone no navegador, supervisão, gravação). Falta: ligações de saída (clique para ligar), Kamailio pronto, gravações em armazenamento de objetos (S3), relatórios exportáveis, CSAT/NPS, Instagram/Messenger/e-mail |
+| 5. Voz e gestão | ✅ PABX virtual (URA, filas, telefone no navegador, supervisão, gravação, clicar para ligar, relatórios, gravações em S3, Kamailio). Falta: rtpengine, CSAT/NPS, Instagram/Messenger/e-mail |
 | 6. Endurecimento | Ferramentas de LGPD (exportar/anonimizar dados), retenção de dados, testes de carga, pentest externo |
 
 ## Licença

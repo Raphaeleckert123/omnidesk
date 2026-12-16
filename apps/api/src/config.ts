@@ -38,6 +38,13 @@ if (ariUrls.length && (ariPassword.length < 24 || /troque|exemplo|change/i.test(
 }
 const publicApi = process.env.PUBLIC_API_URL ?? 'http://localhost:3001';
 
+/** Endereço do proxy SIP: host ou IP, com porta opcional. Vai no arquivo do Asterisk, então só aceita o formato exato. */
+function sipProxy(v: string | undefined): string {
+  if (!v) return '';
+  if (!/^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$/.test(v)) throw new Error('VOIP_SIP_PROXY inválido: use host ou host:porta');
+  return v;
+}
+
 export const config = {
   env: process.env.NODE_ENV ?? 'development',
   isProd,
@@ -81,8 +88,17 @@ export const config = {
     sipWsUrl: process.env.VOIP_SIP_WS_URL || `${publicApi.replace(/^http/, 'ws')}/sip`,
     /** Domínio SIP dos ramais dos atendentes. */
     sipDomain: process.env.VOIP_SIP_DOMAIN || (() => { try { return new URL(publicApi).hostname; } catch { return 'omnidesk'; } })(),
-    /** Como o Asterisk chama o ramal do atendente. Com proxy SIP (Kamailio) na frente: PJSIP/kamailio/sip:{endpoint}@kamailio */
-    agentDial: process.env.VOIP_AGENT_DIAL || 'PJSIP/{endpoint}',
+    /**
+     * Proxy SIP (Kamailio, ver deploy/kamailio) na frente dos Asterisk: "endereço" ou "endereço:porta" que os Asterisk
+     * usam para falar com ele. Com ele, operadora e ramais falam com o Kamailio, e não direto com cada Asterisk.
+     */
+    sipProxy: sipProxy(process.env.VOIP_SIP_PROXY),
+    /** Segredo dividido com o Kamailio (KAMAILIO_SECRET) para assinar a senha temporária dos ramais. */
+    kamailioSecret: process.env.VOIP_KAMAILIO_SECRET || '',
+    /** Validade da senha temporária do ramal no Kamailio (o painel pede outra sozinho quando vence). */
+    kamailioCredentialTtlSec: Math.max(600, Number(process.env.VOIP_KAMAILIO_CREDENTIAL_TTL) || 12 * 3600),
+    /** Como o Asterisk chama o ramal do atendente. Com Kamailio, liga pelo Kamailio, onde o ramal estiver registrado. */
+    agentDial: process.env.VOIP_AGENT_DIAL || (process.env.VOIP_SIP_PROXY ? `PJSIP/kamailio/sip:{endpoint}@${sipProxy(process.env.VOIP_SIP_PROXY)}` : 'PJSIP/{endpoint}'),
     /**
      * Redes internas que podem falar SIP com o Asterisk além das operadoras: o Caddy (WebSocket dos ramais) e a
      * própria máquina. Todo o resto é recusado pela ACL do PJSIP.
@@ -107,10 +123,14 @@ export const config = {
     bucket: process.env.MEDIA_S3_BUCKET,
     accessKey: process.env.MEDIA_S3_ACCESS_KEY ?? '',
     secretKey: process.env.MEDIA_S3_SECRET_KEY ?? '',
-    pathStyle: (process.env.MEDIA_S3_PATH_STYLE ?? 'true') !== 'false',
-    prefix: (process.env.MEDIA_S3_PREFIX ?? 'omnidesk/').replace(/^\/+/, ''),
+    pathStyle: (process.env.MEDIA_S3_PATH_STYLE || 'true') !== 'false',
+    prefix: (process.env.MEDIA_S3_PREFIX || 'omnidesk/').replace(/^\/+/, ''),
     scope: process.env.MEDIA_S3_SCOPE === 'all' ? 'all' as const : 'recordings' as const,
   } : null,
   /** Dias de logs guardados em LOG_DIR. */
   logKeepDays: Math.max(1, Number(process.env.LOG_KEEP_DAYS ?? 30) || 30),
 };
+
+if (config.voice.sipProxy && !/^[A-Za-z0-9_-]{32,}$/.test(config.voice.kamailioSecret)) {
+  throw new Error('Com VOIP_SIP_PROXY, defina VOIP_KAMAILIO_SECRET (32+ letras, números, _ ou -), igual ao KAMAILIO_SECRET do Kamailio');
+}

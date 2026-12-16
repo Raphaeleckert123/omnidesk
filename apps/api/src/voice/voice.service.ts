@@ -16,7 +16,7 @@ import { MediaService } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { AcdStore, queueScore, type AgentState, type AgentVoiceStatus, type LiveCall } from './acd.store.js';
 import { AriClient, AriError, type AriChannel, type AriEvent } from './ari.client.js';
-import { agentEndpoint, agentSipPassword, AsteriskConfigService, channelIdFromEndpoint, trunkEndpoint } from './asterisk-config.service.js';
+import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredentials, channelIdFromEndpoint, trunkEndpoint } from './asterisk-config.service.js';
 import { checkAllowed, dialString, failureText, NumberError, numberVariants, outboundRules, parseNumber } from './outbound.js';
 import type { PromptName } from './prompts.js';
 
@@ -730,11 +730,16 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const u = await this.users.findOneByOrFail({ id: user.id });
     const endpoint = agentEndpoint(u.id);
     if (!this.asteriskConfig.hasEndpoint(endpoint)) await this.asteriskConfig.sync();
+    // Com Kamailio: senha temporária assinada (o painel pede outra quando vence). Sem: senha do ramal no Asterisk.
+    const creds = config.voice.sipProxy
+      ? kamailioCredentials(endpoint)
+      : { authorizationUser: endpoint, password: agentSipPassword(u.id, u.tokenVersion) };
     return {
       wsUrl: config.voice.sipWsUrl,
       uri: `sip:${endpoint}@${config.voice.sipDomain}`,
       username: endpoint,
-      password: agentSipPassword(u.id, u.tokenVersion),
+      authorizationUser: creds.authorizationUser,
+      password: creds.password,
       displayName: u.name,
       iceServers: config.voice.iceServers,
     };

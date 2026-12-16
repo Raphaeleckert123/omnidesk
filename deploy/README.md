@@ -272,6 +272,9 @@ No `.env`:
 | `ARI_URL` | `http://172.31.255.1:8088` (rede interna entre a API e o Asterisk) |
 | `ASTERISK_EXTERNAL_IP` | IP público do servidor, **se ele estiver atrás de NAT** (nuvem com IP privado, servidor na empresa atrás do roteador). Vazio se o IP público está na própria máquina |
 | `RTP_START`, `RTP_END` | faixa UDP do áudio. Cada chamada usa até 4 portas (cliente + atendente); `10000-20000` sobra |
+| `F2B_IGNORE_IPS` | IPs que nunca são bloqueados: os da operadora e o IP fixo da empresa, separados por espaço |
+| `VOIP_SIP_TRUSTED_NETS` | redes internas que também podem falar SIP com o Asterisk. Padrão `127.0.0.0/8,172.16.0.0/12` (serve na instalação normal) |
+| `ASTERISK_TLS_VERIFY` | `yes` (padrão): confere o certificado da operadora no SIP sobre TLS. `no` só se ela usar certificado próprio |
 
 ```sh
 omni --profile voz up -d --build
@@ -283,8 +286,9 @@ Docker. A interface de controle (ARI) escuta só em `172.31.255.1`, uma rede int
 ### Firewall
 
 ```sh
-# Sinalização: só a operadora (troque pelos IPs que ela informar)
+# Sinalização: só a operadora (troque pelos IPs que ela informar). Com SIP sobre TLS, a porta é 5061/tcp.
 ufw allow from 200.0.0.10 to any port 5060 proto udp
+ufw allow from 200.0.0.10 to any port 5061 proto tcp
 # Áudio das chamadas
 ufw allow 10000:20000/udp
 # Controle do Asterisk pela API (rede interna do Docker)
@@ -295,6 +299,69 @@ ufw allow in on omni-voip to 172.31.255.1 port 8088 proto tcp
   O OmniDesk só aceita chamadas que chegam pelos troncos cadastrados e o Asterisk não faz ligações para fora, mas o
   firewall é a primeira barreira.
 - Servidor atrás de roteador: encaminhe 5060/udp e a faixa RTP para o servidor e preencha `ASTERISK_EXTERNAL_IP`.
+
+### Segurança da linha
+
+O firewall é a primeira barreira; o OmniDesk tem mais quatro, para o caso de a porta ficar aberta por engano:
+
+- **Só operadora cadastrada fala com o Asterisk.** A API gera uma lista de acesso (ACL do PJSIP) com os IPs do
+  servidor da operadora (o domínio é resolvido) mais os de *IPs da operadora* no painel. Qualquer outro IP
+  é recusado antes de o Asterisk olhar usuário e senha.
+- **Bloqueio automático (fail2ban)**, no perfil `voz`: lê o log de segurança do Asterisk e bloqueia no firewall do
+  servidor quem insiste (5 tentativas em 10 minutos = 24 horas; reincidente fica mais tempo, até 30 dias). Coloque
+  em `F2B_IGNORE_IPS` os IPs da operadora e da empresa. Ver bloqueados: `omni exec fail2ban fail2ban-client status omnidesk-asterisk`.
+  Desbloquear: `omni exec fail2ban fail2ban-client set omnidesk-asterisk unbanip 1.2.3.4`.
+- **SIP sobre TLS e áudio criptografado (SRTP)**: no painel, *Transporte: TLS* e *Áudio criptografado (SRTP)*. O
+  certificado da operadora é conferido (`ASTERISK_TLS_VERIFY`). O certificado do nosso lado é gerado na primeira
+  subida; para usar o seu, coloque `asterisk.crt` e `asterisk.key` no volume `voip_keys`.
+- **Limite de linhas**: *Linhas (canais)* no painel (o número de canais contratados). Acima dele, a ligação de
+  entrada recebe sinal de ocupado e a de saída não é feita, em vez de virar cobrança extra.
+
+### Ligações de saída (clicar para ligar)
+
+Desligadas até serem ligadas em *Configurações → Telefonia → Ligações de saída (botão Ligar)*. Com elas ligadas, o atendente clica
+em **📞 Ligar** no atendimento (ou digita um número no telefone do painel, se *Digitar número livre* permitir): primeiro toca o
+telefone do painel dele, que atende sozinho, e depois a central liga para o cliente pela operadora. A ligação é
+gravada e fica no atendimento como as de entrada.
+
+Proteção contra fraude (o que mais dá prejuízo num PABX), tudo conferido na API antes de discar:
+
+| Regra | Padrão |
+|---|---|
+| Tipos de número | fixo e celular do Brasil, 0800/0300. **Internacional desligado** (libere por país em *Países liberados*); 0500/0900 sempre bloqueados; *Prefixos bloqueados* para o resto |
+| *Digitar número livre* (sem ser o contato do atendimento) | só supervisores. Pode ser *ninguém* ou *todos* |
+| *Por atendente/hora*, *Por dia (empresa)*, *Ao mesmo tempo* | 60, 2000 e 10 (ajuste para o seu volume; mais baixo = menos prejuízo se uma senha vazar) |
+| Só no horário de atendimento | não (pode ligar) |
+| *Formato que a operadora espera* | DDD + número (`51999998888`); também `0` + DDD, com *Código da operadora (CSP)* ou `+55`. Pergunte à operadora |
+
+Ligações recusadas por regra ficam no registro de auditoria (`voice.outbound_blocked`).
+
+### Relatórios
+
+*Telefone → Relatórios*: chamadas por dia, por hora, por setor e por atendente no período escolhido (até 1 ano),
+nível de serviço, abandono, espera e conversa médias, entrada e saída. *Baixar planilha* gera um CSV (abre no Excel).
+O nível de serviço usa a *Meta de atendimento* de cada linha (padrão 20 segundos).
+
+### Gravações em armazenamento externo e prazo de guarda
+
+Gravações ocupam disco rápido. Para mandá-las a um armazenamento compatível com S3 (AWS S3, Backblaze B2, Wasabi,
+MinIO...), preencha no `.env`:
+
+| Variável | Exemplo |
+|---|---|
+| `MEDIA_S3_ENDPOINT` | `https://s3.us-east-005.backblazeb2.com` (vazio = AWS na região abaixo) |
+| `MEDIA_S3_REGION` | `us-east-005` |
+| `MEDIA_S3_BUCKET` | `omnidesk-gravacoes` (crie o bucket **privado**) |
+| `MEDIA_S3_ACCESS_KEY`, `MEDIA_S3_SECRET_KEY` | chave com permissão só nesse bucket (ler, gravar e apagar) |
+| `MEDIA_S3_SCOPE` | `recordings` (padrão, só gravações) ou `all` (todos os anexos) |
+
+Os arquivos saem **cifrados** do servidor (a mesma chave dos anexos, seção 6): quem tiver acesso ao bucket não ouve
+nada. Gravações antigas continuam no disco e funcionam normalmente. Faça backup do bucket do lado do provedor
+(versionamento ou replicação): o backup do OmniDesk (seção 5) não copia o que está no S3.
+
+**Prazo de guarda (LGPD):** em cada linha, *Guardar gravações por (dias)*. Uma vez por hora a central apaga o
+áudio vencido (no disco ou no S3); o atendimento fica com a anotação "Gravação apagada" e o registro de auditoria
+`voice.recordings_purged`. Vazio ou 0 = guarda para sempre.
 
 ### No painel
 
@@ -334,10 +401,56 @@ Para ir além de um servidor:
    outra assume em até 15 s); a distribuição usa trava no Redis, então duas instâncias nunca oferecem a mesma chamada.
 2. **Mais servidores Asterisk**: `ARI_URL=http://asterisk1:8088,http://asterisk2:8088`. Cada chamada fica no
    Asterisk por onde entrou.
-3. **Kamailio + rtpengine na frente** (o desenho de call center grande): a operadora e os navegadores falam com o
-   Kamailio, que distribui as chamadas entre os Asterisk e mantém o registro dos ramais. Configure
-   `VOIP_AGENT_DIAL=PJSIP/kamailio/sip:{endpoint}@kamailio` para o Asterisk ligar para o ramal pelo Kamailio, onde
-   quer que o atendente esteja registrado. *(A configuração do Kamailio não vem pronta nesta fase.)*
+3. **Kamailio na frente** (o desenho de call center grande), abaixo.
+
+### Kamailio na frente dos Asterisk
+
+Com o Kamailio (`deploy/kamailio`), a operadora e os navegadores falam só com ele:
+
+```
+Operadora ──SIP──▶ Kamailio ──▶ Asterisk 1, 2, 3... (rodízio; se um cair, vai para o próximo)
+                      ▲  │
+navegadores ──wss──▶ Caddy (ramais registram no Kamailio; qualquer Asterisk liga para qualquer atendente)
+O áudio vai direto entre operadora/navegador e o Asterisk da chamada.
+```
+
+- A operadora vê **um IP só** (entrada, saída e registro), mesmo com vários Asterisk.
+- O Kamailio põe o IP real de quem ligou no cabeçalho `X-OmniDesk-Src` (apagando qualquer um que venha de fora) e o
+  Asterisk reconhece a operadora por ele; quem não é operadora cadastrada continua recusado. IP que tem 5 chamadas
+  recusadas em 10 minutos, manda pedidos demais (`KAMAILIO_PIKE_DENSITY` a cada 2 s, padrão 30) ou se apresenta
+  como robô de varredura fica bloqueado no próprio Kamailio.
+- Os ramais usam uma **senha temporária** assinada pela API (vale 12 horas; o painel troca sozinho antes de vencer).
+  O Kamailio confere sem consultar a API e só aceita WebSocket vindo do Caddy.
+
+No mesmo servidor do Asterisk, no `.env`:
+
+```sh
+VOIP_SIP_PROXY=127.0.0.1                 # a API gera a configuração do Asterisk para falar com o Kamailio
+VOIP_KAMAILIO_SECRET=...                 # openssl rand -hex 24 (o mesmo vale para o Kamailio)
+ASTERISK_SIP_PORT=5080                   # o Kamailio fica com a 5060/5061
+KAMAILIO_PUBLIC_IP=203.0.113.10          # IP público do servidor (o que a operadora usa)
+KAMAILIO_ASTERISK_NODES=127.0.0.1:5080   # vários: 127.0.0.1:5080,10.0.0.12,10.0.0.13
+VOIP_SIP_WS_UPSTREAM=172.31.255.1:8080   # o Caddy entrega o WebSocket dos ramais ao Kamailio
+F2B_IGNORE_IPS="... 127.0.0.1"           # tudo chega ao Asterisk pelo Kamailio: nunca bloqueie o IP dele
+```
+
+```sh
+omni --profile voz --profile kamailio up -d
+```
+
+SIP sobre TLS com a operadora: coloque `kamailio.crt` e `kamailio.key` em `deploy/kamailio/tls` (o certificado da
+operadora é conferido conforme `ASTERISK_TLS_VERIFY`). Entre o Asterisk e o Kamailio a sinalização é UDP na rede
+interna; o áudio criptografado (SRTP) continua de ponta a ponta com a operadora.
+
+Asterisk em outros servidores: `ARI_URL` com todos eles; em cada um, o firewall aceita SIP só do Kamailio e o
+`VOIP_SIP_TRUSTED_NETS` da API inclui o IP do Kamailio se ele não estiver numa rede privada. O áudio de cada
+Asterisk precisa estar acessível para a operadora e para os navegadores (IP público ou VPN); o `rtpengine`, para
+esconder os Asterisk atrás do Kamailio também no áudio, não vem configurado.
+
+Testado com Kamailio 5.5 e Asterisk 22 reais: ramal registrando por WebSocket, chamada de entrada da operadora
+chegando ao atendente, clicar para ligar saindo pela operadora (com gravação), registro na operadora pelo
+Kamailio e bloqueio de quem finge ser operadora. O SIP sobre TLS entre Kamailio e operadora não foi testado com
+uma operadora real.
 
 ## Por que assim (segurança)
 
