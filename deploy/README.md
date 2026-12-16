@@ -224,12 +224,39 @@ backup antes). Pode demorar alguns minutos em bases grandes.
 
 ## 8. Atualizar
 
+Um comando, na pasta do projeto:
+
 ```sh
-git pull
-omni up -d --build
+sh deploy/update.sh
 ```
 
-As migrações do banco rodam sozinhas quando a API sobe. Faça um backup antes de atualizar (painel ou `omni exec backup sh /backup.sh now`).
+Ele baixa as novidades do GitHub, mostra a lista do que mudou e pergunta se pode atualizar. Depois:
+
+1. **faz um backup** do banco e dos anexos (com o serviço `backup` na produção; no notebook, um dump em `backups/`);
+2. avança o código, **sem nunca apagar alterações feitas no computador** (se houver, ele para e avisa);
+3. confere se o `.env` tem tudo o que a versão nova pede (se faltar algo, para antes de mexer nos containers);
+4. **recompila e reinicia os containers**; as migrações do banco rodam sozinhas quando a API sobe;
+5. espera a API responder. **Se ela não subir, volta sozinho para a versão anterior.**
+
+O banco, os anexos e os backups ficam nos volumes do Docker e não são apagados. Os atendimentos ficam fora do ar
+por 1 a 3 minutos durante a recompilação. Tudo fica registrado em `deploy/atualizacoes.log`.
+
+| Comando | O que faz |
+|---|---|
+| `sh deploy/update.sh --verificar` | só diz se há versão nova (código de saída 10 = há) |
+| `sh deploy/update.sh --sim` | atualiza sem perguntar |
+
+**Atualização automática** (opcional), de madrugada. No Linux, `crontab -e`:
+
+```
+30 4 * * * cd /caminho/omnidesk && sh deploy/update.sh --sim
+```
+
+No **Windows** (Docker Desktop), rode os comandos pelo **Git Bash**. Para agendar, use o Agendador de Tarefas com
+o programa `C:\Program Files\Git\bin\bash.exe` e os argumentos `-c "cd /c/caminho/omnidesk && sh deploy/update.sh --sim"`.
+
+> Se a versão nova já tiver alterado o banco e a anterior não subir mais, restaure o backup feito antes da atualização:
+> `sh deploy/restore.sh backups/antes-atualizacao_....dump` (no notebook) ou pelo rótulo do backup (produção).
 
 ## 9. PABX virtual (telefone)
 

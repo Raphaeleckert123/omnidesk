@@ -35,6 +35,8 @@ jobs:
         run: |
           (cd apps/api && npm audit --omit=dev --audit-level=high)
           (cd apps/web && npm audit --omit=dev --audit-level=high)
+      - name: Atualizador (deploy/update.sh)
+        run: sh tests/atualizacao.test.sh
 
   e2e:
     name: Testes de ponta a ponta

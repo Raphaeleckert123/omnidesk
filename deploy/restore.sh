@@ -15,7 +15,10 @@
 set -eu
 umask 077
 DIR=${BACKUP_DIR:-./backups}
-C="docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml"
+# Produção (com DOMAIN no .env) ou instalação simples (notebook / demonstração); OMNI_COMPOSE força outra escolha.
+if [ -n "${OMNI_COMPOSE:-}" ]; then C="docker compose $OMNI_COMPOSE"
+elif grep -Eq '^DOMAIN=[^[:space:]#]+' .env 2>/dev/null; then C="docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml"
+else C="docker compose -f docker-compose.yml"; fi
 
 # Com RESTORE_LOCAL=1, usa pg_restore/psql desta máquina (variáveis PG*) em vez do container do Postgres.
 pgx() {

@@ -250,6 +250,11 @@ oferece apenas templates.
 | GET/POST | `/api/public/webchat/...` | Widget (público) |
 | GET/POST | `/api/webhooks/whatsapp/:chave` | Webhook da Meta |
 
+## Atualizar
+
+`sh deploy/update.sh` baixa a versão nova do GitHub, faz backup, recompila os containers e volta sozinho para a
+versão anterior se a API não subir. Detalhes em [deploy/README.md](deploy/README.md#8-atualizar).
+
 ## Produção
 
 Para colocar no ar em um servidor próprio, com HTTPS automático (IPv4, IPv6 e HTTP/3), painel restrito à rede da empresa ou VPN, backup e monitoramento, siga **[deploy/README.md](deploy/README.md)**.
