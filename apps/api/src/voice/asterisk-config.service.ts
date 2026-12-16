@@ -38,6 +38,42 @@ export function agentSipPassword(userId: string, tokenVersion: number) {
   return createHmac('sha256', SIP_KEY).update(`${userId}:${tokenVersion}`).digest('base64url').slice(0, 32);
 }
 
+/**
+ * Senha temporária do ramal no Kamailio (módulo auth_ephemeral): usuário "validade:ramal" e senha
+ * base64(HMAC-SHA1(segredo, usuário)). O Kamailio confere sem perguntar nada à API.
+ */
+export function kamailioCredentials(endpoint: string, nowSec = Math.floor(Date.now() / 1000)) {
+  const authorizationUser = `${nowSec + config.voice.kamailioCredentialTtlSec}:${endpoint}`;
+  const password = createHmac('sha1', config.voice.kamailioSecret).update(authorizationUser).digest('base64');
+  return { authorizationUser, password };
+}
+
+/**
+ * Com Kamailio na frente, o Asterisk vê todo mundo vindo do Kamailio; o IP real da operadora chega no cabeçalho
+ * X-OmniDesk-Src. Vira o valor do match_header: IP exato, ou expressão regular para faixas (CIDR) IPv4.
+ */
+export function sourceHeaderMatch(ipOrCidr: string): string | null {
+  const [ip, bits] = ipOrCidr.split('/');
+  if (!ip || !isIP(ip)) return null;
+  if (bits === undefined || (isIP(ip) === 4 && bits === '32') || (isIP(ip) === 6 && bits === '128')) return ip;
+  if (isIP(ip) !== 4) return null;
+  const n = Number(bits);
+  if (!Number.isInteger(n) || n < 8 || n > 32) return null;
+  const oct = ip.split('.').map(Number);
+  const parts: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const keep = Math.max(0, Math.min(8, n - i * 8));
+    if (keep === 8) parts.push(String(oct[i]));
+    else if (keep === 0) parts.push('[0-9]{1,3}');
+    else {
+      const lo = oct[i]! & (0xff << (8 - keep)) & 0xff;
+      const hi = lo + (1 << (8 - keep)) - 1;
+      parts.push(`(${Array.from({ length: hi - lo + 1 }, (_, k) => lo + k).join('|')})`);
+    }
+  }
+  return `/^${parts.join('\\.')}$/`;
+}
+
 /** Valores que vão para o pjsip.conf: nada de quebra de linha, ';' (comentário) ou colchetes (nova seção). */
 export const SAFE_CONF_VALUE = /^[^\s;\\[\]"#]{1,120}$/;
 
@@ -143,6 +179,12 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
     const endpoints = new Set<string>();
     /** Quem pode falar SIP com o PABX: IPs das operadoras + redes internas. O resto é recusado (ACL). */
     const permit = new Set<string>(config.voice.trustedNets.filter(isIpOrCidr));
+    const proxy = config.voice.sipProxy;
+    if (proxy) {
+      // O Kamailio é quem fala SIP com o Asterisk: precisa estar na ACL (rede interna ou o IP dele).
+      const host = proxy.replace(/:\d+$/, '');
+      for (const ip of isIP(host) ? [host] : await resolveHost(host)) permit.add(ip);
+    }
     const trunkOut: string[] = [];
 
     for (const ch of voice) {
@@ -152,11 +194,18 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       const id = trunkEndpoint(ch.id);
       const tls = t.transport === 'tls';
       const port = t.port ?? (tls ? 5061 : 5060);
-      const transport = tls ? 'transport-tls' : t.transport === 'tcp' ? 'transport-tcp' : 'transport-udp';
+      // Com Kamailio, o Asterisk fala com a operadora através dele (UDP na rede interna) e ele leva até a
+      // operadora pelo transporte configurado (inclusive TLS).
+      const transport = proxy ? 'transport-udp' : tls ? 'transport-tls' : t.transport === 'tcp' ? 'transport-tcp' : 'transport-udp';
       const uriParams = tls ? ';transport=tls' : t.transport === 'tcp' ? ';transport=tcp' : '';
       const extra = (t.allowedIps ?? []).filter(isIpOrCidr);
       const hostIps = await resolveHost(t.host);
-      for (const ip of [...hostIps, ...extra]) permit.add(ip);
+      if (!proxy) for (const ip of [...hostIps, ...extra]) permit.add(ip);
+      const viaProxy = proxy ? [`outbound_proxy=sip:${proxy}\\;lr`] : [];
+      const identify = proxy
+        ? [...new Set([...hostIps, ...extra])].map(sourceHeaderMatch).filter((m): m is string => !!m)
+          .flatMap((m, i) => [`[${id}-ident${i}]`, 'type=identify', `endpoint=${id}`, `match_header=X-OmniDesk-Src: ${m}`, ''])
+        : [`[${id}-ident]`, 'type=identify', `endpoint=${id}`, `match=${t.host}`, ...extra.map((ip) => `match=${ip}`), ''];
       const user = t.username && SAFE_CONF_VALUE.test(t.username) ? t.username : null;
       const password = secrets.sipPassword && SAFE_CONF_VALUE.test(secrets.sipPassword) ? secrets.sipPassword : null;
       const hasAuth = !!(user && password);
@@ -168,10 +217,10 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
         `aors=${id}`, ...(hasAuth ? [`outbound_auth=${id}-auth`] : []),
         ...(user ? [`from_user=${user}`] : []), `from_domain=${t.host}`,
         'direct_media=no', 'tone_zone=br', 'rtp_symmetric=yes', 'force_rport=yes', 'rewrite_contact=yes', 'dtmf_mode=rfc4733',
-        'trust_id_inbound=no', 'send_pai=no', 'allow_subscribe=no',
+        'trust_id_inbound=no', 'send_pai=no', 'allow_subscribe=no', ...viaProxy,
         ...(t.srtp && tls ? ['media_encryption=sdes', 'media_encryption_optimistic=no'] : []), '',
-        `[${id}]`, 'type=aor', `contact=sip:${t.host}:${port}${uriParams}`, 'qualify_frequency=60', '',
-        `[${id}-ident]`, 'type=identify', `endpoint=${id}`, `match=${t.host}`, ...extra.map((ip) => `match=${ip}`), '',
+        `[${id}]`, 'type=aor', `contact=sip:${t.host}:${port}${uriParams}`, 'qualify_frequency=60', ...viaProxy, '',
+        ...identify,
       );
       if (hasAuth) trunkOut.push(`[${id}-auth]`, 'type=auth', 'auth_type=userpass', `username=${user}`, `password=${password}`, '');
       if (t.register && hasAuth) {
@@ -179,7 +228,7 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
           `[${id}-reg]`, 'type=registration', `transport=${transport}`, `outbound_auth=${id}-auth`,
           `server_uri=sip:${t.host}:${port}${uriParams}`, `client_uri=sip:${user}@${t.host}:${port}${uriParams}`, `contact_user=${user}`,
           'retry_interval=60', 'forbidden_retry_interval=600', 'fatal_retry_interval=600', 'max_retries=10000', 'expiration=300',
-          'line=yes', `endpoint=${id}`, '',
+          'line=yes', `endpoint=${id}`, ...viaProxy, '',
         );
       }
     }
@@ -195,6 +244,18 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
     // Domínio no "From" das chamadas para os ramais. Sem ele o Asterisk usa o nome da máquina, que pode começar
     // com número (ex.: id de container) e o softphone do navegador recusa o convite por não ser um domínio válido.
     const fromDomain = /^([a-z0-9-]{1,63}\.)*[a-z][a-z0-9-]{0,62}$/i.test(config.voice.sipDomain) ? config.voice.sipDomain : 'omnidesk';
+    if (proxy) {
+      // Ramais registram no Kamailio; o Asterisk liga para eles por este ponto (WebRTC até o navegador).
+      endpoints.add('kamailio');
+      out.push(
+        '; ---- Kamailio (ramais dos atendentes) ----',
+        '[kamailio]', 'type=endpoint', 'transport=transport-udp', 'webrtc=yes', 'context=omnidesk-agentes',
+        'disallow=all', 'allow=alaw,ulaw', 'aors=kamailio', 'allow_subscribe=no', `from_domain=${fromDomain}`, '',
+        '[kamailio]', 'type=aor', `contact=sip:${proxy}`, 'qualify_frequency=0', '',
+      );
+      for (const u of agents) endpoints.add(agentEndpoint(u.id));
+      return { text: out.join('\n'), endpoints };
+    }
     for (const u of agents) {
       const id = agentEndpoint(u.id);
       endpoints.add(id);

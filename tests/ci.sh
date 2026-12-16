@@ -56,4 +56,9 @@ node voz.test.mjs
 # Carga (nível call center). Valores menores aqui para o CI ser rápido; ver o cabeçalho do arquivo.
 CARGA_ATENDENTES="${CARGA_ATENDENTES:-60}" CARGA_CHAMADAS="${CARGA_CHAMADAS:-400}" CARGA_POR_SEGUNDO="${CARGA_POR_SEGUNDO:-20}" \
   CARGA_CONVERSA_MS="${CARGA_CONVERSA_MS:-2000}" node voz-carga.mjs
+# Kamailio na frente dos Asterisk: configuração gerada para o Asterisk e senha temporária dos ramais.
+export VOIP_SIP_PROXY=127.0.0.1 VOIP_KAMAILIO_SECRET="ci-kam-$(openssl rand -hex 16)"
+fresh
+node voz-kamailio.test.mjs
+unset VOIP_SIP_PROXY VOIP_KAMAILIO_SECRET
 echo "Todos os testes de ponta a ponta passaram."

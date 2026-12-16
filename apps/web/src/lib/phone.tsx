@@ -10,7 +10,7 @@ import { api, ApiError } from './api';
 import { useSocketEvent } from './socket';
 import type { VoiceMe } from './types';
 
-interface Softphone { wsUrl: string; uri: string; username: string; password: string; displayName: string; iceServers: RTCIceServer[] }
+interface Softphone { wsUrl: string; uri: string; username: string; authorizationUser?: string; password: string; displayName: string; iceServers: RTCIceServer[] }
 type Reg = 'off' | 'connecting' | 'registered';
 
 interface PhoneCtx {
@@ -82,6 +82,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   const [, bump] = useState(0);
   const ua = useRef<UA | null>(null);
   const creds = useRef<Softphone | null>(null);
+  const refreshTimer = useRef<number | undefined>(undefined);
   const wantAvailable = useRef(false);
   const audio = useRef<HTMLAudioElement>(null);
   /** Momento em que o atendente pediu para ligar: a central toca o ramal dele e o telefone atende sozinho. */
@@ -105,6 +106,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
 
   const stopUa = useCallback(() => {
     wantAvailable.current = false;
+    window.clearTimeout(refreshTimer.current);
     try { ua.current?.stop(); } catch { /* já parado */ }
     ua.current = null;
     setReg('off');
@@ -152,8 +154,29 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
       const wsUrl = c.wsUrl || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/sip`;
       const agent = new JsUA({
         sockets: [new WebSocketInterface(wsUrl)], uri: c.uri, password: c.password, display_name: c.displayName,
+        authorization_user: c.authorizationUser || c.username,
         register: true, register_expires: 120, session_timers: false, user_agent: 'OmniDesk',
       });
+      // Com proxy SIP (Kamailio) a senha do ramal é temporária ("validade:ramal"): troca antes de vencer e,
+      // se o servidor recusar, busca outra uma vez e registra de novo.
+      let lastRefresh = Date.now();
+      const refresh = async () => {
+        lastRefresh = Date.now();
+        const n = await api.get<Softphone>('/voice/softphone');
+        creds.current = n;
+        agent.set('authorization_user', n.authorizationUser || n.username);
+        agent.set('password', n.password);
+        agent.register();
+        schedule(n);
+      };
+      const schedule = (s: Softphone) => {
+        const exp = Number(/^(\d+):/.exec(s.authorizationUser ?? '')?.[1]);
+        if (!exp) return;
+        const ms = Math.min(Math.max(exp * 1000 - Date.now() - 10 * 60_000, 60_000), 2 ** 31 - 1);
+        window.clearTimeout(refreshTimer.current);
+        refreshTimer.current = window.setTimeout(() => { if (ua.current === agent) void refresh().catch(() => undefined); }, ms);
+      };
+      schedule(c);
       wantAvailable.current = true;
       agent.on('connecting', () => setReg('connecting'));
       agent.on('disconnected', () => setReg((r) => (r === 'off' ? r : 'connecting')));
@@ -166,7 +189,13 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
             .catch((e) => { setError((e as Error).message); pendingDial.current?.done(false); pendingDial.current = null; });
         }
       });
-      agent.on('registrationFailed', (e) => setError(`O ramal não conectou ao servidor de voz (${e.cause ?? 'erro'}).`));
+      agent.on('registrationFailed', (e) => {
+        if (creds.current?.authorizationUser?.includes(':') && Date.now() - lastRefresh > 60_000) {
+          void refresh().catch(() => setError(`O ramal não conectou ao servidor de voz (${e.cause ?? 'erro'}).`));
+          return;
+        }
+        setError(`O ramal não conectou ao servidor de voz (${e.cause ?? 'erro'}).`);
+      });
       agent.on('newRTCSession', (e) => {
         if (e.originator !== 'remote') return;
         // Uma ligação por vez: a central só oferece outra quando esta acaba.
