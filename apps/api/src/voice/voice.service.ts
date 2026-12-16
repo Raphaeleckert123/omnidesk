@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
-import { In, MoreThanOrEqual, Repository } from 'typeorm';
+import { In, IsNull, LessThan, MoreThanOrEqual, Not, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { isOpen } from '../common/business-hours.js';
 import { isSupervisor, type AuthUser } from '../common/types.js';
@@ -61,6 +61,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(VoiceCall) private readonly calls: Repository<VoiceCall>,
+    @InjectRepository(Message) private readonly messageRepo: Repository<Message>,
   ) {}
 
   onApplicationBootstrap() {
@@ -71,10 +72,63 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     // Relógio da central (só na instância líder): URA sem tecla, espera máxima, toque sem resposta, fim do pós-atendimento.
     this.tick = setInterval(() => { if (this.ari.isLeader) void this.onTick(); }, 1_000);
     this.tick.unref();
+    // Prazo de guarda das gravações (LGPD: não guardar mais que o necessário). Roda na líder, de hora em hora.
+    const every = Math.max(1_000, Number(process.env.VOIP_RETENTION_CHECK_MS) || 3_600_000);
+    this.retention = setInterval(() => { if (this.ari.isLeader) void this.purgeRecordings().catch((e) => this.logger.error(`Prazo de guarda: ${(e as Error).message}`)); }, every);
+    this.retention.unref();
+  }
+
+  private retention?: NodeJS.Timeout;
+  private purging = false;
+
+  /** Apaga as gravações mais antigas que o prazo de guarda do canal. A chamada e o histórico continuam. */
+  async purgeRecordings() {
+    if (this.purging) return 0;
+    this.purging = true;
+    let removed = 0;
+    try {
+      const chans = await this.channels.find({ where: { type: 'voice' } });
+      for (const ch of chans) {
+        const days = ch.settings?.voice?.recordingRetentionDays ?? 0;
+        if (!days) continue;
+        const cutoff = new Date(Date.now() - days * 86_400_000);
+        const old = await this.calls.find({ where: { channelId: ch.id, recordingMediaId: Not(IsNull()), startedAt: LessThan(cutoff) }, take: 500 });
+        for (const call of old) {
+          // Uma chamada transferida tem uma gravação por trecho: todas as mensagens com áudio dela.
+          const msgs = await this.messageRepo.createQueryBuilder('m')
+            .where('m.conversationId = :conv', { conv: call.conversationId })
+            .andWhere(`m.meta->>'callId' = :id`, { id: call.id })
+            .andWhere(`m.meta->>'recording' = 'true'`)
+            .andWhere('m.mediaId IS NOT NULL')
+            .getMany();
+          const ids = new Set([call.recordingMediaId!, ...msgs.map((m) => m.mediaId!)]);
+          for (const id of ids) {
+            const media = await this.media.find(id);
+            if (media) await this.media.remove(media);
+            removed++;
+          }
+          for (const m of msgs) {
+            m.mediaId = null;
+            m.type = 'call';
+            m.body = `Gravação apagada: prazo de guarda de ${days} dia(s)`;
+            m.meta = { ...(m.meta ?? {}), recording: false, purged: true };
+            await this.messageRepo.save(m);
+          }
+          await this.calls.update(call.id, { recordingMediaId: null });
+        }
+        if (old.length) {
+          await this.audit.log({ tenantId: ch.tenantId, userId: null, action: 'voice.recordings_purged', entity: 'channel', entityId: ch.id, meta: { calls: old.length, days } });
+        }
+      }
+    } finally {
+      this.purging = false;
+    }
+    return removed;
   }
 
   onApplicationShutdown() {
     if (this.tick) clearInterval(this.tick);
+    if (this.retention) clearInterval(this.retention);
     for (const t of this.boardTimers.values()) clearTimeout(t);
   }
 
@@ -578,7 +632,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       if (!Buffer.isBuffer(file) || file.length < 44) throw new Error('arquivo vazio');
       const { media } = await this.media.save(
         { tenantId: call.tenantId, conversationId: call.conversationId, buffer: file, mimeType: 'audio/wav', fileName: `gravacao-${call.direction === 'out' ? call.toNumber : call.fromNumber}-${call.startedAt.toISOString().slice(0, 10)}.wav` },
-        undefined, MAX_RECORDING_BYTES,
+        undefined, MAX_RECORDING_BYTES, 'recording',
       );
       if (!call.recordingMediaId) await this.calls.update(call.id, { recordingMediaId: media.id });
       const conv = await this.conversations.findOneBy({ id: call.conversationId });

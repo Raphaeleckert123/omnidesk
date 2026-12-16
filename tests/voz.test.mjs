@@ -194,6 +194,19 @@ check(st.stored.length === 0, 'gravação apagada do Asterisk depois de copiada'
 const m1 = await msgs(ans1.conversationId);
 check(m1.some((m) => m.type === 'call' && /Chamada recebida/.test(m.body)) && m1.some((m) => m.type === 'call' && /Chamada encerrada/.test(m.body)), 'linha do tempo da conversa com início e fim da chamada');
 check(m1.some((m) => m.type === 'audio' && m.internal && m.mediaId), 'gravação anexada como nota interna');
+const S3 = process.env.MEDIA_S3_ENDPOINT;
+if (S3) {
+  const rec1 = (await db.query('SELECT "storageKey" FROM media WHERE id = $1', [end1.recordingMediaId])).rows[0];
+  const objs = (await (await fetch(`${S3}/_control/objects`)).json());
+  const obj1 = objs.objects.find((o) => rec1 && `/${process.env.MEDIA_S3_BUCKET}/omnidesk/${rec1.storageKey.slice(3)}` === o.key);
+  check(rec1?.storageKey.startsWith('s3:') && !!obj1 && objs.rejected === 0, 'gravação guardada no armazenamento externo (S3), com assinatura válida');
+  check(obj1?.head !== 'RIFF', 'no armazenamento externo o áudio fica cifrado (ilegível sem a chave)');
+  const recMsg = m1.find((m) => m.type === 'audio' && m.mediaId);
+  const url = recMsg?.media?.url;
+  const dl = url ? await fetch(API + url) : null;
+  const dlBuf = dl ? Buffer.from(await dl.arrayBuffer()) : Buffer.alloc(0);
+  check(dl?.status === 200 && dlBuf.subarray(0, 4).toString('latin1') === 'RIFF', 'gravação toca no painel (baixada do S3 e decifrada)');
+}
 const convEnd = (await http('GET', `/api/conversations/${ans1.conversationId}`, null, A)).data;
 check(convEnd.status === 'closed', 'conversa encerrada no fim da chamada');
 check((await http('GET', '/api/voice/me', null, agent1.accessToken)).data.status === 'available', 'atendente volta a ficar disponível (pós-atendimento 0 s)');
@@ -411,6 +424,23 @@ const csv = await fetch(`${API}/api/voice/reports.csv?from=${today}&to=${today}`
 const csvText = await csv.text();
 check(csv.status === 200 && /text\/csv/.test(csv.headers.get('content-type') ?? '') && csvText.includes('recebidas,atendidas') && csvText.includes('atendente,'), 'relatório em planilha (CSV)');
 check((await board()).today.outbound >= 3, 'painel mostra as ligações de saída do dia');
+
+// ---------------- 11. Prazo de guarda das gravações ----------------
+check((await http('PATCH', `/api/channels/${CH}`, { settings: { voice: { recordingRetentionDays: 1 } } }, A)).status === 200, 'prazo de guarda de 1 dia');
+const recOld = (await db.query('SELECT "recordingMediaId" FROM voice_calls WHERE id = $1', [c1.call.id])).rows[0].recordingMediaId;
+const keyOld = (await db.query('SELECT "storageKey" FROM media WHERE id = $1', [recOld])).rows[0]?.storageKey;
+await db.query(`UPDATE voice_calls SET "startedAt" = now() - interval '3 days' WHERE id = $1`, [c1.call.id]);
+const purged = await until(async () => !(await callBy(c1.call.id)).recordingMediaId, 'apagar gravação antiga', 8000, 300);
+check(purged === true, 'gravação mais antiga que o prazo apagada');
+check((await db.query('SELECT count(*)::int AS n FROM media WHERE id = $1', [recOld])).rows[0].n === 0, 'arquivo da gravação removido');
+if (S3 && keyOld) {
+  const left = (await (await fetch(`${S3}/_control/objects`)).json()).objects;
+  check(!left.some((o) => o.key.endsWith(keyOld.slice(3))), 'apagada também do armazenamento externo');
+}
+const mPurged = await msgs(c1.call.conversationId);
+check(mPurged.some((m) => /Gravação apagada: prazo de guarda/.test(m.body ?? '')) && !mPurged.some((m) => m.type === 'audio' && m.mediaId), 'conversa mostra que a gravação foi apagada pelo prazo');
+check(!!(await callBy(o1.data?.callId)).recordingMediaId, 'gravações dentro do prazo continuam');
+check((await callBy(c1.call.id)).status === 'completed', 'registro da chamada continua (só o áudio sai)');
 
 anaSock.close();
 supSock.close();

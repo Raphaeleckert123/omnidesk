@@ -46,7 +46,11 @@ unset PANEL_ALLOWED_NETWORKS
 export ARI_URL=http://localhost:4020 ARI_PASSWORD="ci-ari-$(openssl rand -hex 16)"
 export VOIP_CONFIG_DIR="$(mktemp -d)" VOIP_SOUNDS_DIR="$(mktemp -d)"
 node mock-ari.mjs >>"$LOG" 2>&1 & ARI_PID=$!
-trap 'stop_api; kill "$ARI_PID" 2>/dev/null || true' EXIT
+# Gravações vão para um armazenamento S3 falso (confere a assinatura); prazo de guarda conferido a cada 1,5 s.
+export MEDIA_S3_ENDPOINT=http://localhost:4030 MEDIA_S3_BUCKET=gravacoes MEDIA_S3_ACCESS_KEY=ci-access \
+  MEDIA_S3_SECRET_KEY="ci-s3-$(openssl rand -hex 16)" VOIP_RETENTION_CHECK_MS=1500
+node mock-s3.mjs >>"$LOG" 2>&1 & S3_PID=$!
+trap 'stop_api; kill "$ARI_PID" "$S3_PID" 2>/dev/null || true' EXIT
 fresh
 node voz.test.mjs
 # Carga (nível call center). Valores menores aqui para o CI ser rápido; ver o cabeçalho do arquivo.
