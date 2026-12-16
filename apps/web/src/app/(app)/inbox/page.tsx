@@ -19,21 +19,6 @@ const VIEWS: { id: View; label: string; supervisorOnly?: boolean }[] = [
 
 const STATUS_COLOR = { bot: 'purple', queued: 'yellow', open: 'green', closed: 'gray' } as const;
 
-/** Bipe curto para avisar de novo atendimento (sem arquivo de áudio). */
-function beep() {
-  try {
-    const ctx = new AudioContext();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.frequency.value = 880;
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.25);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.25);
-  } catch { /* navegador sem áudio */ }
-}
-
 export default function InboxPage() {
   const { user } = useAuth();
   const sup = isSupervisor(user?.role);
@@ -44,8 +29,6 @@ export default function InboxPage() {
   const [channels, setChannels] = useState<{ id: string; type: string; name: string }[]>([]);
   const [outboundOpen, setOutboundOpen] = useState(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mineIds = useRef<Set<string>>(new Set());
-  const loadedOnce = useRef(false);
 
   const load = useCallback(async () => {
     const views: View[] = ['mine', 'queue', ...(sup ? (['all'] as View[]) : []), 'closed'];
@@ -54,10 +37,6 @@ export default function InboxPage() {
     const next = { mine: [], queue: [], all: [], closed: [] } as Record<View, ConversationView[]>;
     views.forEach((v, i) => { next[v] = results[i]!; });
 
-    // Avisa com um bipe quando uma conversa nova cai em "Meus" (exceto no primeiro carregamento).
-    if (loadedOnce.current && next.mine.some((c) => !mineIds.current.has(c.id))) beep();
-    loadedOnce.current = true;
-    mineIds.current = new Set(next.mine.map((c) => c.id));
     setLists(next);
   }, [search, sup]);
 
