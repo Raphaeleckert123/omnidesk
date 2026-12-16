@@ -30,6 +30,7 @@ import { RoutingService } from './routing.service.js';
 import { csatOf, parseScore } from './csat.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { META_HUMAN_AGENT_WINDOW_MS } from '../channels/meta-messaging.client.js';
+import { TenantStatusService } from '../common/tenant-status.service.js';
 
 export interface InboundMessage {
   channel: Channel;
@@ -65,6 +66,7 @@ export class ConversationsService {
     private readonly campaigns: CampaignsService,
     private readonly inboundGuard: InboundGuardService,
     private readonly flood: FloodGuardService,
+    private readonly tenantStatus: TenantStatusService,
     private readonly incident: IncidentService,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
@@ -80,6 +82,8 @@ export class ConversationsService {
   /** Processa uma mensagem recebida de qualquer canal. */
   async handleInbound(input: InboundMessage): Promise<Message | null> {
     const { channel, contact } = input;
+    // Empresa suspensa: nada entra, por nenhum canal de mensagem.
+    if (await this.tenantStatus.isSuspended(channel.tenantId)) return null;
     // Flood: cliente que dispara mensagens sem parar, ou canal em contenção, não chega a abrir atendimento (null = descartada).
     if (!(await this.flood.admit(channel, contact))) return null;
     // Incidente em massa: o cliente recebe o aviso com a previsão e não entra na fila (a menos que peça um atendente).

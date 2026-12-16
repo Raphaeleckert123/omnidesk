@@ -6,24 +6,25 @@ import { useEffect, useState } from 'react';
 import { Card, Input, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { canSee, plain, SETTINGS_GROUPS } from '@/lib/settings-menu';
+import { canSee, NO_PLATFORM, plain, SETTINGS_GROUPS } from '@/lib/settings-menu';
 
 /** Todas as configurações numa tela só, com busca pelas palavras de quem atende. */
 export default function SettingsPage() {
   const { user } = useAuth();
   const router = useRouter();
   const [q, setQ] = useState('');
-  const [platformAdmin, setPlatformAdmin] = useState(false);
+  const [platform, setPlatform] = useState(NO_PLATFORM);
   useEffect(() => {
     if (user?.role !== 'admin') return;
-    api.get<{ canManage: boolean }>('/backups/access').then((r) => setPlatformAdmin(r.canManage)).catch(() => {});
+    api.get<{ canManage: boolean }>('/backups/access').then((r) => setPlatform((p) => ({ ...p, backups: r.canManage }))).catch(() => {});
+    api.get<{ canManage: boolean }>('/platform/access').then((r) => setPlatform((p) => ({ ...p, clients: r.canManage }))).catch(() => {});
   }, [user?.role]);
   if (!user) return null;
 
   const terms = plain(q).split(/\s+/).filter(Boolean);
   const groups = SETTINGS_GROUPS.map((g) => ({
     ...g,
-    items: g.items.filter((it) => canSee(user, it, platformAdmin)
+    items: g.items.filter((it) => canSee(user, it, platform)
       && terms.every((t) => plain(`${it.label} ${it.hint} ${it.words}`).includes(t))),
   })).filter((g) => g.items.length);
   const first = groups[0]?.items[0];

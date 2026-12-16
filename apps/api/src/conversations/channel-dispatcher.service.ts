@@ -10,6 +10,7 @@ import { TelegramClient } from '../channels/telegram.client.js';
 import { MetaMessagingClient } from '../channels/meta-messaging.client.js';
 import { EmailService } from '../channels/email.service.js';
 import { protocolOf } from './conversation-view.js';
+import { TenantStatusService } from '../common/tenant-status.service.js';
 
 /** Mensagem no formato que o cliente final vê (sem dados internos). */
 export function toVisitorMessage(m: Message, media?: MediaView | null) {
@@ -32,6 +33,7 @@ export class ChannelDispatcher {
     private readonly meta: MetaMessagingClient,
     private readonly email: EmailService,
     private readonly mediaService: MediaService,
+    private readonly tenantStatus: TenantStatusService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
@@ -61,6 +63,12 @@ export class ChannelDispatcher {
     }
     const channel = await this.channels.findOneBy({ id: conversation.channelId });
     if (!channel) return;
+    // Empresa suspensa: nada sai para os clientes dela (respostas automáticas, avisos, encerramentos).
+    if (await this.tenantStatus.isSuspended(channel.tenantId)) {
+      await this.messages.update(message.id, { deliveryStatus: 'failed' });
+      message.deliveryStatus = 'failed';
+      return;
+    }
 
     switch (channel.type) {
       case 'webchat': {

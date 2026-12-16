@@ -8,6 +8,7 @@ import { Channel, Contact, Message } from '../entities/index.js';
 import type { EmailSettings } from '../entities/channel.entity.js';
 import { upsertContact } from './channel-common.js';
 import { EmailService, isReply, stripQuoted } from './email.service.js';
+import { TenantStatusService } from '../common/tenant-status.service.js';
 
 const POLL_MS = Math.max(1_000, Number(process.env.EMAIL_POLL_MS) || 60_000);
 /** E-mails lidos por canal a cada rodada (o resto fica para a próxima). */
@@ -25,6 +26,7 @@ export class EmailInboxService implements OnModuleInit, OnModuleDestroy {
     private readonly email: EmailService,
     private readonly redis: RedisService,
     private readonly conversations: ConversationsService,
+    private readonly tenantStatus: TenantStatusService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
@@ -44,6 +46,8 @@ export class EmailInboxService implements OnModuleInit, OnModuleDestroy {
     try {
       const list = await this.channels.findBy({ type: 'email', active: true });
       for (const ch of list) {
+        // Empresa suspensa: a caixa nem é lida, para os e-mails continuarem não lidos até reativar.
+        if (await this.tenantStatus.isSuspended(ch.tenantId)) continue;
         // Várias instâncias da API: só uma lê cada caixa por vez.
         if (!(await this.redis.once(`email:poll:${ch.id}`, Math.ceil(POLL_MS / 1000)))) continue;
         await this.poll(ch.id).catch((err: Error) => this.logger.warn(`E-mail (${ch.name}): ${err.message}`));

@@ -132,8 +132,13 @@ export const config = {
     /** Servidores STUN/TURN para o navegador (JSON). Na rede local/VPN normalmente não precisa. */
     iceServers: (() => { try { return JSON.parse(process.env.VOIP_ICE_SERVERS || '[]'); } catch { return []; } })() as unknown[],
   },
-  /** Quem pode ver e pedir backups do servidor. Vazio = administradores da primeira empresa cadastrada. */
+  /** Quem pode ver e pedir backups do servidor. Vazio = ninguém pelo painel. */
   backupAdminEmails: (process.env.BACKUP_ADMIN_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+  /**
+   * Administradores da plataforma (quem vende o OmniDesk): criam, suspendem e acompanham as empresas clientes.
+   * Vazio = os de BACKUP_ADMIN_EMAILS; se os dois estiverem vazios, ninguém.
+   */
+  platformAdminEmails: (process.env.PLATFORM_ADMIN_EMAILS || process.env.BACKUP_ADMIN_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
   /** Pasta de backups vista pela API (só leitura), para mostrar no painel se os arquivos ainda existem. */
   backupDir: process.env.BACKUP_DIR || null,
   /** Pasta onde a API grava os próprios logs (um arquivo por dia). Vazio = só na saída padrão. */

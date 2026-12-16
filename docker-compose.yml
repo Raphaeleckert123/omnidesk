@@ -65,8 +65,10 @@ services:
       # Logs da API também em arquivo (um por dia), que entram no backup.
       LOG_DIR: /app/logs
       LOG_KEEP_DAYS: ${LOG_KEEP_DAYS:-30}
-      # Quem vê e pede backups no painel. Vazio = administradores da primeira empresa cadastrada.
+      # Quem vê e pede backups no painel. Vazio = ninguém pelo painel.
       BACKUP_ADMIN_EMAILS: ${BACKUP_ADMIN_EMAILS:-}
+      # Quem administra as empresas clientes (tela "Empresas clientes"). Vazio = os de BACKUP_ADMIN_EMAILS.
+      PLATFORM_ADMIN_EMAILS: ${PLATFORM_ADMIN_EMAILS:-}
       # Conexão rápida do WhatsApp (botão "Conectar WhatsApp"): app da Meta de quem hospeda. Vazio = só conexão manual.
       META_APP_ID: ${META_APP_ID:-}
       META_APP_SECRET: ${META_APP_SECRET:-}

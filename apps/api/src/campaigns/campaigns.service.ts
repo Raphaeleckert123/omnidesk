@@ -367,7 +367,8 @@ export class CampaignsService implements OnModuleInit, OnModuleDestroy {
       for (let i = 0; i < 5; i++) if (!(await this.startDue())) break;
       await this.recoverStuck();
       const running = await this.campaigns.find({ where: { status: 'running' }, take: 50 });
-      for (const c of running) await this.sendBatch(c).catch((e) => this.logger.error(`Campanha ${c.id}: ${(e as Error).message}`));
+      const paused = await this.suspendedTenants();
+      for (const c of running) if (!paused.has(c.tenantId)) await this.sendBatch(c).catch((e) => this.logger.error(`Campanha ${c.id}: ${(e as Error).message}`));
     } catch (err) {
       this.logger.error(`Rotina de campanhas: ${(err as Error).message}`);
     } finally {
@@ -375,11 +376,19 @@ export class CampaignsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Empresas suspensas não disparam campanhas; o que ficou pela metade continua quando reativar. */
+  private async suspendedTenants() {
+    const rows: { id: string }[] = await this.ds.query(`SELECT id FROM tenants WHERE "suspendedAt" IS NOT NULL`);
+    return new Set(rows.map((r) => r.id));
+  }
+
   /** Abre a próxima execução de uma campanha vencida: monta a lista de envios. Devolve false se não havia nenhuma. */
   private async startDue(): Promise<boolean> {
     return this.ds.transaction(async (em) => {
       const [c] = await em.query(
-        `SELECT id FROM campaigns WHERE status = 'scheduled' AND "nextRunAt" <= now() ORDER BY "nextRunAt" LIMIT 1 FOR UPDATE SKIP LOCKED`,
+        `SELECT id FROM campaigns c WHERE status = 'scheduled' AND "nextRunAt" <= now()
+           AND NOT EXISTS (SELECT 1 FROM tenants t WHERE t.id = c."tenantId" AND t."suspendedAt" IS NOT NULL)
+         ORDER BY "nextRunAt" LIMIT 1 FOR UPDATE SKIP LOCKED`,
       ) as { id: string }[];
       if (!c) return false;
       const camp = await em.findOneByOrFail(Campaign, { id: c.id });

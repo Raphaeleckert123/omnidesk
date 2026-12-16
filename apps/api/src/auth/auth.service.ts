@@ -20,6 +20,7 @@ import { LoginGuardService } from './login-guard.service.js';
 import { RedisService } from '../common/redis.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { revokedSessionKey, TokenVerifier } from '../common/guards.js';
+import { TENANT_SUSPENDED } from '../common/tenant-status.service.js';
 import { panelZone, REMOTE_DENIED } from '../common/network.js';
 
 export interface SessionMeta { ip?: string; userAgent?: string }
@@ -158,6 +159,7 @@ export class AuthService implements OnApplicationBootstrap {
     }
 
     await this.loginGuard.success(user.id, user.tenantId, ip);
+    await this.assertTenantActive(user.tenantId, user.id, meta.ip);
     await this.assertRemoteAllowed(user.id, meta.ip);
 
     if (user.totpEnabled) {
@@ -331,7 +333,16 @@ export class AuthService implements OnApplicationBootstrap {
     throw new ForbiddenException(REMOTE_DENIED);
   }
 
+  /** Empresa suspensa pelo administrador da plataforma: ninguém dela entra (só depois de conferir a senha). */
+  private async assertTenantActive(tenantId: string, userId: string, ip: string | undefined) {
+    const t = await this.tenants.findOne({ where: { id: tenantId }, select: sel<Tenant>('id', 'suspendedAt') });
+    if (t && !t.suspendedAt) return;
+    await this.audit.log({ tenantId, userId, action: 'auth.tenant_suspended', ip });
+    throw new ForbiddenException(TENANT_SUSPENDED);
+  }
+
   private async issueSession(user: User, meta: SessionMeta, familyId: string = randomUUID()): Promise<IssuedSession> {
+    await this.assertTenantActive(user.tenantId, user.id, meta.ip);
     await this.assertRemoteAllowed(user.id, meta.ip);
     const accessToken = await this.jwt.signAsync(
       { sub: user.id, tid: user.tenantId, role: user.role, name: user.name, typ: 'access', ver: user.tokenVersion, sid: familyId },

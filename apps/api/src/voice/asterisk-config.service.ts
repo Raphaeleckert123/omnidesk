@@ -220,11 +220,14 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
 
   /** Conteúdo dos arquivos (também usado nos testes). */
   async render(): Promise<{ text: string; dialplan: string; endpoints: Set<string>; operators: string[] }> {
-    const voice = await this.channels.find({
+    // Empresa suspensa sai inteira da central: sem tronco, sem ramais e sem ligação para fora.
+    const suspended: { id: string }[] = await this.channels.query('SELECT id FROM tenants WHERE "suspendedAt" IS NOT NULL');
+    const off = new Set(suspended.map((t) => t.id));
+    const voice = (await this.channels.find({
       where: { type: 'voice', active: true },
       select: sel<Channel>('id', 'tenantId', 'name', 'publicKey', 'settings', 'secrets'),
       order: { createdAt: 'ASC' },
-    });
+    })).filter((c) => !off.has(c.tenantId));
     const tenants = [...new Set(voice.map((c) => c.tenantId))];
     const agents = tenants.length
       ? await this.users.find({ where: { tenantId: In(tenants), active: true }, select: sel<User>('id', 'tenantId', 'name', 'tokenVersion', 'deskKey'), order: { createdAt: 'ASC' } })

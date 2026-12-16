@@ -8,6 +8,7 @@ import { config } from '../config.js';
 import { User } from '../entities/index.js';
 import { API_SCOPE_KEY, CAN_KEY, IS_PUBLIC, ROLES_KEY } from './decorators.js';
 import { effectivePermissions } from './permissions.js';
+import { TENANT_SUSPENDED, TenantStatusService } from './tenant-status.service.js';
 import { panelZone, REMOTE_DENIED } from './network.js';
 import { ApiKeysService, looksLikeApiKey } from '../integrations/api-keys.service.js';
 import { RedisService } from './redis.service.js';
@@ -73,7 +74,7 @@ export class TokenVerifier {
 /** Guard global: exige access token válido, exceto em rotas @Public(). */
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  constructor(private readonly reflector: Reflector, private readonly tokens: TokenVerifier, private readonly apiKeys: ApiKeysService, private readonly abuse: AbuseGuardService) {}
+  constructor(private readonly reflector: Reflector, private readonly tokens: TokenVerifier, private readonly apiKeys: ApiKeysService, private readonly abuse: AbuseGuardService, private readonly tenantStatus: TenantStatusService) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()]);
@@ -97,6 +98,7 @@ export class JwtAuthGuard implements CanActivate {
       if (!looksLikeApiKey(key)) throw new UnauthorizedException('Envie a chave de API (Authorization: Bearer odk_... ou X-Api-Key)');
       const user = await this.apiKeys.verify(key, req.ip);
       if (!user) throw new UnauthorizedException('Chave de API inválida, revogada ou fora dos IPs permitidos');
+      if (await this.tenantStatus.isSuspended(user.tenantId)) throw new ForbiddenException(TENANT_SUSPENDED);
       if (!user.apiKey!.scopes.includes(scope)) throw new ForbiddenException(`A chave não tem a permissão ${scope}`);
       req.user = user;
       return true;

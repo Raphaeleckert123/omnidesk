@@ -15,7 +15,7 @@ import { SoundAlerts } from '@/components/sound-alerts';
 import { Avatar, cx } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { canSee, SETTINGS_GROUPS } from '@/lib/settings-menu';
+import { canSee, NO_PLATFORM, SETTINGS_GROUPS } from '@/lib/settings-menu';
 import { PhoneProvider } from '@/lib/phone';
 import { AiBreakerBanner } from '@/components/ai-breaker';
 import { IncidentBanner } from '@/components/incident';
@@ -98,7 +98,7 @@ function Shell({ children }: { children: ReactNode }) {
 
   if (!user) return null;
   // "Configurações" aparece para quem tem ao menos um item lá dentro.
-  const hasSettings = SETTINGS_GROUPS.some((g) => g.items.some((it) => canSee(user, it, false)));
+  const hasSettings = SETTINGS_GROUPS.some((g) => g.items.some((it) => canSee(user, it, NO_PLATFORM)));
   const available = user.agentStatus === 'available';
 
   async function toggleStatus() {

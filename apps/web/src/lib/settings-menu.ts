@@ -17,8 +17,12 @@ export interface SettingsItem {
   roles?: Role[];
   /** Se definida, vale no lugar do perfil: o administrador pode liberar ou retirar por usuário. */
   perm?: string;
-  platform?: boolean;
+  /** Só para quem administra o servidor inteiro; cada tela tem a sua regra. */
+  platform?: 'backups' | 'clients';
 }
+
+export interface PlatformAccess { backups: boolean; clients: boolean }
+export const NO_PLATFORM: PlatformAccess = { backups: false, clients: false };
 
 export const SETTINGS_GROUPS: { title: string; items: SettingsItem[] }[] = [
   { title: 'Telefone e canais', items: [
@@ -55,12 +59,13 @@ export const SETTINGS_GROUPS: { title: string; items: SettingsItem[] }[] = [
     { href: '/admin/audit', label: 'Auditoria', icon: IconShield, perm: 'audit.view', hint: 'Quem fez o quê e quando', words: 'log historico registro quem mudou apagou seguranca bloqueado tentativa' },
     { href: '/admin/privacy', label: 'Privacidade (LGPD)', icon: IconLock, roles: ['admin'], hint: 'Prazo para apagar dados, exportar e anonimizar clientes', words: 'lgpd apagar dados retencao prazo anonimizar exportar excluir cliente' },
     { href: '/admin/integrations', label: 'Integrações (API)', icon: IconCode, roles: ['admin'], hint: 'Ligar outros sistemas (ERP, CRM) ao OmniDesk', words: 'api chave erp webhook sistema externo integrar token' },
-    { href: '/admin/backups', label: 'Backups', icon: IconDatabase, roles: ['admin'], platform: true, hint: 'Cópia de segurança e restauração', words: 'backup copia restaurar recuperar nuvem seguranca' },
+    { href: '/admin/backups', label: 'Backups', icon: IconDatabase, roles: ['admin'], platform: 'backups', hint: 'Cópia de segurança e restauração', words: 'backup copia restaurar recuperar nuvem seguranca' },
+    { href: '/admin/clients', label: 'Empresas clientes', icon: IconBuilding, roles: ['admin'], platform: 'clients', hint: 'Criar, acompanhar o uso e suspender as empresas que você atende', words: 'plataforma cliente empresa revenda suspender reativar consumo cobranca mensalidade' },
   ] },
 ];
 
-export const canSee = (user: Access, it: SettingsItem, platformAdmin: boolean) =>
-  (it.perm ? !!user.permissions?.includes(it.perm) : !it.roles || it.roles.includes(user.role)) && (!it.platform || platformAdmin);
+export const canSee = (user: Access, it: SettingsItem, platform: PlatformAccess) =>
+  (it.perm ? !!user.permissions?.includes(it.perm) : !it.roles || it.roles.includes(user.role)) && (!it.platform || platform[it.platform]);
 
 /** Sem acento e em minúsculas, para "horario" achar "Horário". */
 export const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();

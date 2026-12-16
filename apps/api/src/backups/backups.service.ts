@@ -13,8 +13,7 @@ const STALLED_MS = 3 * 60_000;
 
 /**
  * Backups do servidor inteiro (todas as empresas). Por isso só o administrador da plataforma vê e pede:
- * somente os e-mails em BACKUP_ADMIN_EMAILS (lista vazia = ninguém pelo painel)
- * cadastrada no servidor (a dona da instalação).
+ * somente os e-mails em BACKUP_ADMIN_EMAILS (lista vazia = ninguém pelo painel).
  */
 @Injectable()
 export class BackupsService {

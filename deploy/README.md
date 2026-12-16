@@ -665,6 +665,27 @@ chegando ao atendente, clicar para ligar saindo pela operadora (com gravação),
 Kamailio e bloqueio de quem finge ser operadora. O SIP sobre TLS entre Kamailio e operadora não foi testado com
 uma operadora real.
 
+## 10. Empresas clientes (vender o OmniDesk para outras empresas)
+
+Cada cliente é uma empresa separada no mesmo servidor, com dados isolados. Quem administra a plataforma (e-mail em
+`PLATFORM_ADMIN_EMAILS`, ou em `BACKUP_ADMIN_EMAILS` se o primeiro estiver vazio, com perfil administrador na primeira
+empresa cadastrada, a sua) vê em *Configurações > Empresas clientes*:
+
+- **Nova empresa:** nome da empresa, nome e e-mail do administrador. A senha provisória aparece **uma única vez**:
+  passe por um canal seguro e peça para ele trocar a senha e ativar o 2FA no primeiro acesso.
+- **Uso de cada cliente:** usuários, canais, conversas e mensagens (recebidas e enviadas) no período escolhido,
+  espaço dos arquivos, consumo de IA no mês e a data da última mensagem. Serve de base para a cobrança.
+- **Suspender** (com motivo opcional, que só você vê): a equipe do cliente sai do painel na hora e não consegue entrar,
+  o chat do site some, mensagens novas de qualquer canal **não entram** e nada sai para os clientes dela, o telefone
+  sai da central (sem receber nem ligar), campanhas param e as chaves de API deixam de valer. Os webhooks respondem
+  normalmente para a operadora do canal não insistir; a caixa de e-mail não é lida e fica para depois. Nada é apagado.
+- **Reativar:** tudo volta como estava; a equipe entra de novo com as mesmas senhas.
+
+A sua empresa (a primeira) nunca pode ser suspensa. Criações, suspensões e reativações ficam na auditoria da
+plataforma e na do cliente; tentativas de login durante a suspensão também.
+
+Deixe `ALLOW_SIGNUP=false` para que só você crie empresas.
+
 ## Por que assim (segurança)
 
 - **Só o Caddy fica exposto**, em IPv4 e IPv6, com HTTP/1.1, HTTP/2 e HTTP/3. API e painel escutam só em `127.0.0.1`; banco e Redis ficam na rede interna do Docker.

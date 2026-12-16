@@ -29,6 +29,7 @@ WhatsApp Cloud API, editor visual de fluxos (chatbot/URA), mídias e painel em t
 | **WhatsApp (Cloud API oficial)** | Webhook com verificação da Meta e validação da assinatura HMAC; recebimento de texto, botões e respostas de listas; envio de texto; status de entrega (enviado/entregue/lido/falhou); eventos duplicados ignorados. |
 | **Telegram, Instagram, Messenger e e-mail** | Telegram pelo bot oficial (cola o token do @BotFather e o webhook é configurado sozinho, com segredo próprio). Instagram Direct e Messenger pela API oficial da Meta (webhook assinado, nome do perfil, anexos, lido/entregue). E-mail por qualquer caixa com IMAP e SMTP (respostas no mesmo assunto, sem a citação, com anexos e protocolo). Veja *Configurando os outros canais*. |
 | **Painel de indicadores** | Fila, em atendimento, finalizados hoje, espera média, tempo da 1ª resposta, duração média, situação por setor e por atendente. |
+| **Empresas clientes (plataforma)** | Tela só de quem administra o servidor: cria a empresa com o primeiro administrador (senha provisória mostrada uma vez), mostra o uso de cada cliente (usuários, canais, conversas, mensagens no período, arquivos, IA do mês, última mensagem) e suspende ou reativa. Suspensa, a equipe sai na hora, os canais e o telefone param de atender e nada é apagado. |
 | **Auditoria** | Logins, falhas, bloqueios, 2FA, alterações de usuários, setores, canais, transferências e finalizações. |
 | **API REST** | Tudo que o painel faz está disponível em `/api/*` (lista abaixo). |
 | **API pública v1 documentada** | Para CRM/ERP/BI, com chave por permissão e IPs permitidos, e webhooks assinados. Guia em [docs/API.md](docs/API.md) e especificação OpenAPI em [docs/openapi.json](docs/openapi.json). Documento do cliente sai sempre mascarado. |
@@ -280,6 +281,7 @@ node canais.test.mjs                    # Telegram, Messenger, Instagram e e-mai
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
+node plataforma.test.mjs                # empresas clientes: criar, consumo, suspender (painel, canais, API) e reativar
 node acesso-remoto.test.mjs             # zona remota (VPN; PANEL_* de teste em tests/ci.sh): só contas liberadas e com 2FA, nada de desligar o 2FA de fora
 ```
 

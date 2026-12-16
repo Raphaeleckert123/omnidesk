@@ -16,6 +16,7 @@ import type { DeliveryStatus } from '../entities/message.entity.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { WhatsAppClient } from './whatsapp.client.js';
 import { WhatsAppCallsService, type WaCallEvent } from './whatsapp-calls.service.js';
+import { TenantStatusService } from '../common/tenant-status.service.js';
 
 function safeEqual(a: string, b: string) {
   const ab = Buffer.from(a);
@@ -42,6 +43,7 @@ export class WhatsAppController implements BeforeApplicationShutdown {
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
+    private readonly tenantStatus: TenantStatusService,
   ) {}
 
   /**
@@ -134,7 +136,11 @@ export class WhatsAppController implements BeforeApplicationShutdown {
     // Ligações (Calling API): connect = cliente ligando; terminate = chamada encerrada.
     for (const c of (value.calls ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) {
       this.logger.log(`Ligação no canal "${channel.name}": ${c.event} ${c.id}`);
-      this.enqueue(`${channel.id}:call:${c.id}`, `ligação WhatsApp ${c.id}`, () => this.waCalls.handleEvent(channel, c, value.contacts ?? []));
+      this.enqueue(`${channel.id}:call:${c.id}`, `ligação WhatsApp ${c.id}`, async () => {
+        // Empresa suspensa: ligação nova não toca para ninguém; o encerramento das antigas segue.
+        if (c.event === 'connect' && (await this.tenantStatus.isSuspended(channel.tenantId))) return;
+        await this.waCalls.handleEvent(channel, c, value.contacts ?? []);
+      });
     }
     for (const s of (value.statuses ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) this.enqueue(`${channel.id}:status:${s.id}`, `status WhatsApp ${s.id}`, () => this.handleStatus(channel, s));
   }
@@ -152,6 +158,11 @@ export class WhatsAppController implements BeforeApplicationShutdown {
   }
 
   private async handleMessage(channel: Channel, m: WaMessage, waContacts: WaContact[]) {
+    // Empresa suspensa: nada entra (nem contato, nem anexo) até reativar.
+    if (await this.tenantStatus.isSuspended(channel.tenantId)) {
+      this.logger.warn(`Empresa ${channel.tenantId} suspensa: mensagem do WhatsApp ignorada`);
+      return;
+    }
     // A Meta pode reenviar o mesmo evento: ignora duplicadas.
     if (await this.messages.existsBy({ tenantId: channel.tenantId, externalId: m.id })) return;
 

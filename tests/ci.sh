@@ -143,6 +143,9 @@ export MEDIA_S3_ENDPOINT=http://localhost:4030 MEDIA_S3_BUCKET=gravacoes MEDIA_S
   MEDIA_S3_SECRET_KEY="ci-s3-$(openssl rand -hex 16)" VOIP_RETENTION_CHECK_MS=1500 VOIP_CALLBACK_RETRY_MS=1500 VOIP_QUALITY_MS=1000 VOIP_REPORT_TICK_MS=1000 VOIP_ORPHAN_MS=3000 VOIP_COLLECT_MS=300
 node mock-s3.mjs >>"$LOG" 2>&1 & S3_PID=$!
 trap 'stop_api; kill "$ARI_PID" "$S3_PID" 2>/dev/null || true' EXIT
+# Empresas clientes da plataforma: criar, consumo, suspender em todos os canais (e no telefone) e reativar
+fresh
+node plataforma.test.mjs
 fresh
 node voz.test.mjs
 node voz-filas.test.mjs

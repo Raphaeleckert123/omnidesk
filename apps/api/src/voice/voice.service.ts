@@ -29,6 +29,7 @@ import { TALK_BRIDGE, AriClient, AriError, type AriChannel, type AriEvent, RECOR
 import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredentials, channelIdFromEndpoint, intercomEndpoint, intercomSipPassword, trunkEndpoint } from './asterisk-config.service.js';
 import { checkAllowed, dialString, failureText, NumberError, numberVariants, outboundRules, parseNumber, OPERATOR_FAILURES } from './outbound.js';
 import { promptPath, queueSounds, type PromptName, type QueuePromptName, installDefaultSounds, recordingNotice } from './prompts.js';
+import { TenantStatusService } from '../common/tenant-status.service.js';
 
 /** Segundos para digitar o documento (renova a cada tecla). */
 const DOC_SECONDS = 10;
@@ -81,6 +82,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     private readonly media: MediaService,
     private readonly audit: AuditService,
     private readonly internal: InternalCallsService,
+    private readonly tenantStatus: TenantStatusService,
     private readonly customers: CustomersService,
     private readonly transcription: TranscriptionService,
     private readonly reportsService: VoiceReportsService,
@@ -375,7 +377,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const endpoint = /^PJSIP\/(.+)-[0-9a-f]+$/.exec(chan.name)?.[1] ?? '';
     const channelId = channelIdFromEndpoint(endpoint);
     const channel = channelId ? await this.channels.findOneBy({ id: channelId, type: 'voice', active: true }) : null;
-    if (!channel) {
+    if (!channel || (await this.tenantStatus.isSuspended(channel.tenantId))) {
       this.logger.warn(`Chamada em ${chan.name} sem canal de voz ativo: recusada`);
       await this.ari.quiet(node, 'DELETE', `/channels/${chan.id}`, { reason_code: '21' });
       return;

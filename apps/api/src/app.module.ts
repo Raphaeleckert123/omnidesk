@@ -93,6 +93,10 @@ import { PublicApiController } from './integrations/public-api.controller.js';
 import { ApiKeysService } from './integrations/api-keys.service.js';
 import { WebhooksService } from './integrations/webhooks.service.js';
 import { PrivacyService } from './privacy/privacy.service.js';
+import { PlatformAccessService } from './platform/platform-access.service.js';
+import { PlatformController } from './platform/platform.controller.js';
+import { PlatformService } from './platform/platform.service.js';
+import { TenantStatusService } from './common/tenant-status.service.js';
 
 @Module({
   imports: [
@@ -105,9 +109,10 @@ import { PrivacyService } from './privacy/privacy.service.js';
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, WhatsAppCallsController, SuppliersController, ReportsController, DashboardController, AuditController, WebchatController, WhatsAppController, TelegramController, MetaMessagingController,
     FlowsController, SettingsController, MediaController, AiController, UnansweredController, AiBreakerController, IncidentController, AiToolsController, VoiceController, VoiceQueuesController, IntercomController, BackupsController,
-    AutomationController, CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController, PrivacyPageController, IntegrationsController, PublicApiController,
+    AutomationController, CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController, PrivacyPageController, IntegrationsController, PublicApiController, PlatformController,
   ],
   providers: [
+    PlatformAccessService, PlatformService, TenantStatusService,
     { provide: APP_GUARD, useClass: ClientThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
