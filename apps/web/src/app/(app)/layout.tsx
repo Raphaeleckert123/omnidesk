@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
+import { SoundAlerts } from '@/components/sound-alerts';
 import { Avatar, cx } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -104,6 +105,7 @@ function Shell({ children }: { children: ReactNode }) {
         </nav>
 
         <div className="space-y-3 border-t border-slate-200 p-3">
+          <SoundAlerts />
           <button onClick={toggleStatus} disabled={busy}
             className={cx('flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium', available ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800')}>
             <span className="flex items-center gap-2">
