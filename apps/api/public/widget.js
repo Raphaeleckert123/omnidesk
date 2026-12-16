@@ -1,6 +1,7 @@
 /*!
  * OmniDesk — widget de webchat.
  * Instalação: <script src="https://SUA-API/widget.js" data-channel="CHAVE_DO_CANAL" async></script>
+ * Página de chat em tela cheia: acrescente data-mode="page" (veja chat.html).
  */
 (function () {
   'use strict';
@@ -8,6 +9,7 @@
   if (!script) return;
   var BASE = new URL(script.src).origin;
   var CHANNEL = script.getAttribute('data-channel') || new URLSearchParams(location.search).get('channel');
+  var PAGE = script.getAttribute('data-mode') === 'page';
   if (!CHANNEL || window.__omnideskLoaded) return;
   window.__omnideskLoaded = true;
 
@@ -17,7 +19,8 @@
 
   // ---------- Interface (Shadow DOM isola o CSS do site do cliente) ----------
   var host = document.createElement('div');
-  host.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:2147483000;';
+  host.style.cssText = PAGE ? 'position:fixed;inset:0;' : 'position:fixed;bottom:20px;right:20px;z-index:2147483000;';
+  if (PAGE) host.className = 'page';
   document.body.appendChild(host);
   var root = host.attachShadow({ mode: 'open' });
   root.innerHTML =
@@ -48,6 +51,11 @@
     '.media{margin-bottom:4px}.media img{max-width:100%;max-height:220px;border-radius:10px;display:block}' +
     '.media audio{width:220px}.media video{max-width:100%;max-height:220px;border-radius:10px}' +
     '.media .doc{display:block;padding:8px 10px;border-radius:8px;background:rgba(0,0,0,.06);color:inherit;text-decoration:none;font-weight:500}' +
+    // Tela cheia. Fonte de 16px nos campos evita o zoom automático do iPhone ao digitar.
+    ':host(.page) .panel{position:static;display:flex;width:100%;max-width:720px;height:100%;max-height:none;margin:0 auto;border-radius:0}' +
+    ':host(.page) .launcher,:host(.page) .x{display:none}' +
+    ':host(.page) .foot textarea,:host(.page) .form input{font-size:16px}' +
+    ':host(.page) .form{flex:none}' +
     '</style>' +
     '<div class="panel" part="panel">' +
     '  <div class="head"><span class="title"></span><button class="x" aria-label="Fechar">&times;</button></div>' +
@@ -103,7 +111,8 @@
 
   // Anexos: só aceita links da própria API (evita links maliciosos).
   function renderMedia(m) {
-    var url = String(m.media.url || '');
+    // Usa o endereço pelo qual o widget foi carregado (localhost, IP da rede ou domínio): PUBLIC_API_URL pode não abrir neste aparelho.
+    var url = String(m.media.url || '').replace(/^https?:\/\/[^/]+(?=\/api\/media\/)/, BASE);
     var box = document.createElement('div');
     box.className = 'media';
     if (url.indexOf(BASE + '/api/media/') !== 0) return box;
@@ -210,4 +219,5 @@
 
   applyTheme();
   showChat(!!state.token);
+  if (PAGE && state.token) connect();
 })();

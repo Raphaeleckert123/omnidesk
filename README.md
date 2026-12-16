@@ -150,6 +150,15 @@ npm run dev                   # http://localhost:3000
 O comando `npm run seed` mostra o link da página de teste do webchat (`/demo.html?channel=...`).
 Abra-a em outra janela para conversar como cliente.
 
+### Chat na rede local (demonstração)
+
+1. Em **Canais**, copie o `data-channel` do webchat para `CHAT_PAGE_CHANNEL` no `.env` e rode `docker compose up -d`.
+2. Num celular ou computador da mesma rede, abra `http://IP-DO-COMPUTADOR:3001/chat` (chat em tela cheia) ou
+   `http://IP-DO-COMPUTADOR:3001/demo.html?channel=CHAVE` (site de exemplo com o widget).
+3. Se não abrir, libere a porta TCP 3001 no firewall do computador.
+
+Na rede local o tráfego é HTTP, sem criptografia: use só para demonstração.
+
 ### Testes
 
 Com a API rodando e o seed aplicado num banco limpo:

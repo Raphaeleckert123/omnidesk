@@ -36,6 +36,8 @@ export const config = {
   port: Number(process.env.PORT ?? 3001),
   corsOrigins: (process.env.CORS_ORIGINS ?? 'http://localhost:3000').split(',').map((s) => s.trim()).filter(Boolean),
   publicApiUrl: process.env.PUBLIC_API_URL ?? 'http://localhost:3001',
+  /** Chave do canal de webchat aberto pelo endereço curto /chat. Vazio = desligado. */
+  chatPageChannel: process.env.CHAT_PAGE_CHANNEL?.trim() || null,
   databaseUrl: required('DATABASE_URL'),
   redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
   dbSync: process.env.DB_SYNC === 'true',

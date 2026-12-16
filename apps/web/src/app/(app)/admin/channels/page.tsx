@@ -84,6 +84,8 @@ export default function ChannelsPage() {
                   <Button variant="secondary" onClick={() => navigator.clipboard.writeText(c.embedSnippet!)}>Copiar código</Button>
                   <a className="inline-flex items-center rounded-lg px-3 text-sm text-brand-600 hover:underline" target="_blank" rel="noreferrer"
                     href={`${process.env.NEXT_PUBLIC_WS_URL ?? 'http://localhost:3001'}/demo.html?channel=${c.publicKey}`}>Abrir página de teste ↗</a>
+                  <a className="inline-flex items-center rounded-lg px-3 text-sm text-brand-600 hover:underline" target="_blank" rel="noreferrer"
+                    href={`${process.env.NEXT_PUBLIC_WS_URL ?? 'http://localhost:3001'}/chat.html?channel=${c.publicKey}`}>Abrir chat em tela cheia ↗</a>
                 </div>
               </div>
             )}
