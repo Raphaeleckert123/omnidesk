@@ -71,6 +71,8 @@ export interface VoiceMe {
   enabled: boolean; connected: boolean; status: VoiceAgentStatus; since: number | null; reason: string; call: VoiceCallView | null;
 }
 
+export interface Extension { userId: string; name: string; number: string; online: boolean }
+
 export interface VoiceBoard {
   enabled: boolean; connected: boolean;
   agents: { userId: string; name: string; status: VoiceAgentStatus; since: number | null; reason: string; callId: string | null; departmentIds: string[] }[];

@@ -7,17 +7,25 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import type { RTCSession } from 'jssip/lib/RTCSession';
 import type { UA } from 'jssip/lib/UA';
 import { api, ApiError } from './api';
+import { fixSdpAddress, sipSocketUrl } from './origin';
 import { useSocketEvent } from './socket';
-import type { VoiceMe } from './types';
+import type { Extension, VoiceMe } from './types';
 
 interface Softphone { wsUrl: string; uri: string; username: string; authorizationUser?: string; password: string; displayName: string; iceServers: RTCIceServer[] }
 type Reg = 'off' | 'connecting' | 'registered';
+/** Ligação direta entre ramais (não passa pela fila nem vira atendimento). */
+export interface InternalCall { name: string; number: string; state: 'calling' | 'ringing' | 'live' }
+const EXTENSION = /^\d{4}$/;
 
 interface PhoneCtx {
   me: VoiceMe | null;
   reg: Reg;
   error: string;
   incoming: boolean;
+  internal: InternalCall | null;
+  extensions: Extension[];
+  loadExtensions(): void;
+  hangupInternal(): void;
   busy: boolean;
   join(): Promise<void>;
   leave(): Promise<void>;
@@ -79,6 +87,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [session, setSession] = useState<RTCSession | null>(null);
+  const [extensions, setExtensions] = useState<Extension[]>([]);
   const [, bump] = useState(0);
   const ua = useRef<UA | null>(null);
   const creds = useRef<Softphone | null>(null);
@@ -96,9 +105,19 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   }, []);
   useSocketEvent<VoiceMe>('voice_state', useCallback((s) => setMe(s), []));
 
+  const loadExtensions = useCallback(() => { api.get<Extension[]>('/voice/extensions').then(setExtensions).catch(() => {}); }, []);
+  useEffect(loadExtensions, [loadExtensions, reg]);
+
   // Ligação feita pelo atendente não é "chamada tocando": o ramal atende sozinho.
   const outbound = me?.call?.direction === 'out';
-  const incoming = !!session && !session.isEstablished() && !session.isEnded() && !outbound;
+  const incoming = !!session && !session.isEstablished() && !session.isEnded() && !outbound && session.direction === 'incoming';
+  const peer = session?.remote_identity?.uri?.user ?? '';
+  const internal: InternalCall | null = session && !session.isEnded() && !me?.call && EXTENSION.test(peer)
+    ? {
+      number: peer, name: extensions.find((x) => x.number === peer)?.name || session.remote_identity?.display_name || `Ramal ${peer}`,
+      state: session.isEstablished() ? 'live' : session.direction === 'incoming' ? 'ringing' : 'calling',
+    }
+    : null;
   useEffect(() => {
     if (incoming) ring.current.start();
     else ring.current.stop();
@@ -130,6 +149,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
         if (audio.current && ev.streams[0]) { audio.current.srcObject = ev.streams[0]; void audio.current.play().catch(() => undefined); }
       });
     };
+    s.on('sdp', (e) => { if (e.originator === 'local') e.sdp = fixSdpAddress(e.sdp); });
     if (s.connection) attach(s.connection);
     s.on('peerconnection', (e) => attach(e.peerconnection));
     const done = () => setSession((cur) => (cur === s ? null : cur));
@@ -151,7 +171,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
       const c = await api.get<Softphone>('/voice/softphone');
       creds.current = c;
       const { UA: JsUA, WebSocketInterface } = await import('jssip');
-      const wsUrl = c.wsUrl || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/sip`;
+      const wsUrl = sipSocketUrl(c.wsUrl);
       const agent = new JsUA({
         sockets: [new WebSocketInterface(wsUrl)], uri: c.uri, password: c.password, display_name: c.displayName,
         authorization_user: c.authorizationUser || c.username,
@@ -251,6 +271,22 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
 
   const startDial = useCallback(async (target: { conversationId?: string; number?: string }) => {
     setError('');
+    // Quatro dígitos = ramal de um colega: liga direto pelo PABX, sem operadora.
+    const ext = target.number?.trim() ?? '';
+    if (!target.conversationId && EXTENSION.test(ext)) {
+      const agent = ua.current;
+      const c = creds.current;
+      if (!agent || !c) return false;
+      if (extensions.some((x) => x.number === ext && c.username === `a_${x.userId.replace(/-/g, '')}`)) { setError('Esse é o seu próprio ramal.'); return false; }
+      const s = agent.call(`sip:${ext}@${c.uri.split('@')[1]}`, { mediaConstraints: { audio: true, video: false }, pcConfig: { iceServers: c.iceServers } });
+      wire(s);
+      s.on('failed', (e) => {
+        if (e.cause === 'Canceled') return;
+        setError(e.cause === 'Busy' ? `O ramal ${ext} está ocupado.` : e.cause === 'Not Found' ? `O ramal ${ext} não existe.` : `O ramal ${ext} não atendeu ou está com o telefone desligado.`);
+      });
+      setSession(s);
+      return true;
+    }
     expectOut.current = Date.now();
     try {
       await api.post('/voice/calls/outbound', target);
@@ -260,7 +296,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
       setError((e as Error).message);
       return false;
     }
-  }, []);
+  }, [extensions, wire]);
   // A função usada dentro do registro do ramal (criado antes) precisa ver a versão atual.
   const startDialRef = useRef(startDial);
   startDialRef.current = startDial;
@@ -285,7 +321,12 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     try { await fn(me.call.id); } catch (e) { setError((e as Error).message); }
   }, [me]);
 
+  const hangupInternal = useCallback(() => {
+    try { session?.terminate(); } catch { /* já encerrada */ }
+  }, [session]);
+
   const value: PhoneCtx = {
+    internal, extensions, loadExtensions, hangupInternal,
     me, reg, error, incoming, busy, join, leave, setStatus, answer, reject,
     hangup: () => callAction((id) => api.post(`/voice/calls/${id}/hangup`)),
     hold: (on) => callAction((id) => api.post(`/voice/calls/${id}/hold`, { on })),

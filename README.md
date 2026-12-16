@@ -176,7 +176,12 @@ Abra-a em outra janela para conversar como cliente.
    `http://IP-DO-COMPUTADOR:3001/demo.html?channel=CHAVE` (site de exemplo com o widget).
 3. Se não abrir, libere a porta TCP 3001 no firewall do computador.
 
-Na rede local o tráfego é HTTP, sem criptografia: use só para demonstração.
+Na rede local o chat é HTTP, sem criptografia: use só para demonstração.
+
+**Painel, telefone e interfone em outro computador:** o navegador só libera o microfone com HTTPS. No `.env`, preencha
+`LAN_IP` (IP deste computador) e `COMPOSE_PROFILES=voz,lan`, rode `docker compose up -d --build` e abra `https://LAN_IP`.
+O certificado é próprio, então o navegador avisa na primeira vez. Cada usuário tem um ramal (1001, 1002...) e liga para
+os colegas por **Ligar para ramal ou número**. O interfone é uma linha criada em **Telefonia (PABX)**.
 
 ### Testes
 

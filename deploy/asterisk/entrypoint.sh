@@ -19,11 +19,12 @@ RTP_END="${RTP_END:-20000}"
 EXTERNAL_IP="${ASTERISK_EXTERNAL_IP:-}"
 LOCAL_NETS="${ASTERISK_LOCAL_NETS:-10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10}"
 STUN="${ASTERISK_STUN:-}"
+ICE_HOST="${ASTERISK_ICE_HOST:-}"
 
 valid() { [[ "$1" =~ ^[A-Za-z0-9.:/_-]*$ ]] || { echo "Valor inválido: $1" >&2; exit 1; }; }
 [[ "$TLS_VERIFY" =~ ^(yes|no)$ ]] || { echo "ASTERISK_TLS_VERIFY deve ser yes ou no" >&2; exit 1; }
 TLS_NAME="${ASTERISK_TLS_NAME:-omnidesk-pabx}"
-for v in "$TLS_NAME" "$ARI_USER" "$HTTP_BIND" "$HTTP_PORT" "$SIP_PORT" "$SIP_TLS_PORT" "$RTP_START" "$RTP_END" "$EXTERNAL_IP" "$STUN"; do valid "$v"; done
+for v in "$TLS_NAME" "$ARI_USER" "$HTTP_BIND" "$HTTP_PORT" "$SIP_PORT" "$SIP_TLS_PORT" "$RTP_START" "$RTP_END" "$EXTERNAL_IP" "$STUN" "$ICE_HOST"; do valid "$v"; done
 for n in $LOCAL_NETS; do valid "$n"; done
 
 # Atrás de NAT (servidor com IP privado e IP público na frente): anuncia o IP público para a operadora.
@@ -34,6 +35,12 @@ if [ -n "$EXTERNAL_IP" ]; then
 fi
 STUN_LINE=""
 [ -n "$STUN" ] && STUN_LINE="stunaddr=${STUN}"
+# Na rede interna do Docker o navegador não alcança o IP do container: anuncia o IP do computador no lugar.
+ICE_LINES=""
+if [ -n "$ICE_HOST" ]; then
+  ICE_LINES="[ice_host_candidates]"
+  for ip in $(hostname -i); do [[ "$ip" == *:* ]] || ICE_LINES="${ICE_LINES}\n${ip} => ${ICE_HOST}"; done
+fi
 
 for f in /opt/omnidesk/conf/*.conf; do
   sed -e "s|@@ARI_USER@@|${ARI_USER}|g" \
@@ -47,6 +54,7 @@ for f in /opt/omnidesk/conf/*.conf; do
       -e "s|@@RTP_END@@|${RTP_END}|g" \
       -e "s|@@NAT_LINES@@|${NAT_LINES}|g" \
       -e "s|@@STUN_LINE@@|${STUN_LINE}|g" \
+      -e "s|@@ICE_LINES@@|${ICE_LINES}|g" \
       "$f" > "/etc/asterisk/$(basename "$f")"
 done
 # Certificado do SIP sobre TLS: use o seu montando /etc/asterisk/keys (asterisk.crt e asterisk.key);

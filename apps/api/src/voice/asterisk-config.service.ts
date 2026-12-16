@@ -13,13 +13,20 @@ import { Channel, User } from '../entities/index.js';
 import { AriClient } from './ari.client.js';
 
 export const CONFIG_FILE = 'pjsip_omnidesk.conf';
+export const DIALPLAN_FILE = 'extensions_omnidesk.conf';
+/** Número do primeiro ramal de cada empresa. */
+const FIRST_EXTENSION = 1001;
 
 /** Nome do ramal do atendente no Asterisk (só letras e números: vai em arquivo de configuração). */
 export const agentEndpoint = (userId: string) => `a_${userId.replace(/-/g, '')}`;
 /** Nome do tronco SIP de um canal de voz no Asterisk. */
 export const trunkEndpoint = (channelId: string) => `t_${channelId.replace(/-/g, '')}`;
+/** Nome do interfone (linha interna, sem operadora) de um canal de voz no Asterisk. */
+export const intercomEndpoint = (channelId: string) => `i_${channelId.replace(/-/g, '')}`;
+/** Número interno que identifica o interfone nas telas (6 dígitos fixos por canal). */
+export const intercomNumber = (channelId: string) => `9${String(parseInt(channelId.slice(0, 8), 16) % 100_000).padStart(5, '0')}`;
 export const userIdFromEndpoint = (name: string) => fromHex(name, 'a_');
-export const channelIdFromEndpoint = (name: string) => fromHex(name, 't_');
+export const channelIdFromEndpoint = (name: string) => fromHex(name, 't_') ?? fromHex(name, 'i_');
 
 function fromHex(name: string, prefix: string): string | null {
   const m = new RegExp(`^${prefix}([0-9a-f]{32})$`).exec(name);
@@ -36,6 +43,11 @@ const SIP_KEY = Buffer.from(hkdfSync('sha256', config.encryptionKey, Buffer.allo
  */
 export function agentSipPassword(userId: string, tokenVersion: number) {
   return createHmac('sha256', SIP_KEY).update(`${userId}:${tokenVersion}`).digest('base64url').slice(0, 32);
+}
+
+/** Senha SIP do interfone: derivada da chave mestra e da chave pública do canal. Só permite chamar a própria fila. */
+export function intercomSipPassword(channelId: string, publicKey: string) {
+  return createHmac('sha256', SIP_KEY).update(`interfone:${channelId}:${publicKey}`).digest('base64url').slice(0, 32);
 }
 
 /**
@@ -160,16 +172,25 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
     return this.pending;
   }
 
-  /** Conteúdo do arquivo (também usado nos testes). */
-  async render(): Promise<{ text: string; endpoints: Set<string> }> {
+  /**
+   * Número do ramal de cada usuário da empresa: 1001, 1002... pela ordem de cadastro. Usuários nunca são apagados
+   * (só desativados), então o número não muda.
+   */
+  async extensions(tenantId: string): Promise<Map<string, string>> {
+    const all = await this.users.find({ where: { tenantId }, select: sel<User>('id'), order: { createdAt: 'ASC', id: 'ASC' } });
+    return new Map(all.map((u, i) => [u.id, String(FIRST_EXTENSION + i)]));
+  }
+
+  /** Conteúdo dos arquivos (também usado nos testes). */
+  async render(): Promise<{ text: string; dialplan: string; endpoints: Set<string> }> {
     const voice = await this.channels.find({
       where: { type: 'voice', active: true },
-      select: sel<Channel>('id', 'tenantId', 'name', 'settings', 'secrets'),
+      select: sel<Channel>('id', 'tenantId', 'name', 'publicKey', 'settings', 'secrets'),
       order: { createdAt: 'ASC' },
     });
     const tenants = [...new Set(voice.map((c) => c.tenantId))];
     const agents = tenants.length
-      ? await this.users.find({ where: { tenantId: In(tenants), active: true }, select: sel<User>('id', 'name', 'tokenVersion'), order: { createdAt: 'ASC' } })
+      ? await this.users.find({ where: { tenantId: In(tenants), active: true }, select: sel<User>('id', 'tenantId', 'name', 'tokenVersion'), order: { createdAt: 'ASC' } })
       : [];
 
     const out: string[] = [
@@ -177,6 +198,19 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       '',
     ];
     const endpoints = new Set<string>();
+    const extensions = new Map<string, string>();
+    for (const t of tenants) for (const [id, n] of await this.extensions(t)) extensions.set(id, n);
+    const internal = (tenantId: string) => `omnidesk-ramais-${tenantId.replace(/-/g, '')}`;
+    const dialplan = ['; Gerado automaticamente pelo OmniDesk. NÃO edite.', ''];
+    for (const t of tenants) {
+      dialplan.push(
+        `[${internal(t)}]`,
+        ...agents.filter((u) => u.tenantId === t).flatMap((u) => [
+          `exten => ${extensions.get(u.id)},1,Dial(PJSIP/${agentEndpoint(u.id)},30)`, ' same => n,Hangup()',
+        ]),
+        'exten => h,1,NoOp(Fim da chamada)', '',
+      );
+    }
     /** Quem pode falar SIP com o PABX: IPs das operadoras + redes internas. O resto é recusado (ACL). */
     const permit = new Set<string>(config.voice.trustedNets.filter(isIpOrCidr));
     const proxy = config.voice.sipProxy;
@@ -254,36 +288,51 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
         '[kamailio]', 'type=aor', `contact=sip:${proxy}`, 'qualify_frequency=0', '',
       );
       for (const u of agents) endpoints.add(agentEndpoint(u.id));
-      return { text: out.join('\n'), endpoints };
+      return { text: out.join('\n'), dialplan: dialplan.join('\n'), endpoints };
+    }
+    // Interfones: só chamam (não registram nem recebem) e só alcançam a fila do próprio canal.
+    for (const ch of voice.filter((c) => c.settings?.intercom)) {
+      const id = intercomEndpoint(ch.id);
+      endpoints.add(id);
+      const display = ch.name.replace(/[^\p{L}\p{N} _.-]/gu, '').slice(0, 60) || 'Interfone';
+      out.push(
+        `; ---- Interfone "${display}" ----`,
+        `[${id}]`, 'type=endpoint', 'transport=transport-ws', 'webrtc=yes', 'context=omnidesk-entrada', 'disallow=all', 'allow=alaw,ulaw',
+        `auth=${id}-auth`, `callerid="${display}" <${intercomNumber(ch.id)}>`, 'trust_id_inbound=no', 'allow_subscribe=no', `from_domain=${fromDomain}`, '',
+        `[${id}-auth]`, 'type=auth', 'auth_type=userpass', `username=${id}`, `password=${intercomSipPassword(ch.id, ch.publicKey)}`, '',
+      );
     }
     for (const u of agents) {
       const id = agentEndpoint(u.id);
       endpoints.add(id);
       const display = u.name.replace(/[^\p{L}\p{N} _.-]/gu, '').slice(0, 60) || 'Atendente';
       out.push(
-        `[${id}]`, 'type=endpoint', 'transport=transport-ws', 'webrtc=yes', 'context=omnidesk-agentes', 'disallow=all', 'allow=alaw,ulaw',
-        `auth=${id}-auth`, `aors=${id}`, `callerid="${display}" <${id}>`, 'allow_subscribe=no', 'device_state_busy_at=1',
+        `[${id}]`, 'type=endpoint', 'transport=transport-ws', 'webrtc=yes', `context=${internal(u.tenantId)}`, 'disallow=all', 'allow=alaw,ulaw',
+        `auth=${id}-auth`, `aors=${id}`, `callerid="${display}" <${extensions.get(u.id)}>`, 'trust_id_inbound=no', 'allow_subscribe=no', 'device_state_busy_at=1',
         `from_domain=${fromDomain}`, '',
         `[${id}-auth]`, 'type=auth', 'auth_type=userpass', `username=${id}`, `password=${agentSipPassword(u.id, u.tokenVersion)}`, '',
         `[${id}]`, 'type=aor', 'max_contacts=1', 'remove_existing=yes', 'qualify_frequency=0', '',
       );
     }
-    return { text: out.join('\n'), endpoints };
+    return { text: out.join('\n'), dialplan: dialplan.join('\n'), endpoints };
   }
 
   private async write(force: boolean, onlyNode?: number) {
-    const { text, endpoints } = await this.render();
-    const hash = createHash('sha256').update(text).digest('hex');
-    const file = join(config.voice.configDir, CONFIG_FILE);
-    let onDisk = '';
-    try { onDisk = createHash('sha256').update(await readFile(file, 'utf8')).digest('hex'); } catch { /* ainda não existe */ }
-    if (hash !== onDisk) {
+    const { text, dialplan, endpoints } = await this.render();
+    const hash = createHash('sha256').update(text).update(dialplan).digest('hex');
+    let changed = false;
+    for (const [name, content] of [[CONFIG_FILE, text], [DIALPLAN_FILE, dialplan]] as const) {
+      const file = join(config.voice.configDir, name);
+      const onDisk = await readFile(file, 'utf8').catch(() => null); // null = ainda não existe
+      if (onDisk === content) continue;
+      changed = true;
       await mkdir(config.voice.configDir, { recursive: true });
       const tmp = `${file}.${process.pid}.tmp`;
       // 0600: tem senhas de tronco e de ramal. Asterisk e API rodam com o mesmo usuário (uid 1000).
-      await writeFile(tmp, text, { mode: 0o600 });
+      await writeFile(tmp, content, { mode: 0o600 });
       await rename(tmp, file);
-    } else if (!force && hash === this.lastHash) {
+    }
+    if (!changed && !force && hash === this.lastHash) {
       this.endpoints = endpoints;
       return;
     }
@@ -291,7 +340,7 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
     this.endpoints = endpoints;
     const nodes = onlyNode !== undefined ? [onlyNode] : config.voice.ariUrls.map((_, i) => i);
     for (const node of nodes) {
-      for (const mod of ['res_pjsip.so', 'res_pjsip_outbound_registration.so']) {
+      for (const mod of ['pbx_config.so', 'res_pjsip.so', 'res_pjsip_outbound_registration.so']) {
         try {
           await this.ari.request(node, 'PUT', `/asterisk/modules/${mod}`);
         } catch (err) {

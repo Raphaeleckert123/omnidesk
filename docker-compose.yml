@@ -116,6 +116,8 @@ services:
       RTP_START: 10000
       RTP_END: 10099
       ASTERISK_EXTERNAL_IP: ${ASTERISK_EXTERNAL_IP:-}
+      # IP deste computador, para o áudio do navegador chegar ao Asterisk dentro do Docker.
+      ASTERISK_ICE_HOST: ${LAN_IP:-}
       # Com Kamailio no mesmo servidor, o Asterisk sai da porta 5060 (ex.: 5080) e só o Kamailio fala com a operadora.
       SIP_PORT: ${ASTERISK_SIP_PORT:-5060}
     ports:
@@ -134,7 +136,22 @@ services:
       # Certificado do SIP sobre TLS (gerado na primeira vez se estiver vazio)
       - voip_keys:/etc/asterisk/keys
 
+  # HTTPS na rede local, para abrir o painel (com microfone) em outro computador: https://LAN_IP
+  # Só sobe com --profile lan. Produção usa o Caddy do deploy/docker-compose.prod.yml.
+  lan:
+    image: caddy:2-alpine
+    profiles: [lan]
+    restart: unless-stopped
+    depends_on: [api, web]
+    environment:
+      LAN_IP: ${LAN_IP:-localhost}
+    ports: ["443:443/tcp"]
+    volumes:
+      - ./deploy/Caddyfile.lan:/etc/caddy/Caddyfile:ro
+      - lan_caddy:/data
+
 volumes:
+  lan_caddy:
   pgdata:
   redisdata:
   media:
