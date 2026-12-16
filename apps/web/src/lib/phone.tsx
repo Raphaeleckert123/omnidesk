@@ -27,6 +27,8 @@ interface PhoneCtx {
   hangup(): Promise<void>;
   hold(on: boolean): Promise<void>;
   transfer(dest: { departmentId?: string; userId?: string }): Promise<void>;
+  /** Liga para o contato de uma conversa ou para um número digitado. Devolve true se a ligação começou. */
+  dial(target: { conversationId?: string; number?: string }): Promise<boolean>;
   clearError(): void;
 }
 
@@ -82,6 +84,10 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   const creds = useRef<Softphone | null>(null);
   const wantAvailable = useRef(false);
   const audio = useRef<HTMLAudioElement>(null);
+  /** Momento em que o atendente pediu para ligar: a central toca o ramal dele e o telefone atende sozinho. */
+  const expectOut = useRef(0);
+  const pendingDial = useRef<{ target: { conversationId?: string; number?: string }; done(ok: boolean): void } | null>(null);
+  const autoAnswer = useRef<(s: RTCSession) => void>(() => undefined);
   const ring = useRef(ringer());
 
   useEffect(() => {
@@ -89,7 +95,9 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   }, []);
   useSocketEvent<VoiceMe>('voice_state', useCallback((s) => setMe(s), []));
 
-  const incoming = !!session && !session.isEstablished() && !session.isEnded();
+  // Ligação feita pelo atendente não é "chamada tocando": o ramal atende sozinho.
+  const outbound = me?.call?.direction === 'out';
+  const incoming = !!session && !session.isEstablished() && !session.isEnded() && !outbound;
   useEffect(() => {
     if (incoming) ring.current.start();
     else ring.current.stop();
@@ -153,7 +161,9 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
         setReg('registered');
         if (wantAvailable.current) {
           wantAvailable.current = false;
-          putState('available').catch((e) => setError((e as Error).message));
+          putState('available')
+            .then(() => { const p = pendingDial.current; pendingDial.current = null; if (p) void startDialLater(p.target).then(p.done); })
+            .catch((e) => { setError((e as Error).message); pendingDial.current?.done(false); pendingDial.current = null; });
         }
       });
       agent.on('registrationFailed', (e) => setError(`O ramal não conectou ao servidor de voz (${e.cause ?? 'erro'}).`));
@@ -163,6 +173,13 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
         setSession((cur) => {
           if (cur && !cur.isEnded()) { e.session.terminate({ status_code: 486 }); return cur; }
           wire(e.session);
+          // Perna do próprio atendente numa ligação de saída: a central marca o convite com X-OmniDesk-Call.
+          const marked = !!e.request?.getHeader?.('X-OmniDesk-Call');
+          const named = /^Ligando:/.test(e.session.remote_identity?.display_name ?? '');
+          if ((marked || named) && Date.now() - expectOut.current < 20_000) {
+            expectOut.current = 0;
+            setTimeout(() => autoAnswer.current(e.session), 0);
+          }
           return e.session;
         });
       });
@@ -192,10 +209,42 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     } catch (e) { setError((e as Error).message); }
   }, [join, putState]);
 
+  const answerSession = useCallback((s: RTCSession) => {
+    try {
+      s.answer({ mediaConstraints: { audio: true, video: false }, pcConfig: { iceServers: creds.current?.iceServers ?? [] } });
+    } catch { /* já encerrada */ }
+  }, []);
+  autoAnswer.current = answerSession;
+
   const answer = useCallback(() => {
-    if (!session) return;
-    session.answer({ mediaConstraints: { audio: true, video: false }, pcConfig: { iceServers: creds.current?.iceServers ?? [] } });
-  }, [session]);
+    if (session) answerSession(session);
+  }, [session, answerSession]);
+
+  const startDial = useCallback(async (target: { conversationId?: string; number?: string }) => {
+    setError('');
+    expectOut.current = Date.now();
+    try {
+      await api.post('/voice/calls/outbound', target);
+      return true;
+    } catch (e) {
+      expectOut.current = 0;
+      setError((e as Error).message);
+      return false;
+    }
+  }, []);
+  // A função usada dentro do registro do ramal (criado antes) precisa ver a versão atual.
+  const startDialRef = useRef(startDial);
+  startDialRef.current = startDial;
+  function startDialLater(t: { conversationId?: string; number?: string }) { return startDialRef.current(t); }
+
+  const dial = useCallback(async (target: { conversationId?: string; number?: string }) => {
+    if (ua.current && reg === 'registered' && me && me.status !== 'offline') return startDial(target);
+    // Telefone desligado: entra no telefone e liga assim que o ramal conectar.
+    return new Promise<boolean>((resolve) => {
+      pendingDial.current = { target, done: resolve };
+      void join().then(() => { if (!ua.current) { pendingDial.current = null; resolve(false); } });
+    });
+  }, [join, me, reg, startDial]);
 
   const reject = useCallback(() => {
     try { session?.terminate({ status_code: 486, reason_phrase: 'Busy Here' }); } catch { /* já encerrada */ }
@@ -212,6 +261,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     hangup: () => callAction((id) => api.post(`/voice/calls/${id}/hangup`)),
     hold: (on) => callAction((id) => api.post(`/voice/calls/${id}/hold`, { on })),
     transfer: (dest) => callAction((id) => api.post(`/voice/calls/${id}/transfer`, dest)),
+    dial,
     clearError: () => setError(''),
   };
   return (

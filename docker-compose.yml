@@ -100,6 +100,7 @@ services:
     ports:
       - "5060:5060/udp"
       - "5060:5060/tcp"
+      - "5061:5061/tcp"
       - "10000-10099:10000-10099/udp"
       # ARI e WebSocket dos ramais só no próprio computador (softphone do painel em ws://localhost:8088/ws)
       - "127.0.0.1:8088:8088"
@@ -107,6 +108,10 @@ services:
       - voip_config:/etc/asterisk/omnidesk
       - voip_sounds:/var/lib/asterisk/sounds/omnidesk
       - voip_rec:/var/spool/asterisk/recording
+      # Logs de segurança e avisos (o fail2ban da produção lê daqui)
+      - voip_logs:/var/log/asterisk
+      # Certificado do SIP sobre TLS (gerado na primeira vez se estiver vazio)
+      - voip_keys:/etc/asterisk/keys
 
 volumes:
   pgdata:
@@ -116,3 +121,5 @@ volumes:
   voip_config:
   voip_sounds:
   voip_rec:
+  voip_logs:
+  voip_keys:

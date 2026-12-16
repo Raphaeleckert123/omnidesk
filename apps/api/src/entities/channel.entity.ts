@@ -27,7 +27,17 @@ export interface TrunkSettings {
   /** Endereço do servidor SIP da operadora (ex.: sip.operadora.com.br ou 200.0.0.10). */
   host: string;
   port?: number;
-  transport?: 'udp' | 'tcp';
+  /** tls = sinalização cifrada (porta 5061); combine com srtp para cifrar também o áudio. */
+  transport?: 'udp' | 'tcp' | 'tls';
+  /** Áudio cifrado com a operadora (SRTP/SDES). Exige transport tls. */
+  srtp?: boolean;
+  /**
+   * IPs (ou faixas CIDR) de onde a operadora manda chamadas, além do próprio host. Só esses IPs (e a rede interna)
+   * conseguem falar SIP com o PABX: o resto é recusado antes de qualquer tentativa de senha.
+   */
+  allowedIps?: string[];
+  /** Máximo de chamadas simultâneas neste tronco (entrada + saída). Protege contra inundação e conta alta. */
+  maxCalls?: number;
   /** Usuário/conta SIP fornecido pela operadora. */
   username?: string;
   /** Registrar na operadora (a maioria das operadoras de varejo exige). Sem registro, a operadora envia por IP. */
@@ -44,6 +54,36 @@ export interface IvrOption {
   priority?: number;
 }
 
+/** Ligações de saída (clicar para ligar) e as travas contra fraude de tarifação. */
+export interface OutboundSettings {
+  /** Desligado por padrão: o administrador liga de propósito. */
+  enabled?: boolean;
+  /** Celulares do Brasil (padrão: sim). */
+  mobile?: boolean;
+  /** Fixos do Brasil (padrão: sim). */
+  landline?: boolean;
+  /** 0800 e 0300 (padrão: sim). 0500 e 0900 nunca. */
+  tollFree?: boolean;
+  /** Internacional (padrão: não). Com countryCodes, só para esses DDIs. */
+  international?: boolean;
+  countryCodes?: string[];
+  /** Prefixos sempre bloqueados, comparados com o número nacional (DDD + número). */
+  blockedPrefixes?: string[];
+  /** Ligações por atendente por hora (padrão 60). */
+  maxPerAgentHour?: number;
+  /** Ligações de saída ao mesmo tempo na empresa (padrão 10). */
+  maxConcurrent?: number;
+  /** Ligações de saída por dia na empresa (padrão 2000). */
+  maxPerDay?: number;
+  /** Quem pode digitar um número qualquer (os outros só ligam para contatos já cadastrados). Padrão: supervisores. */
+  manualDial?: 'nobody' | 'supervisors' | 'everyone';
+  /** Como mandar o número para a operadora: +5551..., 51..., 051... ou 0 + CSP + DDD + número. Padrão: ddd. */
+  dialFormat?: 'e164' | 'ddd' | 'zero_ddd' | 'csp';
+  csp?: string;
+  /** Só permite ligar no horário de atendimento da empresa. */
+  onlyBusinessHours?: boolean;
+}
+
 export interface VoiceSettings {
   /** Opções da URA. Sem opções (ou sem o áudio "menu"), a chamada vai direto para o setor padrão. */
   ivr?: IvrOption[];
@@ -58,6 +98,11 @@ export interface VoiceSettings {
   wrapUpSeconds?: number;
   /** Segundos tocando no ramal do atendente antes de oferecer ao próximo. */
   ringSeconds?: number;
+  /** Nível de serviço: chamada atendida em até N segundos conta como dentro da meta (padrão 20). */
+  slaSeconds?: number;
+  /** Apaga as gravações depois de N dias (0 ou vazio = guarda para sempre). LGPD: guarde só o necessário. */
+  recordingRetentionDays?: number;
+  outbound?: OutboundSettings;
   /** Áudios enviados (nome → data do envio). */
   prompts?: Record<string, string>;
 }

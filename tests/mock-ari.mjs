@@ -21,7 +21,7 @@ export function startMockAri({ port = 4020, password }) {
   const st = {
     channels: new Map(), bridges: new Map(), playbacks: new Map(), recordings: new Map(), stored: new Map(),
     agents: new Map(), // endpoint -> { registered, mode, delayMs, talkMs }
-    originates: [], reloads: 0, plays: [], answered: new Set(), mutes: [], mohs: [], rings: 0, unauthorized: 0,
+    originates: [], dials: [], customer: {}, reloads: 0, plays: [], answered: new Set(), mutes: [], mohs: [], rings: 0, unauthorized: 0,
     playMs: 30, longPlayMs: 60_000, seq: 0,
   };
   const emit = (e) => {
@@ -53,6 +53,8 @@ export function startMockAri({ port = 4020, password }) {
   /** O Asterisk liga para o ramal do atendente (originate). */
   function originate(id, q) {
     const endpoint = q.get('endpoint') ?? '';
+    const out = /^PJSIP\/([0-9+]{3,30})@(t_[0-9a-f]{32})$/.exec(endpoint);
+    if (out) return originateCustomer(id, q, out[1], out[2]);
     const name = /^PJSIP\/(a_[0-9a-f]{32})$/.exec(endpoint)?.[1];
     const a = name ? st.agents.get(name) : null;
     if (!a?.registered) return { status: 500, body: { error: 'Allocation failed' } };
@@ -75,6 +77,35 @@ export function startMockAri({ port = 4020, password }) {
     } else {
       // Não atende: o toque acaba no tempo pedido (encurtado no teste por noAnswerMs).
       c.timer = setTimeout(() => destroy(id, 19, 'No Answer'), a.noAnswerMs ?? Number(q.get('timeout') ?? 30) * 1000);
+    }
+    return { status: 200, body: chanJson(c) };
+  }
+
+  /** Ligação de saída: o Asterisk liga para o cliente pelo tronco. Comportamento do "cliente" em st.customer. */
+  function originateCustomer(id, q, number, trunk) {
+    const cust = st.customer ?? {};
+    const args = (q.get('appArgs') ?? '').split(',');
+    st.dials.push({ id, number, trunk, callId: args[1], at: Date.now() });
+    if (cust.mode === 'fail') return { status: 500, body: { error: 'Allocation failed' } };
+    const c = { id, name: `PJSIP/${trunk}-${(++st.seq).toString(16).padStart(8, '0')}`, state: 'Down', kind: 'c',
+      caller: { name: '', number }, dialplan: { context: 'omnidesk-saida', exten: number, priority: 1 }, inStasis: false };
+    st.channels.set(id, c);
+    const mode = cust.mode ?? 'answer';
+    const after = cust.delayMs ?? 30;
+    if (mode === 'answer') {
+      c.timer = setTimeout(() => {
+        c.state = 'Up';
+        c.inStasis = true;
+        st.answered.add(id);
+        emit({ type: 'StasisStart', args, channel: chanJson(c) });
+        if (cust.talkMs) c.timer = setTimeout(() => destroy(id, 16, 'Normal Clearing'), cust.talkMs);
+      }, after);
+    } else if (mode === 'busy') {
+      c.timer = setTimeout(() => destroy(id, 17, 'User busy'), after);
+    } else if (mode === 'invalid') {
+      c.timer = setTimeout(() => destroy(id, 1, 'Unallocated (unassigned) number'), after);
+    } else {
+      c.timer = setTimeout(() => destroy(id, 19, 'No Answer'), cust.noAnswerMs ?? 200);
     }
     return { status: 200, body: chanJson(c) };
   }
@@ -119,7 +150,7 @@ export function startMockAri({ port = 4020, password }) {
         return send(200, {
           channels: [...st.channels.values()].map((c) => ({ id: c.id, kind: c.kind, endpoint: c.endpoint, bridge: c.bridge ?? null, state: c.state })),
           bridges: [...st.bridges.entries()].map(([id, br]) => ({ id, channels: [...br.channels], recording: br.recording ?? null })),
-          originates: st.originates, reloads: st.reloads, plays: st.plays, stored: [...st.stored.keys()], recordings: [...st.recordings.keys()],
+          originates: st.originates, dials: st.dials, reloads: st.reloads, plays: st.plays, stored: [...st.stored.keys()], recordings: [...st.recordings.keys()],
           mutes: st.mutes, mohs: st.mohs, rings: st.rings, unauthorized: st.unauthorized, sockets: sockets.size,
         });
       }

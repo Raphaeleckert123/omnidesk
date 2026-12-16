@@ -5,7 +5,7 @@ import { Avatar, Badge, Button, cx, ErrorText, Field, Input, Modal, Select, Text
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { clock, dateTime, timeAgo } from '@/lib/format';
-import { OPEN_EVENT, OPEN_KEY } from '@/lib/phone';
+import { OPEN_EVENT, OPEN_KEY, usePhone } from '@/lib/phone';
 import { useSocketEvent } from '@/lib/socket';
 import { CHANNEL_LABEL, isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationView, type Department, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
 
@@ -157,6 +157,8 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
   const [messages, setMessages] = useState<Message[]>([]);
   const [error, setError] = useState('');
   const [transferOpen, setTransferOpen] = useState(false);
+  const phone = usePhone();
+  const [calling, setCalling] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true); // a lista está "colada" no fim? (para rolar quando uma imagem termina de carregar)
 
@@ -196,6 +198,8 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
   const isVoice = conv.channel.type === 'voice';
   const canAccept = !isVoice && (conv.status === 'queued' || conv.status === 'bot' || (conv.status === 'open' && !mine && sup));
   const canManage = !isVoice && conv.status !== 'closed' && (mine || sup);
+  // Ligar para o cliente com um clique (a central confere se a ligação de saída está liberada e o número).
+  const canCall = !!phone?.me?.enabled && !phone.me.call && (!!conv.contact.phone || ['voice', 'whatsapp'].includes(conv.channel.type));
 
   async function act(fn: () => Promise<unknown>) {
     setError('');
@@ -223,6 +227,12 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
             </p>
           </div>
           <div className="flex gap-2">
+            {canCall && (
+              <Button variant="secondary" disabled={calling} title="Ligar para o cliente pelo telefone do painel"
+                onClick={async () => { setCalling(true); setError(''); const ok = await phone!.dial({ conversationId: id }); setCalling(false); if (!ok) setError('Não foi possível ligar: veja o aviso no telefone (barra lateral).'); }}>
+                📞 Ligar
+              </Button>
+            )}
             {canAccept && <Button onClick={() => act(() => api.post(`/conversations/${id}/accept`))}>{conv.status === 'open' ? 'Assumir' : 'Atender'}</Button>}
             {canManage && <Button variant="secondary" onClick={() => setTransferOpen(true)}>Transferir</Button>}
             {canManage && (

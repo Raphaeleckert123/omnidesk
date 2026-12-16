@@ -12,8 +12,11 @@ import { config } from '../config.js';
 import { Channel, Department, Flow } from '../entities/index.js';
 import type { ChannelType } from '../entities/channel.entity.js';
 import { WhatsAppClient, type WhatsAppSecrets } from '../whatsapp/whatsapp.client.js';
-import { AsteriskConfigService, SAFE_CONF_VALUE } from '../voice/asterisk-config.service.js';
+import { AsteriskConfigService, isIpOrCidr, SAFE_CONF_VALUE } from '../voice/asterisk-config.service.js';
 import { PROMPTS } from '../voice/prompts.js';
+
+/** Cópia sem as chaves undefined (campos opcionais não enviados). */
+const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -24,7 +27,11 @@ const CONF_MSG = 'Use só letras, números e . - _ @ : + (sem espaços, ponto e 
 class TrunkDto {
   @Transform(trim) @IsString() @Matches(/^[A-Za-z0-9.-]{1,120}$/, { message: 'Servidor SIP: informe o domínio ou IP da operadora' }) host: string;
   @IsOptional() @IsInt() @Min(1) @Max(65535) port?: number;
-  @IsOptional() @IsIn(['udp', 'tcp']) transport?: 'udp' | 'tcp';
+  @IsOptional() @IsIn(['udp', 'tcp', 'tls']) transport?: 'udp' | 'tcp' | 'tls';
+  @IsOptional() @IsBoolean() srtp?: boolean;
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @Transform(({ value }) => (Array.isArray(value) ? value.map((v) => (typeof v === 'string' ? v.trim() : v)).filter(Boolean) : value))
+  @IsString({ each: true }) @Matches(/^[0-9a-fA-F.:/]{2,43}$/, { each: true, message: 'IPs da operadora: um IP ou faixa (ex.: 200.0.0.10 ou 200.0.0.0/24) por linha' }) allowedIps?: string[];
+  @IsOptional() @IsInt() @Min(1) @Max(5000) maxCalls?: number;
   @IsOptional() @Transform(trim) @IsString() @Matches(SAFE_CONF_VALUE, { message: `Usuário SIP: ${CONF_MSG}` }) username?: string;
   @IsOptional() @IsBoolean() register?: boolean;
   @IsOptional() @Transform(trim) @Matches(/^\+?\d{8,15}$/, { message: 'Número de saída: só dígitos, com DDI e DDD' }) fromNumber?: string;
@@ -36,6 +43,23 @@ class IvrOptionDto {
   @IsOptional() @IsInt() @Min(0) @Max(9) priority?: number;
 }
 
+class OutboundDto {
+  @IsOptional() @IsBoolean() enabled?: boolean;
+  @IsOptional() @IsBoolean() mobile?: boolean;
+  @IsOptional() @IsBoolean() landline?: boolean;
+  @IsOptional() @IsBoolean() tollFree?: boolean;
+  @IsOptional() @IsBoolean() international?: boolean;
+  @IsOptional() @IsArray() @ArrayMaxSize(30) @Matches(/^[1-9]\d{0,2}$/, { each: true, message: 'DDI: só números (ex.: 1, 351)' }) countryCodes?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(50) @Matches(/^\d{2,15}$/, { each: true, message: 'Prefixos bloqueados: só números' }) blockedPrefixes?: string[];
+  @IsOptional() @IsInt() @Min(1) @Max(1000) maxPerAgentHour?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(5000) maxConcurrent?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(1000000) maxPerDay?: number;
+  @IsOptional() @IsIn(['nobody', 'supervisors', 'everyone']) manualDial?: 'nobody' | 'supervisors' | 'everyone';
+  @IsOptional() @IsIn(['e164', 'ddd', 'zero_ddd', 'csp']) dialFormat?: 'e164' | 'ddd' | 'zero_ddd' | 'csp';
+  @IsOptional() @Matches(/^\d{2}$/, { message: 'Código da operadora (CSP): dois dígitos' }) csp?: string;
+  @IsOptional() @IsBoolean() onlyBusinessHours?: boolean;
+}
+
 class VoiceDto {
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => IvrOptionDto) ivr?: IvrOptionDto[];
   @IsOptional() @IsInt() @Min(2) @Max(30) ivrTimeoutSeconds?: number;
@@ -44,6 +68,9 @@ class VoiceDto {
   @IsOptional() @IsUUID() overflowDepartmentId?: string | null;
   @IsOptional() @IsInt() @Min(0) @Max(300) wrapUpSeconds?: number;
   @IsOptional() @IsInt() @Min(5) @Max(60) ringSeconds?: number;
+  @IsOptional() @IsInt() @Min(5) @Max(120) slaSeconds?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(3650) recordingRetentionDays?: number;
+  @IsOptional() @ValidateNested() @Type(() => OutboundDto) outbound?: OutboundDto;
 }
 
 class SettingsDto {
@@ -146,7 +173,9 @@ export class ChannelsController {
 
     if (dto.name !== undefined) ch.name = dto.name;
     if (dto.active !== undefined) ch.active = dto.active;
-    if (dto.settings) ch.settings = { ...ch.settings, ...dto.settings };
+    // Só o que veio no pedido: campos não enviados chegam como undefined no DTO e apagariam o que está salvo
+    // (ex.: salvar só a URA apagava a operadora).
+    if (dto.settings) ch.settings = { ...ch.settings, ...defined(dto.settings) };
     if (dto.secrets && ch.type === 'whatsapp') {
       const current: WhatsAppSecrets = ch.secrets ? JSON.parse(decrypt(ch.secrets)) : {};
       const { sipPassword: _ignored, ...wa } = this.clean(dto.secrets);
@@ -156,7 +185,7 @@ export class ChannelsController {
       const current = ch.secrets ? JSON.parse(decrypt(ch.secrets)) : {};
       ch.secrets = encrypt(JSON.stringify({ ...current, sipPassword: dto.secrets.sipPassword }));
     }
-    if (dto.settings?.voice) ch.settings.voice = { ...(await this.currentVoice(id)), ...dto.settings.voice };
+    if (dto.settings?.voice) ch.settings.voice = { ...(await this.currentVoice(id)), ...defined(dto.settings.voice) };
     await this.repo.save(ch);
     if (ch.type === 'voice') void this.asterisk.sync();
     await this.audit.log({
@@ -206,6 +235,9 @@ export class ChannelsController {
     for (const id of [...(s?.voice?.ivr ?? []).map((o) => o.departmentId), s?.voice?.overflowDepartmentId]) {
       if (id && !(await this.departments.existsBy({ id, tenantId }))) throw new BadRequestException('Setor da URA/transbordo inválido');
     }
+    if (s?.trunk?.srtp && s.trunk.transport !== 'tls') throw new BadRequestException('Áudio cifrado (SRTP) exige o transporte TLS');
+    if (s?.trunk?.allowedIps?.some((ip) => !isIpOrCidr(ip))) throw new BadRequestException('IPs da operadora: informe IPs ou faixas válidas (ex.: 200.0.0.10 ou 200.0.0.0/24)');
+    if (s?.voice?.outbound?.dialFormat === 'csp' && !s.voice.outbound.csp) throw new BadRequestException('Informe o código da operadora (CSP) para discar com ele');
     const digits = (s?.voice?.ivr ?? []).map((o) => o.digit);
     if (new Set(digits).size !== digits.length) throw new BadRequestException('Cada tecla da URA só pode aparecer uma vez');
   }

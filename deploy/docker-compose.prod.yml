@@ -103,6 +103,32 @@ services:
       RTP_END: ${RTP_END:-20000}
       ASTERISK_EXTERNAL_IP: ${ASTERISK_EXTERNAL_IP:-}
       ASTERISK_STUN: ${ASTERISK_STUN:-}
+      ASTERISK_TLS_VERIFY: ${ASTERISK_TLS_VERIFY:-yes}
+
+  # Bloqueio automático no firewall de quem insiste em falar SIP sem ser operadora (ou erra senha de ramal).
+  # Lê os logs do Asterisk e bloqueia o IP por 24 h (mais tempo a cada reincidência, até 30 dias).
+  # F2B_IGNORE_IPS: IPs das operadoras e da rede da empresa, que nunca são bloqueados.
+  fail2ban:
+    image: crazymax/fail2ban:1.1.0@sha256:2bc26b68f373ce6e52bbd181de2937a6694f72b74ddf15bbd1b25e90553dcda3
+    profiles: [voz]
+    restart: unless-stopped
+    network_mode: host
+    cap_add: [NET_ADMIN, NET_RAW]
+    environment:
+      F2B_IGNORE_IPS: ${F2B_IGNORE_IPS:-}
+      TZ: UTC
+    volumes:
+      - fail2ban_data:/data
+      - voip_logs:/var/log/asterisk:ro
+      - ./deploy/fail2ban/filter.d/omnidesk-asterisk.conf:/data/filter.d/omnidesk-asterisk.conf:ro
+      - ./deploy/fail2ban/jail.d/omnidesk.conf:/data/jail.d/omnidesk.conf:ro
+    # Gera a lista de IPs que nunca são bloqueados (só aceita números, pontos, dois-pontos, barras e espaços).
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        printf '[DEFAULT]\nignoreip = 127.0.0.1/8 ::1 172.16.0.0/12 %s\n' "$$(printf %s "$$F2B_IGNORE_IPS" | tr -cd '0-9a-fA-F.:/ ')"
+        > /data/jail.d/zz-ignore.local && exec /entrypoint.sh fail2ban-server -f -x -v start
 
 networks:
   voip:
@@ -119,3 +145,4 @@ volumes:
   caddy_config:
   caddy_logs:
   kuma:
+  fail2ban_data:

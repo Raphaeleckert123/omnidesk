@@ -11,20 +11,36 @@ interface VoiceChannel {
   id: string; type: 'voice'; name: string; active: boolean; hasSipPassword: boolean; prompts: Record<string, string>;
   settings: {
     defaultDepartmentId?: string | null;
-    trunk?: { host: string; port?: number; transport?: 'udp' | 'tcp'; username?: string; register?: boolean; fromNumber?: string };
+    trunk?: {
+      host: string; port?: number; transport?: Transport; username?: string; register?: boolean; fromNumber?: string;
+      srtp?: boolean; allowedIps?: string[]; maxCalls?: number;
+    };
     voice?: {
       ivr?: IvrOption[]; ivrTimeoutSeconds?: number; record?: boolean; maxWaitSeconds?: number; overflowDepartmentId?: string | null;
-      wrapUpSeconds?: number; ringSeconds?: number; prompts?: Record<string, string>;
+      wrapUpSeconds?: number; ringSeconds?: number; prompts?: Record<string, string>; slaSeconds?: number; recordingRetentionDays?: number;
+      outbound?: Outbound;
     };
   };
 }
 
+type Transport = 'udp' | 'tcp' | 'tls';
+interface Outbound {
+  enabled?: boolean; mobile?: boolean; landline?: boolean; tollFree?: boolean; international?: boolean; countryCodes?: string[];
+  blockedPrefixes?: string[]; maxPerAgentHour?: number; maxConcurrent?: number; maxPerDay?: number;
+  manualDial?: 'nobody' | 'supervisors' | 'everyone'; dialFormat?: 'e164' | 'ddd' | 'zero_ddd' | 'csp'; csp?: string; onlyBusinessHours?: boolean;
+}
+
 interface Form {
   id?: string; name: string; active: boolean;
-  host: string; port: string; transport: 'udp' | 'tcp'; username: string; register: boolean; sipPassword: string; hasSipPassword: boolean;
+  host: string; port: string; transport: Transport; username: string; register: boolean; sipPassword: string; hasSipPassword: boolean;
+  srtp: boolean; allowedIps: string; maxCalls: string;
   defaultDepartmentId: string; ivr: IvrOption[]; ivrTimeoutSeconds: string; record: boolean; maxWaitSeconds: string;
-  overflowDepartmentId: string; wrapUpSeconds: string; ringSeconds: string;
+  overflowDepartmentId: string; wrapUpSeconds: string; ringSeconds: string; slaSeconds: string; retention: string;
+  out: Required<Pick<Outbound, 'enabled' | 'mobile' | 'landline' | 'tollFree' | 'international' | 'manualDial' | 'dialFormat' | 'onlyBusinessHours'>>;
+  outCountries: string; outBlocked: string; outHour: string; outConcurrent: string; outDay: string; outCsp: string;
 }
+
+const list = (s: string) => s.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
 
 const num = (s: string, fallback: number) => (s.trim() === '' || Number.isNaN(Number(s)) ? fallback : Math.round(Number(s)));
 
@@ -51,10 +67,20 @@ export default function VoiceAdminPage() {
     setError('');
     const t = c?.settings.trunk;
     const v = c?.settings.voice;
+    const o = v?.outbound;
     setForm({
       id: c?.id, name: c?.name ?? 'Telefone', active: c?.active ?? true,
       host: t?.host ?? '', port: t?.port ? String(t.port) : '', transport: t?.transport ?? 'udp', username: t?.username ?? '',
       register: t?.register ?? true, sipPassword: '', hasSipPassword: !!c?.hasSipPassword,
+      srtp: !!t?.srtp, allowedIps: (t?.allowedIps ?? []).join(', '), maxCalls: t?.maxCalls ? String(t.maxCalls) : '',
+      slaSeconds: String(v?.slaSeconds ?? 20), retention: v?.recordingRetentionDays ? String(v.recordingRetentionDays) : '',
+      out: {
+        enabled: !!o?.enabled, mobile: o?.mobile ?? true, landline: o?.landline ?? true, tollFree: o?.tollFree ?? true,
+        international: !!o?.international, manualDial: o?.manualDial ?? 'supervisors', dialFormat: o?.dialFormat ?? 'ddd',
+        onlyBusinessHours: !!o?.onlyBusinessHours,
+      },
+      outCountries: (o?.countryCodes ?? []).join(', '), outBlocked: (o?.blockedPrefixes ?? []).join(', '),
+      outHour: String(o?.maxPerAgentHour ?? 60), outConcurrent: String(o?.maxConcurrent ?? 10), outDay: String(o?.maxPerDay ?? 2000), outCsp: o?.csp ?? '',
       defaultDepartmentId: c?.settings.defaultDepartmentId ?? '', ivr: v?.ivr ?? [],
       ivrTimeoutSeconds: String(v?.ivrTimeoutSeconds ?? 6), record: v?.record ?? true, maxWaitSeconds: String(v?.maxWaitSeconds ?? 600),
       overflowDepartmentId: v?.overflowDepartmentId ?? '', wrapUpSeconds: String(v?.wrapUpSeconds ?? 10), ringSeconds: String(v?.ringSeconds ?? 20),
@@ -68,12 +94,20 @@ export default function VoiceAdminPage() {
       defaultDepartmentId: form.defaultDepartmentId || null,
       trunk: {
         host: form.host.trim(), transport: form.transport, register: form.register,
-        ...(form.port ? { port: num(form.port, 5060) } : {}), ...(form.username.trim() ? { username: form.username.trim() } : {}),
+        ...(form.port ? { port: num(form.port, form.transport === 'tls' ? 5061 : 5060) } : {}), ...(form.username.trim() ? { username: form.username.trim() } : {}),
+        srtp: form.transport === 'tls' && form.srtp, allowedIps: list(form.allowedIps),
+        ...(form.maxCalls.trim() ? { maxCalls: num(form.maxCalls, 30) } : {}),
       },
       voice: {
         ivr: form.ivr.filter((o) => o.departmentId).map((o) => ({ digit: o.digit, departmentId: o.departmentId, priority: o.priority ?? 0 })),
         ivrTimeoutSeconds: num(form.ivrTimeoutSeconds, 6), record: form.record, maxWaitSeconds: num(form.maxWaitSeconds, 600),
         overflowDepartmentId: form.overflowDepartmentId || null, wrapUpSeconds: num(form.wrapUpSeconds, 10), ringSeconds: num(form.ringSeconds, 20),
+        slaSeconds: num(form.slaSeconds, 20), recordingRetentionDays: num(form.retention, 0),
+        outbound: {
+          ...form.out, countryCodes: list(form.outCountries), blockedPrefixes: list(form.outBlocked),
+          maxPerAgentHour: num(form.outHour, 60), maxConcurrent: num(form.outConcurrent, 10), maxPerDay: num(form.outDay, 2000),
+          ...(form.out.dialFormat === 'csp' ? { csp: form.outCsp.trim() } : {}),
+        },
       },
     };
     const secrets = form.sipPassword ? { sipPassword: form.sipPassword } : undefined;
@@ -151,10 +185,21 @@ export default function VoiceAdminPage() {
             <div className="flex items-center gap-6 text-sm">
               <label className="flex items-center gap-2"><input type="checkbox" checked={form.register} onChange={(e) => setForm({ ...form, register: e.target.checked })} /> Registrar na operadora</label>
               <label className="flex items-center gap-2">Transporte
-                <Select className="w-24 py-1" value={form.transport} onChange={(e) => setForm({ ...form, transport: e.target.value as 'udp' | 'tcp' })}>
-                  <option value="udp">UDP</option><option value="tcp">TCP</option>
+                <Select className="w-24 py-1" value={form.transport} onChange={(e) => setForm({ ...form, transport: e.target.value as Transport })}>
+                  <option value="udp">UDP</option><option value="tcp">TCP</option><option value="tls">TLS</option>
                 </Select>
               </label>
+              {form.transport === 'tls' && (
+                <label className="flex items-center gap-2"><input type="checkbox" checked={form.srtp} onChange={(e) => setForm({ ...form, srtp: e.target.checked })} /> Áudio criptografado (SRTP)</label>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2">
+                <Field label="IPs da operadora" hint="Só esses IPs (e o servidor acima) podem mandar chamadas. Separe por vírgula; aceita faixa (ex.: 200.1.2.0/24).">
+                  <Input value={form.allowedIps} onChange={(e) => setForm({ ...form, allowedIps: e.target.value })} placeholder="200.1.2.3, 200.1.2.0/24" />
+                </Field>
+              </div>
+              <Field label="Linhas (canais)" hint="Chamadas simultâneas contratadas"><Input value={form.maxCalls} onChange={(e) => setForm({ ...form, maxCalls: e.target.value })} placeholder="30" /></Field>
             </div>
 
             <div className="text-sm font-semibold text-slate-700">URA (menu de teclas)</div>
@@ -197,10 +242,60 @@ export default function VoiceAdminPage() {
                 {departments.map((d) => <option key={d.id} value={d.id}>Transbordar para {d.name}</option>)}
               </Select>
             </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Meta de atendimento (s)" hint="Nível de serviço: atendidas até este tempo"><Input value={form.slaSeconds} onChange={(e) => setForm({ ...form, slaSeconds: e.target.value })} /></Field>
+              <Field label="Guardar gravações por (dias)" hint="Vazio = para sempre. Depois disso o áudio é apagado."><Input value={form.retention} onChange={(e) => setForm({ ...form, retention: e.target.value })} placeholder="365" /></Field>
+            </div>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.record} onChange={(e) => setForm({ ...form, record: e.target.checked })} />
               Gravar chamadas atendidas (avise o cliente no áudio de saudação)
             </label>
+
+            <div className="text-sm font-semibold text-slate-700">Ligações de saída (botão Ligar)</div>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.out.enabled} onChange={(e) => setForm({ ...form, out: { ...form.out, enabled: e.target.checked } })} />
+              Atendentes podem ligar para clientes por esta linha
+            </label>
+            {form.out.enabled && (
+              <>
+                <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                  {([['mobile', 'Celular'], ['landline', 'Fixo'], ['tollFree', '0800 / 0300'], ['international', 'Internacional']] as const).map(([k, label]) => (
+                    <label key={k} className="flex items-center gap-2"><input type="checkbox" checked={form.out[k]} onChange={(e) => setForm({ ...form, out: { ...form.out, [k]: e.target.checked } })} /> {label}</label>
+                  ))}
+                </div>
+                {form.out.international && (
+                  <Field label="Países liberados (DDI)" hint="Ex.: 1, 351. Vazio = todos (cuidado: é onde acontece a fraude de tarifação).">
+                    <Input value={form.outCountries} onChange={(e) => setForm({ ...form, outCountries: e.target.value })} />
+                  </Field>
+                )}
+                <div className="grid grid-cols-3 gap-3">
+                  <Field label="Por atendente/hora"><Input value={form.outHour} onChange={(e) => setForm({ ...form, outHour: e.target.value })} /></Field>
+                  <Field label="Ao mesmo tempo"><Input value={form.outConcurrent} onChange={(e) => setForm({ ...form, outConcurrent: e.target.value })} /></Field>
+                  <Field label="Por dia (empresa)"><Input value={form.outDay} onChange={(e) => setForm({ ...form, outDay: e.target.value })} /></Field>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Digitar número livre" hint="Ligar para o contato da conversa é sempre permitido">
+                    <Select value={form.out.manualDial} onChange={(e) => setForm({ ...form, out: { ...form.out, manualDial: e.target.value as Form['out']['manualDial'] } })}>
+                      <option value="nobody">Ninguém</option><option value="supervisors">Só supervisores</option><option value="everyone">Todos</option>
+                    </Select>
+                  </Field>
+                  <Field label="Formato que a operadora espera">
+                    <Select value={form.out.dialFormat} onChange={(e) => setForm({ ...form, out: { ...form.out, dialFormat: e.target.value as Form['out']['dialFormat'] } })}>
+                      <option value="ddd">DDD + número (11988887777)</option><option value="zero_ddd">0 + DDD + número</option>
+                      <option value="csp">0 + operadora + DDD + número</option><option value="e164">+55 11 98888-7777</option>
+                    </Select>
+                  </Field>
+                </div>
+                {form.out.dialFormat === 'csp' && <Field label="Código da operadora (CSP)"><Input value={form.outCsp} onChange={(e) => setForm({ ...form, outCsp: e.target.value })} placeholder="21" /></Field>}
+                <Field label="Prefixos bloqueados" hint="Ex.: 11 4004 (números que começam assim). 0500 e 0900 já são bloqueados sempre.">
+                  <Input value={form.outBlocked} onChange={(e) => setForm({ ...form, outBlocked: e.target.value })} />
+                </Field>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={form.out.onlyBusinessHours} onChange={(e) => setForm({ ...form, out: { ...form.out, onlyBusinessHours: e.target.checked } })} />
+                  Só no horário de atendimento
+                </label>
+              </>
+            )}
             {form.id && (
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Linha ativa

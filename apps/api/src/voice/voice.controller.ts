@@ -1,4 +1,6 @@
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform } from 'class-transformer';
@@ -32,6 +34,12 @@ class TransferDto {
 
 class HoldDto {
   @IsBoolean() on: boolean;
+}
+
+class OutboundDto {
+  @IsOptional() @IsUUID() conversationId?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(30) number?: string;
+  @IsOptional() @IsUUID() channelId?: string;
 }
 
 class SkillDto {
@@ -79,6 +87,30 @@ export class VoiceController {
   @Post('calls/:id/transfer')
   transfer(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TransferDto) {
     return this.voice.transfer(user, id, dto);
+  }
+
+  /** Clicar para ligar: toca o ramal do atendente e, quando ele atende, liga para o cliente. */
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  @Post('calls/outbound')
+  outbound(@CurrentUser() user: AuthUser, @Body() dto: OutboundDto) {
+    if (!dto.conversationId && !dto.number) throw new BadRequestException('Informe a conversa ou o número');
+    return this.voice.dial(user, dto);
+  }
+
+  /** Relatório de telefonia do período (datas AAAA-MM-DD no fuso da empresa). */
+  @Roles('admin', 'supervisor')
+  @Get('reports')
+  reports(@CurrentUser() user: AuthUser, @Query('from') from: string, @Query('to') to: string) {
+    return this.voice.reports(user, String(from ?? ''), String(to ?? ''));
+  }
+
+  @Roles('admin', 'supervisor')
+  @Get('reports.csv')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  async reportsCsv(@CurrentUser() user: AuthUser, @Query('from') from: string, @Query('to') to: string, @Res({ passthrough: true }) res: Response) {
+    const csv = await this.voice.reportsCsv(user, String(from ?? ''), String(to ?? ''));
+    res.setHeader('Content-Disposition', `attachment; filename="telefonia-${String(from).replace(/[^0-9-]/g, '')}-a-${String(to).replace(/[^0-9-]/g, '')}.csv"`);
+    return '\ufeff' + csv;
   }
 
   /** Histórico de chamadas (supervisor vê todas; atendente, as suas). */

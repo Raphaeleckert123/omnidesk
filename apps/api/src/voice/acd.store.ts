@@ -53,6 +53,13 @@ export interface LiveCall {
   missed: number;
   /** Atendente específico para quem a chamada foi transferida (vazio = qualquer um do setor). */
   target: string;
+  /** 'out' = ligação feita pelo atendente (clicar para ligar). Vazio = recebida. */
+  dir?: 'out' | '';
+  /** Saída: número como vai para a operadora. */
+  dial?: string;
+  /** Saída: estado do atendente antes de ligar (volta para ele se a ligação não completar). */
+  prev?: string;
+  prevReason?: string;
 }
 
 export interface AgentState {
@@ -283,6 +290,22 @@ export class AcdStore {
     return async () => {
       await this.r.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0", 1, `v:lock:${key}`, token);
     };
+  }
+
+  /** Contador com teto (ligações por hora/dia). Soma 1 só se não passar do máximo; devolve false se passaria. */
+  async bump(key: string, ttlSec: number, max: number): Promise<boolean> {
+    const res = await this.r.eval(
+      `local n = redis.call('incr', KEYS[1])
+       if n == 1 then redis.call('expire', KEYS[1], tonumber(ARGV[1])) end
+       if n > tonumber(ARGV[2]) then redis.call('decr', KEYS[1]) return 0 end
+       return 1`,
+      1, `v:cnt:${key}`, String(ttlSec), String(max),
+    );
+    return res === 1;
+  }
+
+  async unbump(key: string) {
+    await this.r.decr(`v:cnt:${key}`);
   }
 
   pipeline(): ChainableCommander {
