@@ -30,14 +30,14 @@ const PRIVATE_RANGES = ['192.168.0.0/16', '172.16.0.0/12', '10.0.0.0/8', '127.0.
 const PUBLIC_PREFIXES = ['/api/public/', '/api/webhooks/', '/api/media/', '/api/health', '/widget.js', '/socket.io/'];
 export const isPublicPath = (path: string) => PUBLIC_PREFIXES.some((p) => path === p.replace(/\/$/, '') || path.startsWith(p));
 
-function buildAllowList(raw: string | undefined): BlockList | null {
+export function buildAllowList(raw: string | undefined, label = 'PANEL_ALLOWED_NETWORKS'): BlockList | null {
   const tokens = (raw ?? '').split(/[,\s]+/).map((t) => t.trim()).filter(Boolean);
   if (tokens.length === 0 || tokens.some((t) => t === '*' || t === 'all')) return null; // sem restrição
   const list = new BlockList();
   for (const t of tokens.flatMap((t) => (t === 'private_ranges' || t === 'private' ? PRIVATE_RANGES : [t]))) {
     const [addr, bits] = t.split('/') as [string, string | undefined];
     const family = isIP(addr);
-    if (!family) throw new Error(`PANEL_ALLOWED_NETWORKS: "${t}" não é um IP ou faixa válida`);
+    if (!family) throw new Error(`${label}: "${t}" não é um IP ou faixa válida`);
     const type = family === 4 ? 'ipv4' : 'ipv6';
     if (bits === undefined) list.addAddress(addr, type);
     else list.addSubnet(addr, Number(bits), type);
@@ -49,6 +49,11 @@ export const panelRestricted = allowList !== null;
 
 /** O IP pode usar o painel (login, API interna, tempo real dos atendentes)? */
 export function isPanelAllowed(ip: string | undefined): boolean {
+  return ipInList(allowList, ip);
+}
+
+/** O IP está na lista? (lista nula = sem restrição). Aceita IPv4 escrito como IPv6 (::ffff:1.2.3.4). */
+export function ipInList(allowList: BlockList | null, ip: string | undefined): boolean {
   if (!allowList) return true;
   if (!ip) return false;
   const v4 = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i)?.[1];

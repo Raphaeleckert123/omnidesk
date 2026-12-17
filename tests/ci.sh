@@ -7,7 +7,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 : "${DATABASE_URL:?defina DATABASE_URL (banco descartável: será apagado)}"
 DB="${DATABASE_URL##*/}"; ADMIN_URL="${DATABASE_URL%/*}/postgres"
 export DB_SYNC=false ALLOW_SIGNUP=true FLOW_HTTP_ALLOWED_HOSTS=localhost AI_ALLOWED_PRIVATE_HOSTS=localhost \
-  WHATSAPP_GRAPH_URL=http://localhost:4010 ANTHROPIC_BASE_URL=http://localhost:4010 CAMPAIGN_TICK_MS=500
+  WHATSAPP_GRAPH_URL=http://localhost:4010 ANTHROPIC_BASE_URL=http://localhost:4010 CAMPAIGN_TICK_MS=500 \
+  WEBHOOK_TICK_MS=300 WEBHOOK_RETRY_MS=300,300,300,300,300
 export MEDIA_DIR="${MEDIA_DIR:-$(mktemp -d)}"
 # Logs da API em arquivo e pasta de backups (o teste de backup confere os dois)
 export LOG_DIR="${LOG_DIR:-$(mktemp -d)}" BACKUP_DIR="${BACKUP_DIR:-$(mktemp -d)}"
@@ -49,6 +50,9 @@ node ia-modulo.test.mjs
 # LGPD: relatório do titular, anonimização e prazos de guarda
 fresh
 node lgpd.test.mjs
+# API pública (chaves com permissões) e webhooks de saída
+fresh
+node api-webhooks.test.mjs
 # Painel restrito à rede da empresa / VPN
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
 fresh

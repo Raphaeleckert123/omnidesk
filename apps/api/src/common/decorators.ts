@@ -17,3 +17,7 @@ export const ClientIp = createParamDecorator((_: unknown, ctx: ExecutionContext)
   const req = ctx.switchToHttp().getRequest();
   return req.ip as string;
 });
+
+export const API_SCOPE_KEY = 'apiScope';
+/** Rota da API pública (/api/v1): só aceita chave de API com esta permissão. */
+export const ApiScope = (scope: string) => SetMetadata(API_SCOPE_KEY, scope);

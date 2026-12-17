@@ -53,6 +53,10 @@ import { CustomersService } from './customers/customers.service.js';
 import { CampaignsController } from './campaigns/campaigns.controller.js';
 import { CampaignsService } from './campaigns/campaigns.service.js';
 import { PrivacyController } from './privacy/privacy.controller.js';
+import { IntegrationsController } from './integrations/integrations.controller.js';
+import { PublicApiController } from './integrations/public-api.controller.js';
+import { ApiKeysService } from './integrations/api-keys.service.js';
+import { WebhooksService } from './integrations/webhooks.service.js';
 import { PrivacyService } from './privacy/privacy.service.js';
 
 @Module({
@@ -66,7 +70,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, DashboardController, AuditController, WebchatController, WhatsAppController,
     FlowsController, SettingsController, MediaController, AiController, AiToolsController, VoiceController, IntercomController, BackupsController,
-    CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController,
+    CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController, IntegrationsController, PublicApiController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ClientThrottlerGuard },
@@ -75,7 +79,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     RedisService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, AiService, TranscriptionService, KnowledgeService, BackupsService,
-    AriClient, AcdStore, AsteriskConfigService, VoiceService, InternalCallsService, CustomersService, CampaignsService, PrivacyService,
+    AriClient, AcdStore, AsteriskConfigService, VoiceService, InternalCallsService, CustomersService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],
 })
 export class AppModule {}

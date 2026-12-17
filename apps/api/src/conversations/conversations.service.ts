@@ -431,11 +431,32 @@ export class ConversationsService {
     return view;
   }
 
+  /**
+   * Mensagem enviada por uma integração (API pública): não precisa assumir o atendimento e não conta como
+   * primeira resposta humana. Valem as regras do canal (telefone, janela de 24h do WhatsApp).
+   */
+  async sendFromIntegration(user: AuthUser, id: string, body: string, internal = false) {
+    const conv = await this.findAccessible(user, id);
+    if (conv.status === 'closed' && (!internal || !(await this.isVoice(conv)))) throw new BadRequestException('Atendimento já finalizado');
+    if (!internal) await this.assertChannelOpen(conv);
+    const msg = await this.messaging.save(conv, {
+      senderType: 'agent', senderUserId: null, senderName: user.apiKey?.name ?? user.name, body, internal, meta: { api: true },
+    });
+    await this.messaging.publish(conv, msg);
+    if (!internal) await this.messaging.emitConversation(conv.id);
+    const [view] = await this.messaging.present([(await this.messages.findOneBy({ id: msg.id }))!]);
+    return view;
+  }
+
   /** Só o responsável responde ao cliente; no WhatsApp, texto livre só até 24h após a última mensagem do cliente. */
   private async assertCanReply(user: AuthUser, conv: Conversation, isTemplate = false) {
     if (conv.status === 'closed') throw new BadRequestException('Atendimento já finalizado');
     if (conv.assignedUserId !== user.id) throw new ForbiddenException('Assuma o atendimento antes de responder ao cliente');
     if (isTemplate) return;
+    await this.assertChannelOpen(conv);
+  }
+
+  private async assertChannelOpen(conv: Conversation) {
     const channel = await this.channels.findOneBy({ id: conv.channelId });
     if (channel?.type === 'voice') throw new BadRequestException('Atendimento por telefone: fale pelo telefone do painel. Aqui você pode registrar notas internas.');
     if (channel?.type === 'whatsapp' && (!conv.lastInboundAt || Date.now() - conv.lastInboundAt.getTime() > WHATSAPP_WINDOW_MS)) {
