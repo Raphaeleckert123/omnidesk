@@ -250,6 +250,7 @@ check(!/\.(sh|ts|tsx)$/m.test(logs) && up1.components.every((c) => c.name !== 'a
 
 // falha no envio: tenta de novo, depois marca como falho; corrigir e reenviar funciona
 await put({ destinationSecret: 'errado' });
+await new Promise((r) => setTimeout(r, 1500)); // rótulos são por segundo: garante rótulo diferente
 const r3 = await http('POST', '/api/backups', {}, admin);
 backup(['once']);
 const bad = await until(async () => { const x = (await http('GET', '/api/backups', undefined, admin)).data.runs.find((r) => r.id === r3.data.id); return x?.upload?.status === 'failed' ? x : null; });
@@ -270,6 +271,7 @@ check((await objs()).objects.some((o) => o.key.includes(`/${fixed?.label}/`)), '
 
 // sem criptografia nada vai para a nuvem
 await one(`UPDATE backup_settings SET "ageRecipient" = NULL`);
+await new Promise((r) => setTimeout(r, 1500));
 const r4 = await http('POST', '/api/backups', {}, admin);
 backup(['once'], { BACKUP_AGE_RECIPIENT: '' });
 await new Promise((r) => setTimeout(r, 2500));
