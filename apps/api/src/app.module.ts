@@ -52,6 +52,8 @@ import { ConversationCustomerController, CustomersController, TagsController } f
 import { CustomersService } from './customers/customers.service.js';
 import { CampaignsController } from './campaigns/campaigns.controller.js';
 import { CampaignsService } from './campaigns/campaigns.service.js';
+import { PrivacyController } from './privacy/privacy.controller.js';
+import { PrivacyService } from './privacy/privacy.service.js';
 
 @Module({
   imports: [
@@ -64,7 +66,7 @@ import { CampaignsService } from './campaigns/campaigns.service.js';
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, DashboardController, AuditController, WebchatController, WhatsAppController,
     FlowsController, SettingsController, MediaController, AiController, AiToolsController, VoiceController, IntercomController, BackupsController,
-    CustomersController, TagsController, ConversationCustomerController, CampaignsController,
+    CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ClientThrottlerGuard },
@@ -73,7 +75,7 @@ import { CampaignsService } from './campaigns/campaigns.service.js';
     RedisService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, AiService, TranscriptionService, KnowledgeService, BackupsService,
-    AriClient, AcdStore, AsteriskConfigService, VoiceService, InternalCallsService, CustomersService, CampaignsService,
+    AriClient, AcdStore, AsteriskConfigService, VoiceService, InternalCallsService, CustomersService, CampaignsService, PrivacyService,
   ],
 })
 export class AppModule {}

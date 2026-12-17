@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import {
-  IconBook, IconBuilding, IconChart, IconChevronLeft, IconChevronRight, IconClock, IconDatabase, IconFlow, IconIdCard, IconInbox, IconLogout, IconMegaphone, IconMonitor,
+  IconBook, IconBuilding, IconChart, IconChevronLeft, IconChevronRight, IconClock, IconDatabase, IconFlow, IconIdCard, IconLock, IconInbox, IconLogout, IconMegaphone, IconMonitor,
   IconMoon, IconPhone, IconPlug, IconReply, IconShield, IconSparkles, IconStar, IconSun, IconTarget, IconSwitchboard, IconTag, IconUsers,
 } from '@/components/icons';
 import { PhoneDock, PhoneStatusButton } from '@/components/PhoneWidget';
@@ -41,6 +41,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     { href: '/admin/knowledge', label: 'Base de conhecimento', icon: IconBook, roles: ['admin', 'supervisor'] },
     { href: '/admin/quick-replies', label: 'Respostas rápidas', icon: IconReply, roles: ['admin', 'supervisor'] },
     { href: '/admin/tags', label: 'Etiquetas', icon: IconTag, roles: ['admin', 'supervisor'] },
+    { href: '/admin/privacy', label: 'Privacidade (LGPD)', icon: IconLock, roles: ['admin'] },
     { href: '/admin/audit', label: 'Auditoria', icon: IconShield, roles: ['admin'] },
     { href: '/admin/backups', label: 'Backups', icon: IconDatabase, roles: ['admin'], platform: true },
   ] },
@@ -114,7 +115,7 @@ function Shell({ children }: { children: ReactNode }) {
           )}
         </div>
 
-        <nav className={cx('flex-1 space-y-2.5 overflow-y-auto pb-2', collapsed ? 'px-1.5' : 'px-2')}>
+        <nav className={cx('flex-1 space-y-2.5 overflow-y-auto pb-2 [@media(max-height:820px)]:space-y-1.5', collapsed ? 'px-1.5' : 'px-2')}>
           {NAV.map((group, i) => {
             const items = group.items.filter((it) => (!it.roles || it.roles.includes(user.role)) && (!it.platform || platformAdmin));
             if (!items.length) return null;
@@ -128,7 +129,7 @@ function Shell({ children }: { children: ReactNode }) {
                   const Icon = it.icon;
                   return (
                     <Link key={it.href} href={it.href} title={collapsed ? it.label : undefined}
-                      className={cx('group relative flex items-center gap-2 rounded-md py-[5px] text-[13px] leading-5 transition', collapsed ? 'justify-center px-2' : 'px-2.5',
+                      className={cx('group relative flex items-center gap-2 rounded-md py-[5px] text-[13px] leading-5 transition [@media(max-height:820px)]:py-[3px]', collapsed ? 'justify-center px-2' : 'px-2.5',
                         active ? 'bg-brand-50 font-semibold text-brand-700' : 'font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900')}>
                       {active && <span className="rgb-flow absolute inset-y-1 left-0 w-0.5 rounded-full" />}
                       <Icon size={16} />

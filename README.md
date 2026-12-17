@@ -119,6 +119,15 @@ O documento fica cifrado no banco; a busca usa um índice cego (HMAC) e o atende
 | **Avaliação do atendente** | A IA avalia o atendente humano (não o cliente nem o robô) em **cordialidade, clareza e escrita, empatia, resolução, agilidade e procedimentos** (1 a 5), com nota de 0 a 100, comentários, pontos fortes, o que melhorar e **alertas** (grosseria, promessa indevida, dado sensível). Mede também os tempos de resposta. Usa as **regras da empresa** cadastradas. Automática ao finalizar ou pelo botão do supervisor. Tela **Qualidade**: médias por atendente e por critério, notas baixas e cada avaliação; o atendente vê só as próprias, se a empresa liberar. |
 | **Melhorar escrita** | No campo de resposta, **✨ Melhorar**: corrigir, mais cordial, mais formal, mais curto ou mais claro — sem mudar o sentido nem inventar informação, com **Desfazer**. Segue o copiloto do canal. |
 
+## Privacidade (LGPD)
+
+| Área | Recursos |
+|---|---|
+| **Relatório do titular** | No cadastro do cliente (ou no atendimento, para quem não tem cadastro), **Baixar dados** gera um arquivo com cadastro, contatos dos canais, atendimentos (mensagens, anexos e transcrições, sem as notas internas da equipe), ligações e envios de campanha. |
+| **Anonimização** | **Anonimizar** (com confirmação digitada) apaga mensagens, anexos, gravações, transcrições e análises da IA da pessoa, troca nome e identificadores dos contatos, tira o número de ligações e campanhas e exclui o cadastro de cliente. Ficam só os números para os relatórios. Se o mesmo número voltar a escrever, é tratado como pessoa nova. |
+| **Prazos de guarda** | Em *Configurações → Privacidade (LGPD)*: dias para guardar conversas finalizadas, gravações (clientes e entre ramais) e anexos; opção de anonimizar contatos sem cadastro cujas conversas já foram apagadas. Aplicado de hora em hora (ou na hora, pelo botão), com prévia do que será apagado. |
+| **Rastro** | Relatórios, anonimizações e prazos aplicados ficam na auditoria, sem nomes, documentos ou telefones. |
+
 ## Segurança
 
 - Senhas com **Argon2id**; política de senha forte; tempo de resposta igual para e-mail existente ou não.
@@ -231,6 +240,7 @@ node backup.test.mjs                    # backup completo e restauração (depoi
 node clientes-campanhas.test.mjs        # clientes, etiquetas e campanhas (API com CAMPAIGN_TICK_MS=500; precisa de DATABASE_URL)
 node csat-ia-canal.test.mjs             # pesquisa de satisfação e IA por canal (API como na fase 3; precisa de DATABASE_URL)
 node ia-modulo.test.mjs                 # transcrição, avaliação do atendente e melhoria de escrita (API como na fase 3)
+node lgpd.test.mjs                      # LGPD: relatório do titular, anonimização e prazos de guarda
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
@@ -309,6 +319,8 @@ oferece apenas templates.
 | GET · POST | `/api/conversations/:id/review` · `/api/conversations/:id/ai/review` | Avaliação do atendente: ver e avaliar de novo |
 | POST | `/api/ai/rewrite` | Melhorar escrita (`mode`: corrigir, cordial, formal, curto, claro) |
 | GET | `/api/quality/summary?days=30` · `/api/quality/reviews?agentId=&low=true` | Qualidade: médias e avaliações |
+| GET · POST | `/api/privacy/export?customerId=\|contactId=` · `/api/privacy/anonymize` | LGPD: relatório do titular e anonimização (`confirm: "ANONIMIZAR"`) |
+| GET/PUT · POST | `/api/settings/privacy` · `/api/privacy/retention/run` | LGPD: prazos de guarda e aplicar agora |
 | GET/POST | `/api/public/webchat/...` | Widget (público) |
 | GET/POST | `/api/webhooks/whatsapp/:chave` | Webhook da Meta |
 
@@ -334,7 +346,7 @@ só com o backup. Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 | ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...), transcrição de áudios e ligações, avaliação do atendente e melhoria de escrita |
 | 4. Integrações | Chaves de API por empresa, webhooks de saída, documentação OpenAPI, integrações com CRM/ERP |
 | 5. Voz e gestão | ✅ PABX virtual (URA, filas, telefone no navegador, supervisão, gravação, clicar para ligar, relatórios, gravações em S3, Kamailio). ✅ Pesquisa de satisfação (texto). Falta: rtpengine, pesquisa por teclas na ligação, Telegram/Instagram/Messenger/e-mail |
-| 6. Endurecimento | Ferramentas de LGPD (exportar/anonimizar dados), retenção de dados, testes de carga, pentest externo |
+| 6. Endurecimento | ✅ LGPD (relatório do titular, anonimização, prazos de guarda). Falta: testes de carga, pentest externo |
 
 ## Licença
 

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CustomerForm } from '@/components/customer-form';
+import { PrivacyActions } from '@/components/privacy';
 import { ReviewDetails, scoreColor } from '@/components/review';
 import { TagList, TagPicker, useTags } from '@/components/tags';
 import { Avatar, Badge, Button, cx, ErrorText, Field, Input, Modal, Select, Textarea } from '@/components/ui';
@@ -818,6 +819,7 @@ function ContactPanel({ conv, onSaved }: { conv: ConversationView; onSaved(c: Co
   const [history, setHistory] = useState<ConversationView[]>([]);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
+  const { user } = useAuth();
 
   useEffect(() => { setForm({ name: conv.contact.name, email: conv.contact.email ?? '', phone: conv.contact.phone ?? '' }); }, [conv.contact]);
   useEffect(() => { api.get<ConversationView[]>(`/conversations/${conv.id}/history`).then(setHistory).catch(() => {}); }, [conv.id]);
@@ -876,6 +878,10 @@ function ContactPanel({ conv, onSaved }: { conv: ConversationView; onSaved(c: Co
           ))}
         </ul>
       </div>
+      {user?.role === 'admin' && (
+        <PrivacyActions subject={conv.customer ? { customerId: conv.customer.id } : { contactId: conv.contact.id }}
+          name={conv.customer?.name ?? conv.contact.name} />
+      )}
     </aside>
   );
 }
