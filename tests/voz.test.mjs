@@ -173,7 +173,12 @@ const agent1 = ans1.agentUserId === ana.user.id ? ana : bruno;
 const conv1 = (await http('GET', `/api/conversations/${ans1.conversationId}`, null, A)).data;
 check(conv1.status === 'open' && conv1.assignedUser?.id === agent1.user.id, 'conversa aberta e atribuída ao atendente');
 check((await http('POST', `/api/conversations/${ans1.conversationId}/messages`, { body: 'oi' }, agent1.accessToken)).status === 400, 'não dá para mandar texto numa conversa de telefone');
-if (agent1 === ana) check(anaEvents.some(([e]) => e === 'voice_ring') && anaEvents.some(([e, p]) => e === 'voice_state' && p.status === 'oncall'), 'painel da Ana recebeu o toque e o estado "em chamada"');
+if (agent1 === ana) {
+  // O evento pelo socket pode chegar alguns milissegundos depois da chamada ser marcada como atendida.
+  const got = () => anaEvents.some(([e]) => e === 'voice_ring') && anaEvents.some(([e, p]) => e === 'voice_state' && p.status === 'oncall');
+  await until(async () => got() || null, 'eventos da Ana', 3000, 50);
+  check(got(), 'painel da Ana recebeu o toque e o estado "em chamada"');
+}
 const agentChan = st.channels.find((c) => c.kind === 'a' && c.bridge === br1.id)?.id;
 check((await http('POST', `/api/voice/calls/${ans1.id}/hangup`, {}, (agent1 === ana ? bruno : ana).accessToken)).status === 403, 'outro atendente não desliga a chamada');
 
