@@ -6,6 +6,7 @@ import { isSupervisor, type AuthUser } from '../common/types.js';
 import { AiService } from '../ai/ai.service.js';
 import { isOpen } from '../common/business-hours.js';
 import { Channel, Contact, Conversation, Department, Message, Tenant, User } from '../entities/index.js';
+import { TranscriptionService } from '../ai/transcription.service.js';
 import { ASSISTANT_FLOW_ID, assistantGraph, FlowEngine } from '../flows/flow-engine.service.js';
 import type { FlowGraph } from '../entities/flow.entity.js';
 import { MediaService } from '../media/media.service.js';
@@ -45,6 +46,7 @@ export class ConversationsService {
     private readonly media: MediaService,
     private readonly whatsapp: WhatsAppClient,
     private readonly ai: AiService,
+    private readonly transcription: TranscriptionService,
     private readonly customers: CustomersService,
     private readonly campaigns: CampaignsService,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
@@ -184,6 +186,7 @@ export class ConversationsService {
     });
 
     await this.messaging.publish(conv, inbound);
+    if (inbound.type === 'audio' && inbound.mediaId) void this.transcription.enqueue(inbound.mediaId, 'audio').catch(() => undefined);
     if (channel.type === 'webchat') {
       const [view] = await this.messaging.present([inbound], true);
       this.realtime.toVisitor(contact.id, 'message', toVisitorMessage(inbound, view!.media));
@@ -351,7 +354,9 @@ export class ConversationsService {
     const { media, type } = await this.media.save({
       tenantId: user.tenantId, conversationId: conv.id, buffer: file.buffer, mimeType: file.mimetype, fileName: Buffer.from(file.originalname, 'latin1').toString('utf8'),
     });
-    return this.sendAgentMessage(user, conv, { body: caption.slice(0, 1000), internal, type, mediaId: media.id });
+    const sent = await this.sendAgentMessage(user, conv, { body: caption.slice(0, 1000), internal, type, mediaId: media.id });
+    if (type === 'audio') void this.transcription.enqueue(media.id, 'audio').catch(() => undefined);
+    return sent;
   }
 
   /** Envia um template aprovado do WhatsApp (obrigatório fora da janela de 24h). */

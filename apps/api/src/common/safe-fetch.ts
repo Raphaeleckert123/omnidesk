@@ -96,7 +96,7 @@ export interface SafeResponse { status: number; ok: boolean; body: unknown }
 export async function safeFetch(
   url: string,
   init: {
-    method: string; headers?: Record<string, string>; body?: string; timeoutMs?: number; maxBytes?: number;
+    method: string; headers?: Record<string, string>; body?: string | Buffer; timeoutMs?: number; maxBytes?: number;
     /** Variável de ambiente com os hosts internos liberados para esta chamada (padrão: a dos fluxos). */
     allowEnv?: string;
   },

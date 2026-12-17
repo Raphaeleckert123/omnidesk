@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { TranscriptionService } from '../ai/transcription.service.js';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { In, Repository } from 'typeorm';
@@ -51,6 +52,7 @@ export class InternalCallsService {
     private readonly asteriskConfig: AsteriskConfigService,
     private readonly media: MediaService,
     private readonly realtime: RealtimeService,
+    private readonly transcription: TranscriptionService,
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(InternalCall) private readonly calls: Repository<InternalCall>,
   ) {}
@@ -222,6 +224,7 @@ export class InternalCallsService {
         undefined, MAX_RECORDING_BYTES, 'recording',
       );
       await this.calls.update(call.id, { recordingMediaId: media.id });
+      void this.transcription.enqueue(media.id, 'call').catch(() => undefined);
       await this.ari.quiet(node, 'DELETE', `/recordings/stored/${name}`);
     } catch (err) {
       this.logger.error(`Gravação ${name} não foi salva (continua no Asterisk): ${(err as Error).message}`);

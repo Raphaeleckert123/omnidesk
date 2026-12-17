@@ -33,6 +33,30 @@ export interface AiSettings {
   monthlyTokenLimit: number;
   /** Chave da empresa no provedor de IA, criptografada (AES-256-GCM). Nunca sai da API. */
   apiKeyEnc?: string | null;
+  /** Ao finalizar um atendimento humano: a IA avalia o atendente (cordialidade, clareza, resolução...). */
+  autoReview?: boolean;
+  /** O atendente vê a avaliação dos próprios atendimentos. */
+  reviewVisibleToAgent?: boolean;
+  /** Critérios ou regras da empresa para a avaliação (ex.: "sempre informar o protocolo"). */
+  reviewGuidelines?: string;
+}
+
+/** Transcrição de áudio (API compatível com o Whisper da OpenAI: /audio/transcriptions). */
+export interface TranscriptionSettings {
+  enabled: boolean;
+  /** openai, groq, local (whisper.cpp, faster-whisper, Speaches...) ou custom. */
+  provider: 'openai' | 'groq' | 'local' | 'custom';
+  model: string;
+  baseUrl: string | null;
+  /** Código do idioma (ex.: pt). Vazio = detectar. */
+  language: string;
+  /** Transcrever sozinho os áudios das conversas (mensagens de voz). */
+  autoAudio: boolean;
+  /** Transcrever sozinho as gravações das ligações. */
+  autoCalls: boolean;
+  /** Limite de minutos de áudio por mês (0 = sem limite). */
+  monthlyMinutes: number;
+  apiKeyEnc?: string | null;
 }
 
 export interface CsatSettings {
@@ -50,6 +74,7 @@ export interface TenantSettings {
   businessHours?: BusinessHours;
   csat?: CsatSettings;
   ai?: AiSettings;
+  transcription?: TranscriptionSettings;
 }
 
 /** Empresa (cliente do SaaS). Todos os dados são isolados por tenantId. */

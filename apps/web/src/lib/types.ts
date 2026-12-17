@@ -33,12 +33,24 @@ export interface AiInsights {
   summary?: string; classifiedAt?: string; summarizedAt?: string;
 }
 
+/** Transcrição automática de um áudio (mensagem de voz ou gravação de ligação). */
+export interface MediaTranscript { status: 'pending' | 'done' | 'failed'; text: string | null; error: string | null }
+
+/** Avaliação do atendente feita pela IA (0 a 100; critérios de 1 a 5). */
+export interface ConversationReview {
+  id: string; conversationId: string; agentUserId: string; score: number; scores: Record<string, number>; model: string; createdAt: string;
+  timing: { firstResponse: number | null; avgResponse: number | null; longestWait: number | null } | null;
+  details: { comments?: Record<string, string>; summary?: string; strengths?: string[]; improvements?: string[]; alerts?: string[] };
+  criteria: { key: string; label: string; score: number; comment: string }[];
+  agentName?: string; protocol?: string | null;
+}
+
 export interface Message {
   id: string;
   conversationId: string;
   senderType: 'contact' | 'agent' | 'bot' | 'system';
   type: 'text' | 'image' | 'audio' | 'video' | 'document' | 'template' | 'call';
-  media: { id: string; fileName: string; mimeType: string; size: number; url: string } | null;
+  media: { id: string; fileName: string; mimeType: string; size: number; url: string; transcript?: MediaTranscript } | null;
   meta: { name?: string; language?: string; variables?: string[]; ai?: boolean; action?: string; sources?: string[] } | null;
   senderUserId: string | null;
   senderName: string | null;

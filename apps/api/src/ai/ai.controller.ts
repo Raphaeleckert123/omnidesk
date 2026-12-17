@@ -16,6 +16,7 @@ import { Tenant } from '../entities/index.js';
 import { aiSettingsOf, PROVIDERS, type AiProviderId } from './ai-config.js';
 import { AiService } from './ai.service.js';
 import { KnowledgeService } from './knowledge.service.js';
+import { TranscriptionService } from './transcription.service.js';
 import { AiError } from './providers.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -31,6 +32,9 @@ class AiSettingsDto {
   @IsBoolean() autoSummary: boolean;
   @IsBoolean() maskSensitive: boolean;
   @IsInt() @Min(0) @Max(1_000_000_000_000) monthlyTokenLimit: number;
+  @IsOptional() @IsBoolean() autoReview?: boolean;
+  @IsOptional() @IsBoolean() reviewVisibleToAgent?: boolean;
+  @IsOptional() @IsString() @MaxLength(4000) reviewGuidelines?: string;
   /** Ausente = mantém a chave salva; vazio = remove. */
   @IsOptional() @Transform(trim) @IsString() @MaxLength(500) apiKey?: string;
 }
@@ -58,7 +62,7 @@ class AnalyzeDto {
 }
 
 /** Converte erros da IA em respostas HTTP compreensíveis para o painel. */
-function httpError(err: unknown): never {
+export function httpError(err: unknown): never {
   if (!(err instanceof AiError)) throw err;
   switch (err.code) {
     case 'not_configured': throw new BadRequestException(err.message);
@@ -88,6 +92,7 @@ export class AiController {
     private readonly knowledge: KnowledgeService,
     private readonly conversations: ConversationsService,
     private readonly audit: AuditService,
+    private readonly transcription: TranscriptionService,
     @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
   ) {}
 
@@ -150,7 +155,9 @@ export class AiController {
     const id = channelId && /^[0-9a-f-]{36}$/i.test(channelId) ? channelId : null;
     const { ai } = await this.ai.settingsOf(user.tenantId, id);
     const enabled = ai.enabled && this.ai.configured(ai);
-    return { enabled, copilot: enabled && ai.copilot };
+    const t = await this.transcription.settingsOf(user.tenantId);
+    const transcription = t.enabled && this.transcription.configured(t, !!(await this.transcription.keyOf(user.tenantId, t)));
+    return { enabled, copilot: enabled && ai.copilot, transcription };
   }
 
   // ================= Base de conhecimento =================

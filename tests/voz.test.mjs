@@ -5,6 +5,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { io } from 'socket.io-client';
+import { startMock } from './mock-servers.mjs';
 const require = createRequire(new URL('../apps/api/package.json', import.meta.url));
 const { Client } = require('pg');
 const db = new Client({ connectionString: process.env.DATABASE_URL });
@@ -154,6 +155,16 @@ async function ring(from, exten = '1130000000') {
   return { chan, call };
 }
 
+// IA (Claude simulado) e transcrição (Whisper simulado na porta 4010): a gravação vira texto, resumo e avaliação.
+const aiMock = await startMock(4010);
+await http('PUT', '/api/settings/ai', {
+  enabled: true, provider: 'anthropic', model: 'claude-opus-5-5', assistantName: 'Lia', instructions: '', autoClassify: false, autoSummary: true,
+  maskSensitive: true, monthlyTokenLimit: 0, autoReview: true, apiKey: 'sk-ant-teste',
+}, A);
+await http('PUT', '/api/settings/transcription', {
+  enabled: true, provider: 'local', model: 'whisper-large-v3', baseUrl: 'http://localhost:4010/openai/v1', language: 'pt', autoAudio: true, autoCalls: true, monthlyMinutes: 0,
+}, A);
+
 // ---------------- 1. URA → fila do Suporte → atendente → gravação ----------------
 const c1 = await ring('5511988887777');
 check(!!c1.call, 'chamada recebida virou registro de chamada');
@@ -199,6 +210,12 @@ check(st.stored.length === 0, 'gravação apagada do Asterisk depois de copiada'
 const m1 = await msgs(ans1.conversationId);
 check(m1.some((m) => m.type === 'call' && /Chamada recebida/.test(m.body)) && m1.some((m) => m.type === 'call' && /Chamada encerrada/.test(m.body)), 'linha do tempo da conversa com início e fim da chamada');
 check(m1.some((m) => m.type === 'audio' && m.internal && m.mediaId), 'gravação anexada como nota interna');
+const recTr = await until(async () => (await msgs(ans1.conversationId)).find((m) => m.type === 'audio' && m.media?.transcript?.status === 'done') ?? null, 'transcrição da gravação', 8000, 200);
+check(!!recTr && /Áudio de teste com \d+ bytes/.test(recTr.media.transcript.text), 'gravação da ligação transcrita automaticamente');
+const recSum = await until(async () => (await http('GET', `/api/conversations/${ans1.conversationId}`, null, A)).data?.aiInsights?.summary ?? null, 'resumo da ligação', 8000, 400);
+check(!!recSum, 'ligação resumida pela IA a partir da transcrição');
+const recRev = await until(async () => (await db.query('SELECT score FROM conversation_reviews WHERE "conversationId" = $1', [ans1.conversationId])).rows[0] ?? null, 'avaliação da ligação', 8000, 200);
+check(!!recRev, 'atendente avaliado pela IA a partir da ligação transcrita');
 const S3 = process.env.MEDIA_S3_ENDPOINT;
 if (S3) {
   const rec1 = (await db.query('SELECT "storageKey" FROM media WHERE id = $1', [end1.recordingMediaId])).rows[0];
@@ -521,4 +538,5 @@ anaSock.close();
 supSock.close();
 await db.end();
 console.log(fails ? `\n${fails} FALHA(S)` : '\nPABX: todos os testes passaram.');
+aiMock.close();
 process.exit(fails ? 1 : 0);

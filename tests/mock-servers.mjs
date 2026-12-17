@@ -31,6 +31,23 @@ export function aiBrain(system, prompt) {
       ? { reply: `Olá! ${firstSentence(arts[0].content)}`, sources: [arts[0].title], note: '' }
       : { reply: 'Olá! Vou verificar e já te retorno.', sources: [], note: 'Não há artigo sobre isso na base; confirme a informação.' };
   }
+  if (system.includes('analista de qualidade')) {
+    const rude = /idiota|problema seu/i.test(prompt);
+    const n = rude ? 1 : 4;
+    const keys = ['cordialidade', 'clareza', 'empatia', 'resolucao', 'agilidade', 'procedimentos'];
+    return {
+      scores: Object.fromEntries(keys.map((k) => [k, k === 'clareza' ? 5 : n])),
+      comments: Object.fromEntries(keys.map((k) => [k, rude ? 'Tratou o cliente com grosseria.' : 'Adequado.'])),
+      summary: rude ? 'Atendente foi grosseiro com o cliente.' : 'Atendimento cordial e resolvido.',
+      strengths: ['Respondeu rápido'], improvements: rude ? ['Evitar linguagem ofensiva'] : ['Confirmar o protocolo'],
+      alerts: rude ? ['Linguagem inadequada com o cliente'] : [],
+    };
+  }
+  if (system.includes('Reescreva o rascunho')) {
+    const draft = prompt.split('<rascunho>\n')[1]?.split('\n</rascunho>')[0] ?? '';
+    const fixed = draft.replace(/\bvc\b/g, 'você').replace(/\bq\b/g, 'que').replace(/^./, (c) => c.toUpperCase());
+    return { text: system.includes('mais formal') ? `Prezado(a), ${fixed}` : fixed };
+  }
   const text = prompt.toLowerCase();
   const negative = /absurdo|péssimo|pessimo|raiva|reclama/.test(text);
   const insights = {
@@ -41,6 +58,7 @@ export function aiBrain(system, prompt) {
   return insights;
 }
 export const aiCalls = [];
+export const transcribeCalls = [];
 
 const json = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
 
@@ -81,6 +99,15 @@ export function startMock(port = 4010) {
       return json(res, 200, { id: `chatcmpl-${++n}`, object: 'chat.completion', model: b.model, choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { prompt_tokens: 200, completion_tokens: 40, total_tokens: 240 } });
     }
 
+    // Transcrição de áudio simulada (formato /audio/transcriptions do Whisper)
+    if (req.method === 'POST' && url.pathname === '/openai/v1/audio/transcriptions') {
+      const raw = body.toString('latin1');
+      transcribeCalls.push({ auth, model: /name="model"\r\n\r\n([^\r]*)/.exec(raw)?.[1], language: /name="language"\r\n\r\n([^\r]*)/.exec(raw)?.[1], size: body.length });
+      if (auth !== 'Bearer sk-openai-teste' && auth !== undefined) return json(res, 401, { error: { message: 'Incorrect API key' } });
+      const fala = /FALA:([^\x00\r\n]*)/.exec(raw)?.[1];
+      return json(res, 200, { text: fala ? fala.trim() : `Áudio de teste com ${body.length} bytes.` });
+    }
+
     // API externa de boletos (bloco HTTP do fluxo)
     if (url.pathname === '/api/boleto') {
       const cpf = url.searchParams.get('cpf');
@@ -103,8 +130,12 @@ export function startMock(port = 4010) {
         { name: 'promo_reprovada', language: 'pt_BR', status: 'REJECTED', category: 'MARKETING', components: [{ type: 'BODY', text: 'x' }] },
       ] });
     }
+    // Mídia "audio-<texto>": nota de voz (OGG) cujo conteúdo diz o que o transcritor falso deve devolver.
+    const voice = (id) => Buffer.concat([Buffer.from('OggS\x00\x02', 'latin1'), Buffer.alloc(200), Buffer.from(`FALA:${decodeURIComponent(id.slice(6)).replace(/-/g, ' ')}\n`)]);
+    if (req.method === 'GET' && url.pathname.startsWith('/download/audio-')) { res.writeHead(200, { 'Content-Type': 'audio/ogg' }); return res.end(voice(url.pathname.slice(10))); }
     if (req.method === 'GET' && url.pathname.startsWith('/download/')) { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(PNG); }
     if (req.method === 'GET' && (m = url.pathname.match(/^\/v[\d.]+\/([^/]+)$/))) {
+      if (m[1].startsWith('audio-')) return json(res, 200, { url: `http://localhost:${port}/download/${m[1]}`, mime_type: 'audio/ogg; codecs=opus', file_size: voice(m[1]).length });
       return json(res, 200, { url: `http://localhost:${port}/download/${m[1]}`, mime_type: 'image/png', file_size: PNG.length });
     }
     json(res, 404, { error: { message: 'rota simulada inexistente' } });

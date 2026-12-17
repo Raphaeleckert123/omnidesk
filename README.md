@@ -110,6 +110,15 @@ O documento fica cifrado no banco; a busca usa um índice cego (HMAC) e o atende
 | **Pesquisa de satisfação (CSAT)** | Ao finalizar um atendimento humano no WhatsApp ou no webchat, o cliente recebe uma pergunta e responde com uma nota de 1 a 5 ("4", "nota 4", "4/5", "5 - ótimo" ou estrelas ⭐). Nota até 3 pede um comentário. Prazo para responder configurável (padrão 24 h); depois dele, ou se o cliente escrever outra coisa, a mensagem abre um atendimento novo. A nota aparece no atendimento, no histórico e no **Painel** (média, % de satisfeitos, distribuição, por atendente e por canal). Comentários cifrados no banco. |
 | **URA e assistente de IA por canal** | Cada canal escolhe o seu atendimento automático: menu de setores, um fluxo do editor (chatbot/URA) ou **"Assistente de IA atende primeiro"** (sem precisar montar fluxo: a IA responde pela base de conhecimento e passa para um humano quando precisa, no setor padrão ou pelo menu de setores). Na seção **Assistente de IA neste canal**: igual ao da empresa, desligado no canal ou personalizado (nome, orientações próprias somadas às da empresa, modelo, limite de respostas, copiloto, classificação e resumo), com botão para testar. O canal de voz tem URA por teclas e a mesma seção (resumo e classificação das ligações). |
 
+## Módulo de IA: transcrição, resumo, avaliação e escrita
+
+| Área | Recursos |
+|---|---|
+| **Transcrição de áudio e ligações** | Mensagens de voz dos clientes (e áudios enviados) e gravações de ligações (clientes e entre ramais) viram texto, mostrado embaixo do áudio. Serviço próprio, separado do modelo de texto: **OpenAI (Whisper)**, **Groq**, **servidor local** (whisper.cpp, faster-whisper, Speaches — o áudio não sai da rede) ou outra API compatível com `/audio/transcriptions`. Automático ou pelo botão **Transcrever**; limite de minutos por mês; arquivos WAV longos divididos em partes. Texto cifrado no banco; o visitante do webchat nunca recebe a transcrição. |
+| **Resumo dos atendimentos** | Ao finalizar (e depois de transcrever uma ligação gravada) a IA resume o atendimento; as transcrições entram no resumo, no copiloto e na classificação. |
+| **Avaliação do atendente** | A IA avalia o atendente humano (não o cliente nem o robô) em **cordialidade, clareza e escrita, empatia, resolução, agilidade e procedimentos** (1 a 5), com nota de 0 a 100, comentários, pontos fortes, o que melhorar e **alertas** (grosseria, promessa indevida, dado sensível). Mede também os tempos de resposta. Usa as **regras da empresa** cadastradas. Automática ao finalizar ou pelo botão do supervisor. Tela **Qualidade**: médias por atendente e por critério, notas baixas e cada avaliação; o atendente vê só as próprias, se a empresa liberar. |
+| **Melhorar escrita** | No campo de resposta, **✨ Melhorar**: corrigir, mais cordial, mais formal, mais curto ou mais claro — sem mudar o sentido nem inventar informação, com **Desfazer**. Segue o copiloto do canal. |
+
 ## Segurança
 
 - Senhas com **Argon2id**; política de senha forte; tempo de resposta igual para e-mail existente ou não.
@@ -221,6 +230,7 @@ node cripto.test.mjs                    # criptografia em repouso (depois da Fas
 node backup.test.mjs                    # backup completo e restauração (depois do cripto; precisa do age, LOG_DIR e BACKUP_DIR)
 node clientes-campanhas.test.mjs        # clientes, etiquetas e campanhas (API com CAMPAIGN_TICK_MS=500; precisa de DATABASE_URL)
 node csat-ia-canal.test.mjs             # pesquisa de satisfação e IA por canal (API como na fase 3; precisa de DATABASE_URL)
+node ia-modulo.test.mjs                 # transcrição, avaliação do atendente e melhoria de escrita (API como na fase 3)
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
@@ -294,6 +304,11 @@ oferece apenas templates.
 | GET/PUT · POST | `/api/settings/ai`, `/api/ai/providers`, `/api/ai/status` · `/api/ai/test` | Configuração e teste da IA |
 | GET/POST/PATCH/DELETE · POST | `/api/knowledge` · `/api/knowledge/search` | Base de conhecimento |
 | POST | `/api/conversations/:id/ai/suggest` · `/api/conversations/:id/ai/analyze` | Copiloto: sugestão, classificação e resumo |
+| GET/PUT · GET | `/api/settings/transcription` · `/api/ai/transcription/providers` | Transcrição de áudio: configuração e serviços |
+| POST | `/api/conversations/:id/media/:mediaId/transcribe` | Transcrever um áudio (fila; o resultado chega pelo evento `message_update`) |
+| GET · POST | `/api/conversations/:id/review` · `/api/conversations/:id/ai/review` | Avaliação do atendente: ver e avaliar de novo |
+| POST | `/api/ai/rewrite` | Melhorar escrita (`mode`: corrigir, cordial, formal, curto, claro) |
+| GET | `/api/quality/summary?days=30` · `/api/quality/reviews?agentId=&low=true` | Qualidade: médias e avaliações |
 | GET/POST | `/api/public/webchat/...` | Widget (público) |
 | GET/POST | `/api/webhooks/whatsapp/:chave` | Webhook da Meta |
 
@@ -316,7 +331,7 @@ só com o backup. Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 | Fase | Entrega |
 |---|---|
 | ~~2. Automação~~ | ✅ Concluída: editor de fluxos, horário de atendimento, mídias, templates e conversa ativa |
-| ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...) |
+| ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...), transcrição de áudios e ligações, avaliação do atendente e melhoria de escrita |
 | 4. Integrações | Chaves de API por empresa, webhooks de saída, documentação OpenAPI, integrações com CRM/ERP |
 | 5. Voz e gestão | ✅ PABX virtual (URA, filas, telefone no navegador, supervisão, gravação, clicar para ligar, relatórios, gravações em S3, Kamailio). ✅ Pesquisa de satisfação (texto). Falta: rtpengine, pesquisa por teclas na ligação, Telegram/Instagram/Messenger/e-mail |
 | 6. Endurecimento | Ferramentas de LGPD (exportar/anonimizar dados), retenção de dados, testes de carga, pentest externo |
