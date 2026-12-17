@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { TagList, TagPicker, useTags } from '@/components/tags';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select } from '@/components/ui';
 import { CustomerForm, formatPhone } from '@/components/customer-form';
+import { PrivacyActions } from '@/components/privacy';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import type { Customer } from '@/lib/types';
@@ -105,6 +106,7 @@ export default function CustomersPage() {
               </ul>
             ) : <p className="text-sm text-slate-500">Nenhum ainda: o vínculo acontece quando o cliente entra em contato e é reconhecido.</p>}
           </div>
+          {user?.role === 'admin' && <PrivacyActions subject={{ customerId: detail.id }} name={detail.name} onDone={() => { setDetail(null); void load(); }} />}
         </Modal>
       )}
       {importing && <ImportModal onClose={() => setImporting(false)} onDone={() => void load()} />}

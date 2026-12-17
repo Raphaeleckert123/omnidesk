@@ -70,7 +70,20 @@ export interface CsatSettings {
   validHours: number;
 }
 
+/**
+ * Prazos de guarda (LGPD). 0 = guardar sem prazo. Conversas: mensagens, anexos e análises dos atendimentos
+ * finalizados há mais de N dias são apagados (ficam protocolo, datas e notas para os relatórios).
+ */
+export interface PrivacySettings {
+  conversationDays: number;
+  recordingDays: number;
+  mediaDays: number;
+  /** Anonimiza contatos sem cadastro de cliente cujos atendimentos já foram todos apagados. */
+  anonymizeContacts: boolean;
+}
+
 export interface TenantSettings {
+  privacy?: PrivacySettings;
   businessHours?: BusinessHours;
   csat?: CsatSettings;
   ai?: AiSettings;

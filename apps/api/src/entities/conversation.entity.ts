@@ -57,6 +57,8 @@ export class Conversation {
   @Column({ type: 'varchar', length: 10, nullable: true }) csatStep: 'score' | 'comment' | null;
   @Column({ type: 'timestamptz', nullable: true }) csatAskedAt: Date | null;
   @Column({ type: 'timestamptz', nullable: true }) csatAnsweredAt: Date | null;
+  /** Conteúdo apagado (LGPD: anonimização ou prazo de guarda); a conversa fica só com os números para relatórios. */
+  @Column({ type: 'timestamptz', nullable: true }) purgedAt: Date | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updatedAt: Date;
 }
