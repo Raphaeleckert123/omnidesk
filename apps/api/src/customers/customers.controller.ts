@@ -14,7 +14,7 @@ import { CustomersService } from './customers.service.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
-class CustomerDto {
+export class CustomerDto {
   @IsOptional() @Transform(trim) @IsString() @MinLength(1) @MaxLength(120) name?: string;
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(30) document?: string | null;
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(30) phone?: string | null;

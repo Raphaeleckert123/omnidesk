@@ -128,6 +128,18 @@ O documento fica cifrado no banco; a busca usa um índice cego (HMAC) e o atende
 | **Prazos de guarda** | Em *Configurações → Privacidade (LGPD)*: dias para guardar conversas finalizadas, gravações (clientes e entre ramais) e anexos; opção de anonimizar contatos sem cadastro cujas conversas já foram apagadas. Aplicado de hora em hora (ou na hora, pelo botão), com prévia do que será apagado. |
 | **Rastro** | Relatórios, anonimizações e prazos aplicados ficam na auditoria, sem nomes, documentos ou telefones. |
 
+## API pública e webhooks
+
+Em *Configurações → Integrações (API)* (só administrador):
+
+| Área | Recursos |
+|---|---|
+| **Chaves de API** | Uma chave por sistema (`odk_...`, mostrada uma única vez, guardada só como hash). Permissões por chave: `conversations:read`, `conversations:write`, `customers:read`, `customers:write`. Opcionalmente, só aceita chamadas de alguns IPs ou faixas. Pode ser revogada na hora; o último uso aparece na lista. |
+| **Endpoints** | `/api/v1`: atendimentos (listar com filtros, ver, mensagens sem as notas internas, responder, transferir, finalizar), clientes (listar, ver, cadastrar, alterar), setores e atendentes. Chave em `Authorization: Bearer odk_...` ou `X-Api-Key`. A API segue a mesma regra de rede do painel (`PANEL_ALLOWED_NETWORKS`). |
+| **Webhooks** | POST JSON a cada evento escolhido: `conversation.created`, `.queued`, `.assigned`, `.closed`, `.rated`, `message.received`, `message.sent`. Assinatura `X-OmniDesk-Signature: t=<unix>,v1=<HMAC-SHA256 hex de "t.corpo">`, mais `X-OmniDesk-Event` e `X-OmniDesk-Delivery` (para ignorar repetidas). Endereço https (http só para hosts em `FLOW_HTTP_ALLOWED_HOSTS`). |
+| **Entregas** | Fila no banco, conteúdo cifrado. Sem resposta 2xx em 10 s, tenta de novo após 10 s, 1 min, 5 min, 30 min e 2 h. Após 50 falhas seguidas o webhook é desligado. Botões para testar, ver as entregas com o conteúdo, reenviar e trocar o segredo. |
+| **Documentação** | OpenAPI 3.1 em `/api/v1/openapi.json` (importe no Postman, Insomnia ou Swagger Editor). |
+
 ## Segurança
 
 - Senhas com **Argon2id**; política de senha forte; tempo de resposta igual para e-mail existente ou não.
@@ -241,6 +253,7 @@ node clientes-campanhas.test.mjs        # clientes, etiquetas e campanhas (API c
 node csat-ia-canal.test.mjs             # pesquisa de satisfação e IA por canal (API como na fase 3; precisa de DATABASE_URL)
 node ia-modulo.test.mjs                 # transcrição, avaliação do atendente e melhoria de escrita (API como na fase 3)
 node lgpd.test.mjs                      # LGPD: relatório do titular, anonimização e prazos de guarda
+node api-webhooks.test.mjs              # API pública, chaves, permissões e webhooks (assinatura, novas tentativas)
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
@@ -321,6 +334,9 @@ oferece apenas templates.
 | GET | `/api/quality/summary?days=30` · `/api/quality/reviews?agentId=&low=true` | Qualidade: médias e avaliações |
 | GET · POST | `/api/privacy/export?customerId=\|contactId=` · `/api/privacy/anonymize` | LGPD: relatório do titular e anonimização (`confirm: "ANONIMIZAR"`) |
 | GET/PUT · POST | `/api/settings/privacy` · `/api/privacy/retention/run` | LGPD: prazos de guarda e aplicar agora |
+| GET/POST/DELETE | `/api/integrations/api-keys` · `/api/integrations/webhooks` (+ `/:id/test`, `/:id/deliveries`, `/:id/secret`) | Chaves de API e webhooks (admin) |
+| GET | `/api/v1/openapi.json` | Especificação da API pública |
+| GET/POST | `/api/v1/conversations` · `/api/v1/customers` · `/api/v1/departments` · `/api/v1/agents` | API pública (chave `odk_...`) |
 | GET/POST | `/api/public/webchat/...` | Widget (público) |
 | GET/POST | `/api/webhooks/whatsapp/:chave` | Webhook da Meta |
 
@@ -344,7 +360,7 @@ só com o backup. Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 |---|---|
 | ~~2. Automação~~ | ✅ Concluída: editor de fluxos, horário de atendimento, mídias, templates e conversa ativa |
 | ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...), transcrição de áudios e ligações, avaliação do atendente e melhoria de escrita |
-| 4. Integrações | Chaves de API por empresa, webhooks de saída, documentação OpenAPI, integrações com CRM/ERP |
+| 4. Integrações | ✅ Chaves de API com permissões, API pública, webhooks de saída assinados, documentação OpenAPI. Falta: conectores prontos para CRM/ERP |
 | 5. Voz e gestão | ✅ PABX virtual (URA, filas, telefone no navegador, supervisão, gravação, clicar para ligar, relatórios, gravações em S3, Kamailio). ✅ Pesquisa de satisfação (texto). Falta: rtpengine, pesquisa por teclas na ligação, Telegram/Instagram/Messenger/e-mail |
 | 6. Endurecimento | ✅ LGPD (relatório do titular, anonimização, prazos de guarda). Falta: testes de carga, pentest externo |
 

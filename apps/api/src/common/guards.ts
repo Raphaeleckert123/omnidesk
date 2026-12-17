@@ -6,7 +6,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { config } from '../config.js';
 import { User } from '../entities/index.js';
-import { IS_PUBLIC, ROLES_KEY } from './decorators.js';
+import { API_SCOPE_KEY, IS_PUBLIC, ROLES_KEY } from './decorators.js';
+import { ApiKeysService, looksLikeApiKey } from '../integrations/api-keys.service.js';
 import { RedisService } from './redis.service.js';
 import type { AuthUser, Role } from './types.js';
 
@@ -58,7 +59,7 @@ export class TokenVerifier {
 /** Guard global: exige access token válido, exceto em rotas @Public(). */
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  constructor(private readonly reflector: Reflector, private readonly tokens: TokenVerifier) {}
+  constructor(private readonly reflector: Reflector, private readonly tokens: TokenVerifier, private readonly apiKeys: ApiKeysService) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()]);
@@ -66,6 +67,20 @@ export class JwtAuthGuard implements CanActivate {
 
     const req = ctx.switchToHttp().getRequest();
     const header: string | undefined = req.headers.authorization;
+    const bearer = header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined;
+    const xKey = typeof req.headers['x-api-key'] === 'string' ? (req.headers['x-api-key'] as string).trim() : undefined;
+    const key = looksLikeApiKey(bearer) ? bearer : xKey;
+    const scope = this.reflector.getAllAndOverride<string>(API_SCOPE_KEY, [ctx.getHandler(), ctx.getClass()]);
+    if (scope) {
+      // API pública: só chave de API (nunca o login de um usuário do painel).
+      if (!looksLikeApiKey(key)) throw new UnauthorizedException('Envie a chave de API (Authorization: Bearer odk_... ou X-Api-Key)');
+      const user = await this.apiKeys.verify(key, req.ip);
+      if (!user) throw new UnauthorizedException('Chave de API inválida, revogada ou fora dos IPs permitidos');
+      if (!user.apiKey!.scopes.includes(scope)) throw new ForbiddenException(`A chave não tem a permissão ${scope}`);
+      req.user = user;
+      return true;
+    }
+    if (key) throw new UnauthorizedException('Chave de API só vale na API pública (/api/v1)');
     if (!header?.startsWith('Bearer ')) throw new UnauthorizedException();
     try {
       req.user = await this.tokens.verify(header.slice(7));

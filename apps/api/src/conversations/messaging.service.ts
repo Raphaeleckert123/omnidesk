@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { Conversation, Message } from '../entities/index.js';
 import type { MessageType, SenderType } from '../entities/message.entity.js';
 import { MediaService, type MediaView } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
+import { WebhooksService } from '../integrations/webhooks.service.js';
 import { ChannelDispatcher } from './channel-dispatcher.service.js';
 import { toView, withViewJoins, type ConversationView } from './conversation-view.js';
 
@@ -29,10 +30,12 @@ const PREVIEW: Record<MessageType, string> = {
 /** Grava mensagens, atualiza a conversa e notifica painel e cliente. */
 @Injectable()
 export class MessagingService {
+  private readonly logger = new Logger('Mensagens');
   constructor(
     private readonly realtime: RealtimeService,
     private readonly dispatcher: ChannelDispatcher,
     private readonly mediaService: MediaService,
+    private readonly webhooks: WebhooksService,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
   ) {}
@@ -78,6 +81,9 @@ export class MessagingService {
     const fresh = (await this.messages.findOneBy({ id: msg.id })) ?? msg;
     const [view] = await this.present([fresh]);
     this.realtime.toAgents(this.roomsFor(conv, extraUserIds), 'message', { conversationId: conv.id, message: view });
+    // Webhooks de saída (link do anexo completo, para o sistema externo baixar).
+    void this.webhooks.onMessage(conv.tenantId, fresh, async () => (await this.present([fresh], true))[0])
+      .catch((err) => this.logger.error(`Webhook de mensagem: ${(err as Error).message}`));
   }
 
   /** Mensagem já enviada mudou (ex.: transcrição do áudio pronta): atualiza no painel. */
@@ -103,6 +109,7 @@ export class MessagingService {
     if (!conv) return;
     const view = await this.view(conversationId);
     const privateRooms = this.roomsFor(conv, extraUserIds);
+    if (view) void this.webhooks.onConversation(view, conv.tenantId).catch((err) => this.logger.error(`Webhook de atendimento: ${(err as Error).message}`));
     this.realtime.toAgents(privateRooms, 'conversation', view);
     if (this.inQueue(conv)) return;
     // Colegas do setor só precisam saber que a conversa saiu da fila, sem ver o conteúdo.

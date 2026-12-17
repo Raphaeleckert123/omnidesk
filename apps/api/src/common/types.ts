@@ -9,6 +9,8 @@ export interface AuthUser {
   /** Sessão (família de refresh tokens) a que o token de acesso pertence. */
   sid?: string;
   name: string;
+  /** Acesso por chave da API pública (integração), em vez de um usuário logado. */
+  apiKey?: { id: string; name: string; scopes: string[] };
 }
 
 /** Visitante do webchat extraído do token do widget. */
