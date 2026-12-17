@@ -400,7 +400,10 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
 
   const isWhatsApp = conv.channel.type === 'whatsapp';
   const isVoice = conv.channel.type === 'voice';
-  const windowOpen = !isWhatsApp || (!!conv.lastInboundAt && Date.now() - new Date(conv.lastInboundAt).getTime() < WHATSAPP_WINDOW_MS);
+  const isMetaDm = conv.channel.type === 'instagram' || conv.channel.type === 'messenger';
+  const sinceInbound = conv.lastInboundAt ? Date.now() - new Date(conv.lastInboundAt).getTime() : Infinity;
+  // WhatsApp: 24h (depois só template). Instagram/Messenger: até 7 dias (marcação de atendimento humano).
+  const windowOpen = isWhatsApp ? sinceInbound < WHATSAPP_WINDOW_MS : isMetaDm ? sinceInbound < 7 * 24 * 3600_000 : true;
   // Telefone: com o cliente se fala na ligação; aqui ficam só as notas internas (também depois de encerrada).
   const canSendToClient = canReply && windowOpen && !isVoice;
 
@@ -487,6 +490,11 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
         <div className="mb-2 flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <span>A janela de 24h do WhatsApp está fechada. Para falar com o cliente, envie um template aprovado.</span>
           <Button className="shrink-0 py-1" onClick={() => setTemplateOpen(true)}>Enviar template</Button>
+        </div>
+      )}
+      {isMetaDm && canReply && !windowOpen && (
+        <div className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          A Meta só permite responder no {CHANNEL_LABEL[conv.channel.type]} até 7 dias depois da última mensagem do cliente. Aguarde ele escrever de novo.
         </div>
       )}
       {suggestions.length > 0 && (

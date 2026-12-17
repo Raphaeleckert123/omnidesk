@@ -7,10 +7,10 @@ import { CustomerForm, formatPhone } from '@/components/customer-form';
 import { PrivacyActions } from '@/components/privacy';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import type { Customer } from '@/lib/types';
+import { CHANNEL_LABEL as BASE_CHANNEL_LABEL, type Customer } from '@/lib/types';
 
 const PAGE = 50;
-const CHANNEL_LABEL: Record<string, string> = { whatsapp: 'WhatsApp', webchat: 'Chat do site', voice: 'Telefone', email: 'E-mail' };
+const CHANNEL_LABEL: Record<string, string> = { ...BASE_CHANNEL_LABEL, webchat: 'Chat do site' };
 
 
 export default function CustomersPage() {

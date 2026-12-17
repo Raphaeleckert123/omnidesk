@@ -5,6 +5,10 @@ import { Channel, Contact, Conversation, Media, Message } from '../entities/inde
 import { MediaService, type MediaView } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { WhatsAppClient } from '../whatsapp/whatsapp.client.js';
+import { TelegramClient } from '../channels/telegram.client.js';
+import { MetaMessagingClient } from '../channels/meta-messaging.client.js';
+import { EmailService } from '../channels/email.service.js';
+import { protocolOf } from './conversation-view.js';
 
 /** Mensagem no formato que o cliente final vê (sem dados internos). */
 export function toVisitorMessage(m: Message, media?: MediaView | null) {
@@ -23,6 +27,9 @@ export class ChannelDispatcher {
   constructor(
     private readonly realtime: RealtimeService,
     private readonly whatsapp: WhatsAppClient,
+    private readonly telegram: TelegramClient,
+    private readonly meta: MetaMessagingClient,
+    private readonly email: EmailService,
     private readonly mediaService: MediaService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
@@ -49,14 +56,17 @@ export class ChannelDispatcher {
         message.deliveryStatus = 'sent';
         return;
       }
-      case 'whatsapp': {
+      case 'whatsapp': case 'telegram': case 'messenger': case 'instagram': case 'email': {
         const contact = await this.contacts.findOneByOrFail({ id: conversation.contactId });
         try {
-          const externalId = await this.sendWhatsApp(channel.id, contact.externalId, message);
+          const externalId = channel.type === 'whatsapp' ? await this.sendWhatsApp(channel.id, contact.externalId, message)
+            : channel.type === 'telegram' ? await this.sendTelegram(channel.id, contact.externalId, message)
+            : channel.type === 'email' ? await this.sendEmail(conversation, contact, message)
+            : await this.sendMeta(channel.id, contact.externalId, message, conversation.lastInboundAt);
           await this.messages.update(message.id, { externalId, deliveryStatus: 'sent' });
           message.deliveryStatus = 'sent';
         } catch (err) {
-          this.logger.warn(`Falha ao enviar WhatsApp (mensagem ${message.id}): ${(err as Error).message}`);
+          this.logger.warn(`Falha ao enviar pelo canal ${channel.type} (mensagem ${message.id}): ${(err as Error).message}`);
           await this.messages.update(message.id, { deliveryStatus: 'failed' });
           message.deliveryStatus = 'failed';
           this.realtime.toAgents([rooms.supervisors(conversation.tenantId), ...(conversation.assignedUserId ? [rooms.user(conversation.assignedUserId)] : [])], 'message_status', {
@@ -87,6 +97,42 @@ export class ChannelDispatcher {
       return this.whatsapp.sendMedia(channelId, to, m.type as 'image' | 'audio' | 'video' | 'document', { buffer, mimeType: media.mimeType, fileName: media.fileName }, caption);
     }
     return this.whatsapp.sendText(channelId, to, this.withSender(m, m.body));
+  }
+
+  private async file(m: Message) {
+    if (!m.mediaId || m.type === 'text') return null;
+    const media = await this.media.findOneByOrFail({ id: m.mediaId });
+    return { media, buffer: await this.mediaService.read(media) };
+  }
+
+  private async sendTelegram(channelId: string, chatId: string, m: Message): Promise<string> {
+    const f = await this.file(m);
+    const label = m.senderType === 'agent' && m.senderName ? `${m.senderName}:\n` : '';
+    if (f) {
+      return this.telegram.sendFile(channelId, chatId, m.type as 'image' | 'audio' | 'video' | 'document',
+        { buffer: f.buffer, mimeType: f.media.mimeType, fileName: f.media.fileName }, m.body ? `${label}${m.body}` : label.trim().replace(/:$/, '') || undefined);
+    }
+    return this.telegram.sendText(channelId, chatId, `${label}${m.body}`);
+  }
+
+  private async sendMeta(channelId: string, to: string, m: Message, lastInboundAt: Date | null): Promise<string> {
+    const label = m.senderType === 'agent' && m.senderName ? `${m.senderName}: ` : '';
+    if (m.mediaId && m.type !== 'text') {
+      // A Meta busca o arquivo pelo link assinado (válido por pouco tempo).
+      if (m.body) await this.meta.sendText(channelId, to, `${label}${m.body}`, lastInboundAt);
+      const url = this.mediaService.signedUrl(m.mediaId, true);
+      return this.meta.sendAttachment(channelId, to, m.type as 'image' | 'audio' | 'video' | 'document', url, lastInboundAt);
+    }
+    return this.meta.sendText(channelId, to, `${label}${m.body}`, lastInboundAt);
+  }
+
+  private async sendEmail(conv: Conversation, contact: Contact, m: Message): Promise<string> {
+    const to = contact.email ?? contact.externalId;
+    const f = await this.file(m);
+    return this.email.send(conv, to, {
+      body: m.body || (f ? 'Segue o arquivo em anexo.' : ''), senderName: m.senderType === 'agent' ? m.senderName : null,
+      attachment: f ? { buffer: f.buffer, mimeType: f.media.mimeType, fileName: f.media.fileName } : null,
+    }, protocolOf(conv));
   }
 
   private withSender(m: Message, text: string) {

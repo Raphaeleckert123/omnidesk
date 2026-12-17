@@ -18,6 +18,7 @@ WhatsApp Cloud API, editor visual de fluxos (chatbot/URA), mídias e painel em t
 | **Status do atendente** | Disponível / em pausa. Só quem está disponível recebe conversas automaticamente. |
 | **Webchat** | Widget para qualquer site, com uma linha de código. Cor e nome configuráveis. Reconecta sozinho e recupera o histórico. |
 | **WhatsApp (Cloud API oficial)** | Webhook com verificação da Meta e validação da assinatura HMAC; recebimento de texto, botões e respostas de listas; envio de texto; status de entrega (enviado/entregue/lido/falhou); eventos duplicados ignorados. |
+| **Telegram, Instagram, Messenger e e-mail** | Telegram pelo bot oficial (cola o token do @BotFather e o webhook é configurado sozinho, com segredo próprio). Instagram Direct e Messenger pela API oficial da Meta (webhook assinado, nome do perfil, anexos, lido/entregue). E-mail por qualquer caixa com IMAP e SMTP (respostas no mesmo assunto, sem a citação, com anexos e protocolo). Veja *Configurando os outros canais*. |
 | **Painel de indicadores** | Fila, em atendimento, finalizados hoje, espera média, tempo da 1ª resposta, duração média, situação por setor e por atendente. |
 | **Auditoria** | Logins, falhas, bloqueios, 2FA, alterações de usuários, setores, canais, transferências e finalizações. |
 | **API REST** | Tudo que o painel faz está disponível em `/api/*` (lista abaixo). |
@@ -254,6 +255,7 @@ node csat-ia-canal.test.mjs             # pesquisa de satisfação e IA por cana
 node ia-modulo.test.mjs                 # transcrição, avaliação do atendente e melhoria de escrita (API como na fase 3)
 node lgpd.test.mjs                      # LGPD: relatório do titular, anonimização e prazos de guarda
 node api-webhooks.test.mjs              # API pública, chaves, permissões e webhooks (assinatura, novas tentativas)
+node canais.test.mjs                    # Telegram, Messenger, Instagram e e-mail (IMAP/SMTP de teste)
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
@@ -287,9 +289,22 @@ requisições da API (esperam quando recebem 429).
 Observações: a Meta só permite mensagens livres até 24 h após a última mensagem do cliente; depois disso o painel
 oferece apenas templates.
 
+## Configurando os outros canais
+
+Em **Canais → + Novo canal**:
+
+| Canal | O que fazer |
+|---|---|
+| **Telegram** | No Telegram, fale com o **@BotFather**, use `/newbot` e cole o token no OmniDesk. Ele confere o bot e aponta o webhook para `PUBLIC_API_URL` (precisa ser https e acessível pela internet). Só conversas privadas com o bot viram atendimento; se o cliente compartilhar o telefone, o cadastro é reconhecido. |
+| **Messenger** | No app da Meta, adicione **Messenger**, gere o token da página (permissão `pages_messaging`) e informe token, *app secret* e, se quiser, o ID da página. Cole a URL do webhook e o token de verificação mostrados no canal (campos `messages`, `messaging_postbacks`, `message_deliveries`, `message_reads`). |
+| **Instagram** | Conta profissional ligada a uma página. No mesmo app, adicione **Instagram** e use o token da página com `instagram_manage_messages`. Mesma configuração de webhook (campo `messages`). |
+| **E-mail** | Endereço, senha (no Gmail/Outlook, senha de app) e os servidores IMAP e SMTP. **Testar conexão** confere os dois. A caixa é lida a cada minuto (`EMAIL_POLL_MS`); respostas automáticas, *no-reply* e listas são ignoradas. |
+
+Instagram e Messenger: a Meta permite responder até 24 h depois da última mensagem do cliente, e até 7 dias com a marcação de atendimento humano (usada sozinha). Depois disso, o painel avisa e espera o cliente escrever. Anexos enviados pelo atendente vão por um link assinado e temporário (`/api/media`), que precisa ser acessível pela Meta.
+
 ### Limitações conhecidas
 
-- A integração com a Meta foi testada contra um servidor falso que imita a API oficial, não contra uma conta real.
+- As integrações com a Meta e o Telegram foram testadas contra servidores falsos que imitam as APIs oficiais, e o e-mail contra servidores IMAP e SMTP de teste, não contra contas reais.
   Faça um teste com um número de teste da Meta antes de colocar em produção.
 - O `docker compose` foi validado (`docker compose config`), mas a subida completa das imagens não pôde ser testada
   neste ambiente.
@@ -339,6 +354,9 @@ oferece apenas templates.
 | GET/POST | `/api/v1/conversations` · `/api/v1/customers` · `/api/v1/departments` · `/api/v1/agents` | API pública (chave `odk_...`) |
 | GET/POST | `/api/public/webchat/...` | Widget (público) |
 | GET/POST | `/api/webhooks/whatsapp/:chave` | Webhook da Meta |
+| GET/POST | `/api/webhooks/messenger/:chave` · `/api/webhooks/instagram/:chave` | Webhooks do Messenger e do Instagram |
+| POST | `/api/webhooks/telegram/:chave` | Webhook do bot do Telegram (segredo no cabeçalho) |
+| POST | `/api/channels/:id/test` | Testar conexão do e-mail / reconectar o bot do Telegram |
 
 ## Atualizar
 
@@ -361,7 +379,7 @@ só com o backup. Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 | ~~2. Automação~~ | ✅ Concluída: editor de fluxos, horário de atendimento, mídias, templates e conversa ativa |
 | ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...), transcrição de áudios e ligações, avaliação do atendente e melhoria de escrita |
 | 4. Integrações | ✅ Chaves de API com permissões, API pública, webhooks de saída assinados, documentação OpenAPI. Falta: conectores prontos para CRM/ERP |
-| 5. Voz e gestão | ✅ PABX virtual (URA, filas, telefone no navegador, supervisão, gravação, clicar para ligar, relatórios, gravações em S3, Kamailio). ✅ Pesquisa de satisfação (texto). Falta: rtpengine, pesquisa por teclas na ligação, Telegram/Instagram/Messenger/e-mail |
+| 5. Voz e gestão | ✅ PABX virtual (URA, filas, telefone no navegador, supervisão, gravação, clicar para ligar, relatórios, gravações em S3, Kamailio). ✅ Pesquisa de satisfação (texto). ✅ Telegram, Instagram, Messenger e e-mail. Falta: rtpengine, pesquisa por teclas na ligação |
 | 6. Endurecimento | ✅ LGPD (relatório do titular, anonimização, prazos de guarda). Falta: testes de carga, pentest externo |
 
 ## Licença

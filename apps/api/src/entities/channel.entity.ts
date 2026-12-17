@@ -1,6 +1,9 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
-export type ChannelType = 'webchat' | 'whatsapp' | 'voice';
+export type ChannelType = 'webchat' | 'whatsapp' | 'voice' | 'telegram' | 'messenger' | 'instagram' | 'email';
+
+/** Canais de mensagem (texto) que o atendente responde pelo painel. */
+export const MESSAGING_TYPES: ChannelType[] = ['webchat', 'whatsapp', 'telegram', 'messenger', 'instagram', 'email'];
 
 export interface ChannelSettings {
   /** Mensagem enviada ao abrir um atendimento. */
@@ -15,6 +18,14 @@ export interface ChannelSettings {
   wabaId?: string;
   /** WhatsApp: ID do número na Cloud API. */
   phoneNumberId?: string;
+  /** Messenger: ID da página do Facebook (filtra os eventos recebidos). */
+  pageId?: string;
+  /** Instagram: ID da conta profissional do Instagram (filtra os eventos recebidos). */
+  igAccountId?: string;
+  /** Telegram: @ do bot (preenchido ao salvar o token). */
+  botUsername?: string;
+  /** E-mail: caixa lida por IMAP e respostas por SMTP (a senha fica em `secrets`). */
+  email?: EmailSettings;
   /** Webchat: cor principal do widget. */
   color?: string;
   /** Voz: tronco SIP da operadora (a senha fica em `secrets`). */
@@ -49,6 +60,27 @@ export interface ChannelAiSettings {
   copilot?: boolean;
   autoClassify?: boolean;
   autoSummary?: boolean;
+}
+
+export interface EmailSettings {
+  /** Endereço da caixa de atendimento (remetente das respostas). */
+  address?: string;
+  /** Nome do remetente (padrão: nome do canal). */
+  fromName?: string;
+  /** Usuário do login (padrão: o próprio endereço). */
+  username?: string;
+  imapHost?: string;
+  imapPort?: number;
+  /** IMAP com TLS direto (porta 993). false = sem TLS (só em rede interna). */
+  imapSecure?: boolean;
+  /** Pasta lida (padrão INBOX). */
+  folder?: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  /** tls = porta 465; starttls = porta 587; none = sem criptografia (só em rede interna). */
+  smtpSecurity?: 'tls' | 'starttls' | 'none';
+  /** Aceita certificado próprio do servidor de e-mail interno. */
+  allowSelfSigned?: boolean;
 }
 
 export interface TrunkSettings {

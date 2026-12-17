@@ -59,6 +59,9 @@ export function aiBrain(system, prompt) {
 }
 export const aiCalls = [];
 export const transcribeCalls = [];
+/** Telegram simulado: token válido e chamadas recebidas (método, campos). */
+export const TG_TOKEN = '123456789:AAHteste_bot_token_simulado_0123456789';
+export const tgCalls = [];
 
 const json = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
 
@@ -68,6 +71,7 @@ export function startMock(port = 4010) {
     for await (const c of req) chunks.push(c);
     const body = Buffer.concat(chunks);
     const url = new URL(req.url, `http://localhost:${port}`);
+    let m0;
     const auth = req.headers.authorization;
     calls.push({ method: req.method, path: url.pathname, auth, contentType: req.headers['content-type'], size: body.length, body: body.toString('utf8').slice(0, 2000) });
 
@@ -108,6 +112,39 @@ export function startMock(port = 4010) {
       return json(res, 200, { text: fala ? fala.trim() : `Áudio de teste com ${body.length} bytes.` });
     }
 
+    // Telegram Bot API simulada
+    if ((m0 = url.pathname.match(/^\/bot([^/]+)\/(\w+)$/))) {
+      const [, token, method] = m0;
+      if (token !== TG_TOKEN) return json(res, 401, { ok: false, error_code: 401, description: 'Unauthorized' });
+      let fields = {};
+      const ct = req.headers['content-type'] ?? '';
+      if (ct.includes('json')) fields = JSON.parse(body.toString('utf8') || '{}');
+      else if (ct.includes('multipart')) {
+        const raw = body.toString('latin1');
+        for (const mm of raw.matchAll(/name="([^"]+)"(?:; filename="([^"]*)")?\r\n(?:Content-Type: ([^\r]*)\r\n)?\r\n/g)) fields[mm[1]] = mm[2] !== undefined ? { filename: mm[2], type: mm[3] } : raw.slice(mm.index + mm[0].length).split('\r\n--')[0];
+      }
+      tgCalls.push({ method, fields });
+      if (method === 'getMe') return json(res, 200, { ok: true, result: { id: 123456789, is_bot: true, first_name: 'Bot Teste', username: 'omnidesk_teste_bot' } });
+      if (method === 'setWebhook') return json(res, 200, { ok: true, result: true, description: 'Webhook was set' });
+      if (method === 'getFile') return json(res, 200, { ok: true, result: { file_id: fields.file_id, file_size: PNG.length, file_path: `photos/${fields.file_id}.jpg` } });
+      if (method.startsWith('send')) {
+        if (String(fields.chat_id) === '999') return json(res, 403, { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' });
+        return json(res, 200, { ok: true, result: { message_id: 5000 + (++n), chat: { id: Number(fields.chat_id) } } });
+      }
+      return json(res, 404, { ok: false, description: 'Not Found: method not found' });
+    }
+    if ((m0 = url.pathname.match(/^\/file\/bot([^/]+)\//))) {
+      if (m0[1] !== TG_TOKEN) return json(res, 401, { ok: false });
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return res.end(PNG);
+    }
+
+    // CDN da Meta (anexos do Messenger/Instagram): link público, sem token
+    if (req.method === 'GET' && url.pathname.startsWith('/cdn/')) {
+      if (url.pathname === '/cdn/redirect') { res.writeHead(302, { Location: '/cdn/foto.png' }); return res.end(); }
+      if (url.pathname === '/cdn/fora') { res.writeHead(302, { Location: 'http://127.0.0.2:9/x' }); return res.end(); }
+      res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(PNG);
+    }
+
     // API externa de boletos (bloco HTTP do fluxo)
     if (url.pathname === '/api/boleto') {
       const cpf = url.searchParams.get('cpf');
@@ -117,6 +154,15 @@ export function startMock(port = 4010) {
 
     if (auth !== 'Bearer token-teste') return json(res, 401, { error: { message: 'token inválido' } });
     let m;
+    // Messenger / Instagram (me/messages com o token da página)
+    if (req.method === 'POST' && /^\/v[\d.]+\/me\/messages$/.test(url.pathname)) {
+      const b = JSON.parse(body.toString('utf8'));
+      if (b.recipient?.id === 'psid-bloqueado') return json(res, 400, { error: { message: '(#551) This person isn\'t available right now.' } });
+      return json(res, 200, { recipient_id: b.recipient?.id, message_id: `m_out_${++n}` });
+    }
+    if (req.method === 'GET' && url.searchParams.get('fields')?.includes('name') && /^\/v[\d.]+\/(psid|igsid)-/.test(url.pathname)) {
+      return json(res, 200, url.pathname.includes('igsid') ? { name: 'Bia Insta', username: 'bia.insta' } : { first_name: 'Marcos', last_name: 'Messenger' });
+    }
     if (req.method === 'POST' && (m = url.pathname.match(/^\/v[\d.]+\/([^/]+)\/messages$/))) {
       // Número de teste que não tem WhatsApp: a Meta recusa o envio.
       if (body.includes('"to":"5511900000000"')) return json(res, 400, { error: { message: 'Recipient phone number not in allowed list' } });
