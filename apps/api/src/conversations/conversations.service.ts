@@ -20,6 +20,7 @@ import { CampaignsService } from '../campaigns/campaigns.service.js';
 import { RoutingService } from './routing.service.js';
 import { csatOf, parseScore } from './csat.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
+import { META_HUMAN_AGENT_WINDOW_MS } from '../channels/meta-messaging.client.js';
 
 export interface InboundMessage {
   channel: Channel;
@@ -28,6 +29,8 @@ export interface InboundMessage {
   externalId?: string | null;
   /** Anexo recebido (ex.: foto enviada pelo WhatsApp). */
   attachment?: { buffer: Buffer; mimeType: string; fileName?: string } | null;
+  /** Dados do canal guardados na mensagem (ex.: assunto e Message-ID do e-mail). */
+  meta?: Record<string, unknown> | null;
 }
 
 const WHATSAPP_WINDOW_MS = 24 * 3600_000;
@@ -101,7 +104,7 @@ export class ConversationsService {
         }
       }
       const inbound = await this.messaging.save(conv, {
-        senderType: 'contact', body: input.body, type, mediaId, senderName: contact.name, externalId: input.externalId ?? null,
+        senderType: 'contact', body: input.body, type, mediaId, senderName: contact.name, externalId: input.externalId ?? null, meta: input.meta ?? null,
       }, em);
 
       const say = async (body: string, meta: Record<string, unknown> | null = null) =>
@@ -461,6 +464,9 @@ export class ConversationsService {
     if (channel?.type === 'voice') throw new BadRequestException('Atendimento por telefone: fale pelo telefone do painel. Aqui você pode registrar notas internas.');
     if (channel?.type === 'whatsapp' && (!conv.lastInboundAt || Date.now() - conv.lastInboundAt.getTime() > WHATSAPP_WINDOW_MS)) {
       throw new BadRequestException('A janela de 24h do WhatsApp está fechada. Envie um template aprovado para retomar a conversa.');
+    }
+    if ((channel?.type === 'messenger' || channel?.type === 'instagram') && (!conv.lastInboundAt || Date.now() - conv.lastInboundAt.getTime() > META_HUMAN_AGENT_WINDOW_MS)) {
+      throw new BadRequestException(`A Meta só permite responder até 7 dias depois da última mensagem do cliente no ${channel.type === 'instagram' ? 'Instagram' : 'Messenger'}.`);
     }
   }
 

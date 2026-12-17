@@ -42,6 +42,12 @@ import { VisitorTokenService } from './webchat/visitor-token.service.js';
 import { VisitorGuard, WebchatController } from './webchat/webchat.controller.js';
 import { WhatsAppClient } from './whatsapp/whatsapp.client.js';
 import { WhatsAppController } from './whatsapp/whatsapp.controller.js';
+import { TelegramClient } from './channels/telegram.client.js';
+import { TelegramController } from './channels/telegram.controller.js';
+import { MetaMessagingClient } from './channels/meta-messaging.client.js';
+import { MetaMessagingController } from './channels/meta-messaging.controller.js';
+import { EmailService } from './channels/email.service.js';
+import { EmailInboxService } from './channels/email-inbox.service.js';
 import { AcdStore } from './voice/acd.store.js';
 import { AriClient } from './voice/ari.client.js';
 import { AsteriskConfigService } from './voice/asterisk-config.service.js';
@@ -68,7 +74,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
   ],
   controllers: [
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
-    ConversationsController, DashboardController, AuditController, WebchatController, WhatsAppController,
+    ConversationsController, DashboardController, AuditController, WebchatController, WhatsAppController, TelegramController, MetaMessagingController,
     FlowsController, SettingsController, MediaController, AiController, AiToolsController, VoiceController, IntercomController, BackupsController,
     CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController, IntegrationsController, PublicApiController,
   ],
@@ -77,7 +83,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     RedisService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
-    MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
+    MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, AiService, TranscriptionService, KnowledgeService, BackupsService,
     AriClient, AcdStore, AsteriskConfigService, VoiceService, InternalCallsService, CustomersService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],

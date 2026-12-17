@@ -2,7 +2,7 @@ import { sel } from '../common/types.js';
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsHexColor, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsHexColor, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { decrypt, encrypt, randomToken } from '../common/crypto.js';
@@ -10,8 +10,10 @@ import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
 import { Channel, Department, Flow } from '../entities/index.js';
-import type { ChannelType } from '../entities/channel.entity.js';
+import type { ChannelSettings, ChannelType } from '../entities/channel.entity.js';
 import { WhatsAppClient, type WhatsAppSecrets } from '../whatsapp/whatsapp.client.js';
+import { TelegramClient, type TelegramSecrets } from './telegram.client.js';
+import { EmailService, type EmailSecrets } from './email.service.js';
 import { AsteriskConfigService, isIpOrCidr, SAFE_CONF_VALUE } from '../voice/asterisk-config.service.js';
 import { PROMPTS } from '../voice/prompts.js';
 
@@ -87,6 +89,21 @@ class ChannelAiDto {
   @IsOptional() @IsBoolean() autoSummary?: boolean;
 }
 
+const HOST = /^[A-Za-z0-9.-]{1,200}$/;
+class EmailDto {
+  @Transform(trim) @IsEmail({}, { message: 'E-mail da caixa de atendimento inválido' }) @MaxLength(200) address: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(80) fromName?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(200) username?: string;
+  @Transform(trim) @Matches(HOST, { message: 'Servidor IMAP: informe o endereço (ex.: imap.gmail.com)' }) imapHost: string;
+  @IsOptional() @IsInt() @Min(1) @Max(65535) imapPort?: number;
+  @IsOptional() @IsBoolean() imapSecure?: boolean;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(100) folder?: string;
+  @Transform(trim) @Matches(HOST, { message: 'Servidor SMTP: informe o endereço (ex.: smtp.gmail.com)' }) smtpHost: string;
+  @IsOptional() @IsInt() @Min(1) @Max(65535) smtpPort?: number;
+  @IsOptional() @IsIn(['tls', 'starttls', 'none']) smtpSecurity?: 'tls' | 'starttls' | 'none';
+  @IsOptional() @IsBoolean() allowSelfSigned?: boolean;
+}
+
 class SettingsDto {
   @IsOptional() @Transform(trim) @IsString() @MaxLength(1000) greeting?: string;
   @IsOptional() @IsBoolean() departmentMenu?: boolean;
@@ -99,6 +116,9 @@ class SettingsDto {
   @IsOptional() @IsBoolean() intercom?: boolean;
   @IsOptional() @ValidateNested() @Type(() => VoiceDto) voice?: VoiceDto;
   @IsOptional() @ValidateNested() @Type(() => ChannelAiDto) ai?: ChannelAiDto;
+  @IsOptional() @Transform(trim) @Matches(/^\d{0,30}$/, { message: 'ID da página deve conter só números' }) pageId?: string;
+  @IsOptional() @Transform(trim) @Matches(/^\d{0,30}$/, { message: 'ID da conta do Instagram deve conter só números' }) igAccountId?: string;
+  @IsOptional() @ValidateNested() @Type(() => EmailDto) email?: EmailDto;
 }
 
 class SecretsDto {
@@ -106,10 +126,12 @@ class SecretsDto {
   @IsOptional() @IsString() @MaxLength(200) appSecret?: string;
   @IsOptional() @IsString() @MaxLength(200) verifyToken?: string;
   @IsOptional() @IsString() @Matches(SAFE_CONF_VALUE, { message: `Senha SIP: ${CONF_MSG}` }) sipPassword?: string;
+  @IsOptional() @Transform(trim) @Matches(/^\d{3,20}:[A-Za-z0-9_-]{20,100}$/, { message: 'Token do bot inválido: copie o token completo que o @BotFather mostrou' }) botToken?: string;
+  @IsOptional() @IsString() @MaxLength(300) password?: string;
 }
 
 class CreateChannelDto {
-  @IsIn(['webchat', 'whatsapp', 'voice']) type: ChannelType;
+  @IsIn(['webchat', 'whatsapp', 'voice', 'telegram', 'messenger', 'instagram', 'email']) type: ChannelType;
   @Transform(trim) @IsString() @MinLength(2) @MaxLength(80) name: string;
   @IsOptional() @ValidateNested() @Type(() => SettingsDto) settings?: SettingsDto;
   @IsOptional() @ValidateNested() @Type(() => SecretsDto) secrets?: SecretsDto;
@@ -132,6 +154,8 @@ export class ChannelsController {
     @InjectRepository(Flow) private readonly flows: Repository<Flow>,
     private readonly whatsapp: WhatsAppClient,
     private readonly asterisk: AsteriskConfigService,
+    private readonly telegram: TelegramClient,
+    private readonly email: EmailService,
   ) {}
 
   /** Templates aprovados do WhatsApp. Liberado para todos os perfis (atendentes usam no painel). */
@@ -141,6 +165,22 @@ export class ChannelsController {
     const ch = await this.repo.findOneBy({ id, tenantId: user.tenantId, type: 'whatsapp' });
     if (!ch) throw new NotFoundException('Canal não encontrado');
     return this.whatsapp.listTemplates(id, fresh === 'true');
+  }
+
+  /** Testa a conexão IMAP e SMTP de um canal de e-mail. */
+  @Post(':id/test')
+  async test(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    const ch = await this.repo.findOneBy({ id, tenantId: user.tenantId });
+    if (!ch) throw new NotFoundException('Canal não encontrado');
+    if (ch.type === 'email') {
+      const r = await this.email.test(id).catch((err: Error) => ({ imap: err.message, smtp: err.message }));
+      return { ok: !r.imap && !r.smtp, ...r };
+    }
+    if (ch.type === 'telegram') {
+      const error = await this.registerTelegram((await this.repo.findOne({ where: { id }, select: sel<Channel>('id', 'publicKey', 'secrets') }))!);
+      return { ok: !error, error };
+    }
+    throw new BadRequestException('Teste disponível para e-mail e Telegram');
   }
 
   /** Lista resumida de canais ativos para iniciar conversas (todos os perfis). */
@@ -165,15 +205,19 @@ export class ChannelsController {
     await this.assertDepartment(user.tenantId, dto.settings?.defaultDepartmentId);
     await this.assertFlow(user.tenantId, dto.settings?.flowId);
     await this.assertVoice(user.tenantId, dto.type, dto.settings);
-    const secrets = dto.type === 'whatsapp' ? { verifyToken: randomToken(18), ...this.clean(dto.secrets) }
-      : dto.type === 'voice' ? { ...this.clean({ sipPassword: dto.secrets?.sipPassword }) } : null;
+    this.assertTypeSettings(dto.type, dto.settings);
+    if (dto.type === 'email' && !dto.settings?.email) throw new BadRequestException('Informe a caixa de e-mail e os servidores IMAP e SMTP');
+    const settings: ChannelSettings = { ...(dto.settings ?? {}) };
+    if (dto.type === 'telegram' && dto.secrets?.botToken) settings.botUsername = await this.botUsername(dto.secrets.botToken);
+    const secrets = this.pickSecrets(dto.type, {}, dto.secrets, true);
     const ch = await this.repo.save(this.repo.create({
       tenantId: user.tenantId, type: dto.type, name: dto.name, publicKey: randomToken(24),
-      settings: dto.settings ?? {}, secrets: secrets ? encrypt(JSON.stringify(secrets)) : null,
+      settings, secrets: secrets ? encrypt(JSON.stringify(secrets)) : null,
     }));
+    const webhookError = ch.type === 'telegram' && dto.secrets?.botToken ? await this.registerTelegram(ch) : undefined;
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'channel.create', entity: 'channel', entityId: ch.id, meta: { type: dto.type }, ip });
     if (ch.type === 'voice') void this.asterisk.sync();
-    return this.present(ch);
+    return { ...this.present(ch), ...(webhookError !== undefined ? { webhookError } : {}) };
   }
 
   @Patch(':id')
@@ -191,24 +235,25 @@ export class ChannelsController {
     if (dto.active !== undefined) ch.active = dto.active;
     // Só o que veio no pedido: campos não enviados chegam como undefined no DTO e apagariam o que está salvo
     // (ex.: salvar só a URA apagava a operadora).
+    this.assertTypeSettings(ch.type, dto.settings);
     if (dto.settings) ch.settings = { ...ch.settings, ...defined(dto.settings) };
-    if (dto.secrets && ch.type === 'whatsapp') {
-      const current: WhatsAppSecrets = ch.secrets ? JSON.parse(decrypt(ch.secrets)) : {};
-      const { sipPassword: _ignored, ...wa } = this.clean(dto.secrets);
-      ch.secrets = encrypt(JSON.stringify({ ...current, ...wa }));
-    }
-    if (dto.secrets?.sipPassword && ch.type === 'voice') {
+    const newBot = ch.type === 'telegram' && dto.secrets?.botToken ? dto.secrets.botToken : null;
+    if (newBot) ch.settings = { ...ch.settings, botUsername: await this.botUsername(newBot) };
+    if (dto.secrets) {
       const current = ch.secrets ? JSON.parse(decrypt(ch.secrets)) : {};
-      ch.secrets = encrypt(JSON.stringify({ ...current, sipPassword: dto.secrets.sipPassword }));
+      const next = this.pickSecrets(ch.type, current, dto.secrets, false);
+      if (next) ch.secrets = encrypt(JSON.stringify(next));
     }
     if (dto.settings?.voice) ch.settings.voice = { ...(await this.currentVoice(id)), ...defined(dto.settings.voice) };
     await this.repo.save(ch);
     if (ch.type === 'voice') void this.asterisk.sync();
+    // Bot novo, ou canal religado: aponta o Telegram para cá de novo.
+    const webhookError = ch.type === 'telegram' && (newBot || dto.active === true) ? await this.registerTelegram(ch) : undefined;
     await this.audit.log({
       tenantId: user.tenantId, userId: user.id, action: 'channel.update', entity: 'channel', entityId: id,
-      meta: { name: dto.name, active: dto.active, settings: dto.settings, secretsChanged: !!dto.secrets }, ip,
+      meta: { name: dto.name, active: dto.active, settings: dto.settings ? { ...dto.settings, ...(dto.settings.email ? { email: { ...dto.settings.email } } : {}) } : undefined, secretsChanged: !!dto.secrets }, ip,
     });
-    return this.present(ch);
+    return { ...this.present(ch), ...(webhookError !== undefined ? { webhookError } : {}) };
   }
 
   /** Nunca devolve segredos: só indica quais estão configurados. O verifyToken é exibido para colar no painel da Meta. */
@@ -225,13 +270,61 @@ export class ChannelsController {
         embedSnippet: `<script src="${config.publicApiUrl}/widget.js" data-channel="${c.publicKey}" async></script>`,
       };
     }
+    if (c.type === 'telegram') {
+      const t = secrets as TelegramSecrets;
+      return { ...base, webhookUrl: `${config.publicApiUrl}/api/webhooks/telegram/${c.publicKey}`, hasBotToken: !!t.botToken };
+    }
+    if (c.type === 'email') {
+      return { ...base, hasPassword: !!(secrets as EmailSecrets).password };
+    }
     return {
       ...base,
-      webhookUrl: `${config.publicApiUrl}/api/webhooks/whatsapp/${c.publicKey}`,
+      webhookUrl: `${config.publicApiUrl}/api/webhooks/${c.type}/${c.publicKey}`,
       verifyToken: secrets.verifyToken,
       hasAccessToken: !!secrets.accessToken,
       hasAppSecret: !!secrets.appSecret,
     };
+  }
+
+  /** Só os segredos que valem para o tipo do canal; mantém os atuais que não vieram no pedido. */
+  private pickSecrets(type: ChannelType, current: Record<string, string>, dto: SecretsDto | undefined, creating: boolean): Record<string, string> | null {
+    const given = this.clean(dto) as Record<string, string>;
+    const keys: Record<string, string[]> = {
+      whatsapp: ['accessToken', 'appSecret', 'verifyToken'], messenger: ['accessToken', 'appSecret', 'verifyToken'], instagram: ['accessToken', 'appSecret', 'verifyToken'],
+      telegram: ['botToken'], email: ['password'], voice: ['sipPassword'],
+    };
+    const allowed = keys[type];
+    if (!allowed) return null;
+    const out: Record<string, string> = { ...current };
+    for (const k of allowed) if (given[k]) out[k] = given[k];
+    if (creating && ['whatsapp', 'messenger', 'instagram'].includes(type) && !out.verifyToken) out.verifyToken = randomToken(18);
+    if (type === 'telegram' && given.botToken) out.webhookSecret = randomToken(32);
+    return out;
+  }
+
+  private assertTypeSettings(type: ChannelType, s?: SettingsDto) {
+    if (s?.email && type !== 'email') throw new BadRequestException('Configuração de e-mail só no canal de e-mail');
+    if ((s?.phoneNumberId || s?.wabaId) && type !== 'whatsapp') throw new BadRequestException('Número e WABA só existem no WhatsApp');
+  }
+
+  private async botUsername(token: string) {
+    try {
+      return (await this.telegram.getMe(token)).username;
+    } catch (err) {
+      throw new BadRequestException(`O Telegram recusou o token do bot: ${(err as Error).message}`);
+    }
+  }
+
+  /** Configura o webhook do bot. Devolve null se deu certo ou o motivo da falha (o canal fica salvo mesmo assim). */
+  private async registerTelegram(ch: Channel): Promise<string | null> {
+    const secrets = ch.secrets ? (JSON.parse(decrypt(ch.secrets)) as TelegramSecrets) : {};
+    if (!secrets.botToken || !secrets.webhookSecret) return 'Token do bot não configurado';
+    try {
+      await this.telegram.setWebhook(secrets.botToken, `${config.publicApiUrl}/api/webhooks/telegram/${ch.publicKey}`, secrets.webhookSecret);
+      return null;
+    } catch (err) {
+      return `O Telegram não aceitou o endereço do webhook (${(err as Error).message}). Ele precisa ser https e acessível pela internet (PUBLIC_API_URL).`;
+    }
   }
 
   private clean(s?: SecretsDto) {
