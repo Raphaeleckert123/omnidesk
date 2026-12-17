@@ -67,7 +67,7 @@ export interface Department {
   voiceSkills?: Record<string, number>;
 }
 
-export const CHANNEL_LABEL: Record<string, string> = { whatsapp: 'WhatsApp', webchat: 'Webchat', voice: 'Telefone' };
+export const CHANNEL_LABEL: Record<string, string> = { whatsapp: 'WhatsApp', webchat: 'Webchat', voice: 'Telefone', telegram: 'Telegram', instagram: 'Instagram', messenger: 'Messenger', email: 'E-mail' };
 
 // ---------------- PABX (telefone) ----------------
 export type VoiceAgentStatus = 'offline' | 'available' | 'paused' | 'ringing' | 'oncall' | 'wrapup';
