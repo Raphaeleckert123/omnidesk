@@ -7,6 +7,8 @@ export const PERMISSIONS = {
   'campaigns.manage': { label: 'Gerenciar campanhas', roles: ['admin', 'supervisor'] },
   'customers.import': { label: 'Importar clientes (CSV)', roles: ['admin', 'supervisor'] },
   'customers.export': { label: 'Exportar clientes (CSV)', roles: ['admin', 'supervisor'] },
+  'customers.merge': { label: 'Mesclar clientes duplicados', roles: ['admin', 'supervisor'] },
+  'customers.fields': { label: 'Gerenciar campos personalizados de clientes', roles: ['admin', 'supervisor'] },
   'customers.delete': { label: 'Excluir clientes', roles: ['admin'] },
   'suppliers.delete': { label: 'Excluir fornecedores', roles: ['admin'] },
   'tags.manage': { label: 'Gerenciar etiquetas', roles: ['admin', 'supervisor'] },

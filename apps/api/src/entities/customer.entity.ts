@@ -21,6 +21,8 @@ export class Customer {
   @Column({ type: 'varchar', length: 20, nullable: true }) phoneKey: string | null;
   /** Etiquetas permanentes do cliente. */
   @Column({ type: 'uuid', array: true, default: () => "'{}'" }) tagIds: string[];
+  /** Valores dos campos personalizados (chave do campo → valor). */
+  @Column({ type: 'jsonb', default: () => "'{}'" }) customFields: Record<string, string | number>;
   /** Pediu para não receber campanhas (LGPD). */
   @Column({ default: false }) optOut: boolean;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;

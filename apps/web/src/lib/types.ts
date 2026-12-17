@@ -170,9 +170,15 @@ export interface Tag { id: string; name: string; color: string; scope: TagScope 
 
 export interface Customer {
   id: string; name: string; phone: string | null; document: string | null; hasDocument: boolean; tagIds: string[]; optOut: boolean;
+  customFields?: Record<string, string | number>;
   conversations?: number; lastConversationAt?: string | null; createdAt: string; updatedAt: string;
   contacts?: { id: string; channelType: string; name: string; phone: string | null; email: string | null }[];
 }
+
+export interface CustomFieldDef { id: string; key: string; label: string; type: 'text' | 'number' | 'date' | 'select'; options: string[] }
+export type TimelineEvent =
+  | { type: 'conversation'; at: string; conversationId: string; number: number; status: string; channelType: string; closedAt: string | null }
+  | { type: 'record'; at: string; action: string };
 
 export type CampaignStatus = 'draft' | 'scheduled' | 'running' | 'paused' | 'done' | 'canceled';
 export type CampaignRepeat = 'none' | 'daily' | 'weekly' | 'monthly';

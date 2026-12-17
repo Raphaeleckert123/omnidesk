@@ -1,13 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { TagList, TagPicker, useTags } from '@/components/tags';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select } from '@/components/ui';
 import { CustomerForm, formatPhone } from '@/components/customer-form';
 import { PrivacyActions } from '@/components/privacy';
 import { api } from '@/lib/api';
+import { downloadFile } from '@/lib/download';
 import { useAuth } from '@/lib/auth';
-import { CHANNEL_LABEL as BASE_CHANNEL_LABEL, type Customer } from '@/lib/types';
+import { CHANNEL_LABEL as BASE_CHANNEL_LABEL, type Customer, type CustomFieldDef, type TimelineEvent } from '@/lib/types';
 
 const PAGE = 50;
 const CHANNEL_LABEL: Record<string, string> = { ...BASE_CHANNEL_LABEL, webchat: 'Chat do site' };
@@ -25,6 +26,13 @@ export default function CustomersPage() {
   const [form, setForm] = useState<Partial<Customer> | null>(null);
   const [detail, setDetail] = useState<Customer | null>(null);
   const [importing, setImporting] = useState(false);
+  const [fieldsOpen, setFieldsOpen] = useState(false);
+  const [dupsOpen, setDupsOpen] = useState(false);
+  const [defs, setDefs] = useState<CustomFieldDef[]>([]);
+  const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
+  const can = (p: string) => !!user?.permissions?.includes(p);
+  useEffect(() => { api.get<CustomFieldDef[]>('/customers/fields').then(setDefs).catch(() => {}); }, [fieldsOpen]);
+  const open = (id: string) => { api.get<Customer>(`/customers/${id}`).then(setDetail); api.get<TimelineEvent[]>(`/customers/${id}/timeline`).then(setTimeline).catch(() => setTimeline([])); };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -39,6 +47,9 @@ export default function CustomersPage() {
     <div className="max-w-6xl">
       <PageHeader title="Clientes" description="Cadastro com nome, documento (CPF/CNPJ) e telefone. Quem volta é reconhecido pelo telefone ou pelo documento informado no chatbot e na URA."
         actions={<>
+          {can('customers.fields') && <Button variant="secondary" onClick={() => setFieldsOpen(true)}>Campos</Button>}
+          {can('customers.merge') && <Button variant="secondary" onClick={() => setDupsOpen(true)}>Duplicados</Button>}
+          {can('customers.export') && <Button variant="secondary" onClick={() => void downloadFile('/customers/export', 'clientes.csv')}>Exportar CSV</Button>}
           {canManage && <Button variant="secondary" onClick={() => setImporting(true)}>Importar CSV</Button>}
           <Button onClick={() => setForm({ name: '', document: '', phone: '', tagIds: [], optOut: false })}>Novo cliente</Button>
         </>} />
@@ -59,7 +70,7 @@ export default function CustomersPage() {
             </thead>
             <tbody>
               {data.items.map((c) => (
-                <tr key={c.id} className="cursor-pointer border-b border-slate-100 last:border-0 hover:bg-slate-50" onClick={() => api.get<Customer>(`/customers/${c.id}`).then(setDetail)}>
+                <tr key={c.id} className="cursor-pointer border-b border-slate-100 last:border-0 hover:bg-slate-50" onClick={() => open(c.id)}>
                   <td className="px-4 py-2.5 font-medium">{c.name}{c.optOut && <span className="ml-2"><Badge color="yellow">sem campanhas</Badge></span>}</td>
                   <td className="px-4 py-2.5 font-mono text-xs text-slate-600">{c.document ?? <span className="text-slate-400">—</span>}</td>
                   <td className="px-4 py-2.5 text-slate-600">{formatPhone(c.phone) || <span className="text-slate-400">—</span>}</td>
@@ -96,6 +107,7 @@ export default function CustomersPage() {
             <dt className="text-slate-500">Telefone</dt><dd>{formatPhone(detail.phone) || '—'}</dd>
             <dt className="text-slate-500">Etiquetas</dt><dd><TagList ids={detail.tagIds} tags={tags} /> {!detail.tagIds.length && '—'}</dd>
             <dt className="text-slate-500">Atendimentos</dt><dd>{detail.conversations ?? 0}{detail.lastConversationAt && <span className="text-slate-500"> · último em {new Date(detail.lastConversationAt).toLocaleString('pt-BR')}</span>}</dd>
+            {defs.filter((d) => detail.customFields?.[d.key] !== undefined).map((d) => <Fragment key={d.key}><dt className="text-slate-500">{d.label}</dt><dd>{String(detail.customFields![d.key])}</dd></Fragment>)}
             <dt className="text-slate-500">Campanhas</dt><dd>{detail.optOut ? 'Não recebe (pediu para sair)' : 'Recebe'}</dd>
           </dl>
           <div>
@@ -106,9 +118,24 @@ export default function CustomersPage() {
               </ul>
             ) : <p className="text-sm text-slate-500">Nenhum ainda: o vínculo acontece quando o cliente entra em contato e é reconhecido.</p>}
           </div>
+          <div>
+            <h3 className="mb-1 text-sm font-semibold">Linha do tempo</h3>
+            {timeline.length ? (
+              <ul className="max-h-48 space-y-1 overflow-y-auto text-sm">
+                {timeline.map((e, i) => (
+                  <li key={i} className="flex justify-between gap-2">
+                    <span>{e.type === 'conversation' ? `Atendimento #${e.number} · ${CHANNEL_LABEL[e.channelType] ?? e.channelType} · ${e.status === 'closed' ? 'encerrado' : 'em andamento'}` : RECORD_LABEL[e.action] ?? e.action}</span>
+                    <span className="shrink-0 text-slate-500">{new Date(e.at).toLocaleString('pt-BR')}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-sm text-slate-500">Sem histórico ainda.</p>}
+          </div>
           {user?.role === 'admin' && <PrivacyActions subject={{ customerId: detail.id }} name={detail.name} onDone={() => { setDetail(null); void load(); }} />}
         </Modal>
       )}
+      {fieldsOpen && <FieldsModal onClose={() => setFieldsOpen(false)} />}
+      {dupsOpen && <DuplicatesModal onClose={() => setDupsOpen(false)} onDone={() => void load()} />}
       {importing && <ImportModal onClose={() => setImporting(false)} onDone={() => void load()} />}
     </div>
   );
@@ -165,6 +192,77 @@ function ImportModal({ onClose, onDone }: { onClose(): void; onDone(): void }) {
           )}
         </div>
       )}
+    </Modal>
+  );
+}
+
+const RECORD_LABEL: Record<string, string> = {
+  'customer.create': 'Cadastro criado', 'customer.update': 'Cadastro alterado', 'customer.merge': 'Cadastros mesclados',
+  'customer.link': 'Vinculado a um atendimento', 'customer.unlink': 'Desvinculado de um atendimento',
+};
+
+function FieldsModal({ onClose }: { onClose(): void }) {
+  const [defs, setDefs] = useState<CustomFieldDef[]>([]);
+  const [label, setLabel] = useState('');
+  const [type, setType] = useState<CustomFieldDef['type']>('text');
+  const [options, setOptions] = useState('');
+  const [error, setError] = useState('');
+  const load = () => api.get<CustomFieldDef[]>('/customers/fields').then(setDefs);
+  useEffect(() => { void load(); }, []);
+  async function add() {
+    setError('');
+    try {
+      await api.post('/customers/fields', { label, type, ...(type === 'select' ? { options: options.split(',').map((o) => o.trim()).filter(Boolean) } : {}) });
+      setLabel(''); setOptions(''); await load();
+    } catch (e) { setError((e as Error).message); }
+  }
+  return (
+    <Modal open title="Campos personalizados" onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Fechar</Button>}>
+      <ul className="space-y-1 text-sm">
+        {defs.map((d) => (
+          <li key={d.id} className="flex items-center justify-between gap-2">
+            <span>{d.label} <span className="text-slate-500">· {({ text: 'texto', number: 'número', date: 'data', select: 'lista' })[d.type]}{d.type === 'select' ? `: ${d.options.join(', ')}` : ''}</span></span>
+            <Button variant="ghost" className="text-red-600" onClick={async () => { if (confirm(`Excluir o campo "${d.label}"? Os valores já preenchidos serão apagados.`)) { await api.del(`/customers/fields/${d.id}`); await load(); } }}>Excluir</Button>
+          </li>
+        ))}
+        {!defs.length && <li className="text-slate-500">Nenhum campo ainda.</li>}
+      </ul>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Nome do campo"><Input maxLength={60} value={label} onChange={(e) => setLabel(e.target.value)} /></Field>
+        <Field label="Tipo"><Select value={type} onChange={(e) => setType(e.target.value as CustomFieldDef['type'])}><option value="text">Texto</option><option value="number">Número</option><option value="date">Data</option><option value="select">Lista</option></Select></Field>
+      </div>
+      {type === 'select' && <Field label="Opções" hint="Separadas por vírgula"><Input value={options} onChange={(e) => setOptions(e.target.value)} /></Field>}
+      <ErrorText>{error}</ErrorText>
+      <Button onClick={add} disabled={!label.trim()}>Adicionar campo</Button>
+    </Modal>
+  );
+}
+
+function DuplicatesModal({ onClose, onDone }: { onClose(): void; onDone(): void }) {
+  const [groups, setGroups] = useState<{ reason: string; customers: Customer[] }[] | null>(null);
+  const [error, setError] = useState('');
+  const load = () => api.get<{ reason: string; customers: Customer[] }[]>('/customers/duplicates').then(setGroups);
+  useEffect(() => { void load(); }, []);
+  async function merge(targetId: string, sourceId: string) {
+    setError('');
+    try { await api.post(`/customers/${targetId}/merge`, { sourceId }); await load(); onDone(); } catch (e) { setError((e as Error).message); }
+  }
+  return (
+    <Modal open title="Cadastros duplicados" onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Fechar</Button>}>
+      {groups === null && <p className="text-sm text-slate-500">Procurando...</p>}
+      {groups?.length === 0 && <p className="text-sm text-slate-500">Nenhum duplicado encontrado.</p>}
+      {groups?.map((g) => (
+        <div key={g.customers.map((c) => c.id).join()} className="rounded-lg border border-slate-200 p-3 text-sm">
+          <div className="mb-1 text-xs text-slate-500">{g.reason === 'phone' ? 'Mesmo telefone' : 'Mesmo nome'}</div>
+          {g.customers.map((c, i) => (
+            <div key={c.id} className="flex items-center justify-between gap-2 py-0.5">
+              <span>{c.name} <span className="text-slate-500">· {formatPhone(c.phone) || 'sem telefone'}{c.document ? ` · ${c.document}` : ''}</span></span>
+              {i > 0 && <Button variant="ghost" onClick={() => confirm(`Juntar "${c.name}" em "${g.customers[0]!.name}"? O cadastro "${c.name}" será removido e o histórico passa para o outro.`) && void merge(g.customers[0]!.id, c.id)}>Juntar no primeiro</Button>}
+            </div>
+          ))}
+        </div>
+      ))}
+      <ErrorText>{error}</ErrorText>
     </Modal>
   );
 }

@@ -7,7 +7,7 @@ import { parseCsv, standardFields } from '../common/csv.js';
 import { cleanDocument, formatDocument, maskDocument } from '../common/documents.js';
 import { normalizePhone, phoneKey } from '../common/phone.js';
 import { isSupervisor, type AuthUser } from '../common/types.js';
-import { Contact, Conversation, Customer, Tag } from '../entities/index.js';
+import { AuditLog, Contact, Conversation, Customer, CustomFieldDef, Tag } from '../entities/index.js';
 import type { TagScope } from '../entities/tag.entity.js';
 
 export interface CustomerInput {
@@ -16,6 +16,7 @@ export interface CustomerInput {
   phone?: string | null;
   tagIds?: string[];
   optOut?: boolean;
+  customFields?: Record<string, unknown>;
 }
 
 export const documentHash = (doc: string) => blindIndex('documento', doc);
@@ -28,12 +29,14 @@ export class CustomersService {
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Tag) private readonly tags: Repository<Tag>,
+    @InjectRepository(CustomFieldDef) private readonly fieldDefs: Repository<CustomFieldDef>,
+    @InjectRepository(AuditLog) private readonly auditLogs: Repository<AuditLog>,
   ) {}
 
   view(c: Customer, user: AuthUser | null, extra: Record<string, unknown> = {}) {
     const full = !user || isSupervisor(user);
     return {
-      id: c.id, name: c.name, phone: c.phone, tagIds: c.tagIds ?? [], optOut: c.optOut,
+      id: c.id, name: c.name, phone: c.phone, tagIds: c.tagIds ?? [], optOut: c.optOut, customFields: c.customFields ?? {},
       document: full ? formatDocument(c.document) : maskDocument(c.document), hasDocument: !!c.document,
       createdAt: c.createdAt, updatedAt: c.updatedAt, ...extra,
     };
@@ -110,6 +113,7 @@ export class CustomersService {
     }
     if (dto.tagIds !== undefined) patch.tagIds = await this.validTags(tenantId, dto.tagIds, 'customer');
     if (dto.optOut !== undefined) patch.optOut = !!dto.optOut;
+    if (dto.customFields !== undefined) patch.customFields = await this.validFields(tenantId, dto.customFields, current?.customFields);
     return patch;
   }
 
@@ -209,6 +213,144 @@ export class CustomersService {
     if (customerId && !(await this.customers.existsBy({ id: customerId, tenantId: user.tenantId }))) throw new NotFoundException('Cliente não encontrado');
     await this.contacts.update({ id: conv.contactId, tenantId: user.tenantId }, { customerId });
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: customerId ? 'customer.link' : 'customer.unlink', entity: 'conversation', entityId: conv.id, meta: { customerId } });
+  }
+
+  // ---------------- Campos personalizados ----------------
+
+  listFieldDefs(tenantId: string) {
+    return this.fieldDefs.find({ where: { tenantId }, order: { position: 'ASC', label: 'ASC' } });
+  }
+
+  /** Valida os valores contra as definições; valor vazio apaga o campo; chaves desconhecidas são recusadas. */
+  private async validFields(tenantId: string, input: Record<string, unknown>, current: Record<string, string | number> = {}) {
+    const defs = new Map((await this.listFieldDefs(tenantId)).map((d) => [d.key, d]));
+    const out: Record<string, string | number> = { ...current };
+    for (const [key, raw] of Object.entries(input ?? {})) {
+      const def = defs.get(key);
+      if (!def) throw new BadRequestException(`Campo personalizado desconhecido: ${key.slice(0, 40)}`);
+      const v = raw == null ? '' : String(raw).trim();
+      if (!v) { delete out[key]; continue; }
+      if (v.length > 300) throw new BadRequestException(`"${def.label}": valor longo demais`);
+      if (def.type === 'number') {
+        const n = Number(v.replace(',', '.'));
+        if (!Number.isFinite(n)) throw new BadRequestException(`"${def.label}": informe um número`);
+        out[key] = n;
+      } else if (def.type === 'date') {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) throw new BadRequestException(`"${def.label}": use a data no formato AAAA-MM-DD`);
+        out[key] = v;
+      } else if (def.type === 'select') {
+        if (!def.options.includes(v)) throw new BadRequestException(`"${def.label}": opção inválida`);
+        out[key] = v;
+      } else out[key] = v;
+    }
+    return out;
+  }
+
+  async createFieldDef(user: AuthUser, dto: { label: string; type: CustomFieldDef['type']; options?: string[] }) {
+    const label = dto.label.trim().slice(0, 60);
+    if (!label) throw new BadRequestException('Informe o nome do campo');
+    const key = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40);
+    if (!key) throw new BadRequestException('Nome inválido');
+    if (await this.fieldDefs.existsBy({ tenantId: user.tenantId, key })) throw new ConflictException('Já existe um campo com este nome');
+    if ((await this.fieldDefs.countBy({ tenantId: user.tenantId })) >= 40) throw new ConflictException('Limite de 40 campos');
+    const options = dto.type === 'select' ? [...new Set((dto.options ?? []).map((o) => o.trim()).filter(Boolean))].slice(0, 50) : [];
+    if (dto.type === 'select' && !options.length) throw new BadRequestException('Informe as opções da lista');
+    const def = await this.fieldDefs.save(this.fieldDefs.create({ tenantId: user.tenantId, key, label, type: dto.type, options, position: await this.fieldDefs.countBy({ tenantId: user.tenantId }) }));
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'customer_field.create', entity: 'customer_field', entityId: def.id, meta: { key } });
+    return def;
+  }
+
+  async removeFieldDef(user: AuthUser, id: string) {
+    const def = await this.fieldDefs.findOneBy({ id, tenantId: user.tenantId });
+    if (!def) throw new NotFoundException('Campo não encontrado');
+    await this.customers.query(`UPDATE customers SET "customFields" = "customFields" - $1 WHERE "tenantId" = $2`, [def.key, user.tenantId]);
+    await this.fieldDefs.delete(def.id);
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'customer_field.delete', entity: 'customer_field', entityId: id, meta: { key: def.key } });
+  }
+
+  // ---------------- Duplicados e mesclagem ----------------
+
+  /** Grupos de clientes que parecem ser a mesma pessoa: mesmo telefone ou mesmo nome (sem diferenciar acento/caixa). */
+  async duplicates(user: AuthUser) {
+    const rows: { reason: string; ids: string[] }[] = await this.customers.query(
+      `SELECT 'phone' AS reason, array_agg(id ORDER BY "createdAt") AS ids FROM customers
+        WHERE "tenantId" = $1 AND "phoneKey" IS NOT NULL GROUP BY "phoneKey" HAVING count(*) > 1
+       UNION ALL
+       SELECT 'name', array_agg(id ORDER BY "createdAt") FROM customers
+        WHERE "tenantId" = $1 GROUP BY lower(translate(name, 'ÁÀÂÃÉÊÍÓÔÕÚÇáàâãéêíóôõúç', 'AAAAEEIOOOUCaaaaeeiooouc')) HAVING count(*) > 1`, [user.tenantId]);
+    const seen = new Set<string>();
+    const groups: { reason: string; customers: ReturnType<CustomersService['view']>[] }[] = [];
+    for (const r of rows.slice(0, 200)) {
+      const key = [...r.ids].sort().join(',');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const list = await this.customers.find({ where: { tenantId: user.tenantId, id: In(r.ids) }, order: { createdAt: 'ASC' } });
+      groups.push({ reason: r.reason, customers: list.map((c) => this.view(c, user)) });
+    }
+    return groups;
+  }
+
+  /** Junta `sourceId` em `targetId`: contatos e histórico passam para o destino; campos vazios do destino são preenchidos. */
+  async merge(user: AuthUser, targetId: string, sourceId: string) {
+    if (targetId === sourceId) throw new BadRequestException('Escolha dois cadastros diferentes');
+    const [target, source] = await Promise.all([
+      this.customers.findOneBy({ id: targetId, tenantId: user.tenantId }),
+      this.customers.findOneBy({ id: sourceId, tenantId: user.tenantId }),
+    ]);
+    if (!target || !source) throw new NotFoundException('Cliente não encontrado');
+    await this.customers.manager.transaction(async (em) => {
+      const patch: Partial<Customer> = {
+        tagIds: [...new Set([...(target.tagIds ?? []), ...(source.tagIds ?? [])])],
+        customFields: { ...(source.customFields ?? {}), ...(target.customFields ?? {}) },
+        optOut: target.optOut || source.optOut,
+      };
+      if (!target.document && source.document) { patch.document = source.document; patch.documentHash = source.documentHash; }
+      if (!target.phone && source.phone) { patch.phone = source.phone; patch.phoneKey = source.phoneKey; }
+      await em.query(`UPDATE contacts SET "customerId" = $1 WHERE "tenantId" = $3 AND "customerId" = $2`, [target.id, source.id, user.tenantId]);
+      await em.query(`UPDATE campaign_sends SET "customerId" = $1 WHERE "tenantId" = $3 AND "customerId" = $2`, [target.id, source.id, user.tenantId]);
+      // O documento é único: libera o do cadastro de origem antes de passá-lo ao destino.
+      await em.delete(Customer, { id: source.id });
+      await em.update(Customer, target.id, patch);
+    });
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'customer.merge', entity: 'customer', entityId: target.id, meta: { merged: source.id } });
+    return this.get(user, target.id);
+  }
+
+  // ---------------- Linha do tempo ----------------
+
+  /** Histórico do relacionamento: atendimentos (por todos os canais) e alterações no cadastro, do mais recente ao mais antigo. */
+  async timeline(user: AuthUser, id: string) {
+    const c = await this.customers.findOneBy({ id, tenantId: user.tenantId });
+    if (!c) throw new NotFoundException('Cliente não encontrado');
+    const convs: { id: string; number: number; status: string; channelType: string; createdAt: Date; closedAt: Date | null }[] = await this.conversations.query(
+      `SELECT c.id, c.number, c.status, ct."channelType", c."createdAt", c."closedAt"
+         FROM conversations c JOIN contacts ct ON ct.id = c."contactId"
+        WHERE c."tenantId" = $1 AND ct."customerId" = $2 ORDER BY c."createdAt" DESC LIMIT 100`, [user.tenantId, id]);
+    const logs = await this.auditLogs.find({ where: { tenantId: user.tenantId, entity: 'customer', entityId: id }, order: { createdAt: 'DESC' }, take: 100 });
+    const events = [
+      ...convs.map((x) => ({ type: 'conversation' as const, at: x.createdAt, conversationId: x.id, number: x.number, status: x.status, channelType: x.channelType, closedAt: x.closedAt })),
+      ...logs.map((l) => ({ type: 'record' as const, at: l.createdAt, action: l.action })),
+    ];
+    return events.sort((a, b) => +new Date(b.at) - +new Date(a.at));
+  }
+
+  // ---------------- Exportação ----------------
+
+  async exportCsv(user: AuthUser) {
+    const defs = await this.listFieldDefs(user.tenantId);
+    const rows = await this.customers.find({ where: { tenantId: user.tenantId }, order: { name: 'ASC' }, take: 50_000 });
+    const cell = (v: unknown) => {
+      let s = v == null ? '' : String(v);
+      if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+      return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const head = ['nome', 'documento', 'telefone', 'nao_receber_campanhas', 'cadastro', ...defs.map((d) => d.label)];
+    const lines = [head.map(cell).join(';')];
+    for (const r of rows) {
+      lines.push([r.name, formatDocument(r.document), r.phone, r.optOut ? 'sim' : 'nao', r.createdAt.toISOString().slice(0, 10), ...defs.map((d) => r.customFields?.[d.key] ?? '')].map(cell).join(';'));
+    }
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'customer.export', entity: 'customer', meta: { count: rows.length } });
+    return '\ufeff' + lines.join('\r\n') + '\r\n';
   }
 
   // ---------------- Etiquetas ----------------

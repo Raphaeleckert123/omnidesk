@@ -1,10 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { TagPicker } from '@/components/tags';
 import { Button, ErrorText, Field, Input, Modal } from '@/components/ui';
 import { api, type ApiError } from '@/lib/api';
-import type { Customer } from '@/lib/types';
+import type { Customer, CustomFieldDef } from '@/lib/types';
 
 export function formatPhone(p: string | null | undefined) {
   if (!p) return '';
@@ -19,6 +19,9 @@ export function CustomerForm({ initial, onClose, onSaved, canDelete, endpoint }:
   const [form, setForm] = useState({
     name: initial.name ?? '', document: initial.document ?? '', phone: initial.phone ?? '', tagIds: initial.tagIds ?? [], optOut: !!initial.optOut,
   });
+  const [defs, setDefs] = useState<CustomFieldDef[]>([]);
+  const [extra, setExtra] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(initial.customFields ?? {}).map(([k, v]) => [k, String(v)])));
+  useEffect(() => { api.get<CustomFieldDef[]>('/customers/fields').then(setDefs).catch(() => {}); }, []);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const masked = /•/.test(form.document);
@@ -27,7 +30,7 @@ export function CustomerForm({ initial, onClose, onSaved, canDelete, endpoint }:
     setSaving(true);
     setError('');
     try {
-      const body = { name: form.name, document: masked ? undefined : form.document.trim() || null, phone: form.phone.trim() || null, tagIds: form.tagIds, optOut: form.optOut };
+      const body = { name: form.name, document: masked ? undefined : form.document.trim() || null, phone: form.phone.trim() || null, tagIds: form.tagIds, optOut: form.optOut, ...(defs.length ? { customFields: extra } : {}) };
       const res = initial.id ? await api.patch(`/customers/${initial.id}`, body) : await api.post(endpoint ?? '/customers', body);
       onSaved(res);
     } catch (e) {
@@ -63,6 +66,21 @@ export function CustomerForm({ initial, onClose, onSaved, canDelete, endpoint }:
         <input type="checkbox" checked={form.optOut} onChange={(e) => setForm({ ...form, optOut: e.target.checked })} />
         Não enviar campanhas para este cliente
       </label>
+      {defs.length > 0 && (
+        <div className="grid grid-cols-2 gap-3" data-testid="custom-fields">
+          {defs.map((d) => (
+            <Field key={d.key} label={d.label}>
+              {d.type === 'select' ? (
+                <select className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={extra[d.key] ?? ''} onChange={(e) => setExtra({ ...extra, [d.key]: e.target.value })}>
+                  <option value="">—</option>{d.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              ) : (
+                <Input type={d.type === 'date' ? 'date' : 'text'} inputMode={d.type === 'number' ? 'decimal' : undefined} value={extra[d.key] ?? ''} onChange={(e) => setExtra({ ...extra, [d.key]: e.target.value })} />
+              )}
+            </Field>
+          ))}
+        </div>
+      )}
       <ErrorText>{error}</ErrorText>
     </Modal>
   );
