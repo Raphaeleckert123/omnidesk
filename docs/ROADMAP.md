@@ -22,12 +22,12 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [ ] Regras específicas por canal (horário, mensagem de ausência, limites)
 
 ## 3. CRM
-- [ ] Campos personalizados de cliente/contato
-- [ ] Detecção e mesclagem de duplicados
-- [ ] Linha do tempo do relacionamento
+- [x] Campos personalizados de cliente/contato
+- [x] Detecção e mesclagem de duplicados
+- [x] Linha do tempo do relacionamento
 - [ ] Empresas (pessoa ↔ empresa) e oportunidades comerciais
 - [ ] Pipeline de vendas opcional
-- [ ] Exportação CSV de clientes (importação já existe)
+- [x] Exportação CSV de clientes (importação já existe)
 
 ## 4. Automação
 - [ ] Gatilhos por evento fora do chat (conversa encerrada, SLA estourado, nova tag) com condições e ações

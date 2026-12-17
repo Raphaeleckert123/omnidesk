@@ -1,7 +1,8 @@
-import { Body, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, ConflictException, Res, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import type { Response } from 'express';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { Can, CurrentUser } from '../common/decorators.js';
@@ -20,6 +21,17 @@ export class CustomerDto {
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(30) phone?: string | null;
   @IsOptional() @IsArray() @ArrayMaxSize(30) @IsUUID('all', { each: true }) tagIds?: string[];
   @IsOptional() @IsBoolean() optOut?: boolean;
+  @IsOptional() @IsObject() customFields?: Record<string, unknown>;
+}
+
+class FieldDefDto {
+  @Transform(trim) @IsString() @MinLength(1) @MaxLength(60) label: string;
+  @IsIn(['text', 'number', 'date', 'select']) type: 'text' | 'number' | 'date' | 'select';
+  @IsOptional() @IsArray() @ArrayMaxSize(50) @IsString({ each: true }) @MaxLength(60, { each: true }) options?: string[];
+}
+
+class MergeDto {
+  @IsUUID() sourceId: string;
 }
 
 class ImportDto {
@@ -54,6 +66,49 @@ export class CustomersController {
   @Get()
   list(@CurrentUser() user: AuthUser, @Query('q') q?: string, @Query('tagId') tagId?: string, @Query('limit') limit?: string, @Query('offset') offset?: string) {
     return this.svc.list(user, { q, tagId: tagId && /^[0-9a-f-]{36}$/i.test(tagId) ? tagId : undefined, limit: Number(limit), offset: Number(offset) });
+  }
+
+  @Can('customers.export')
+  @Get('export')
+  async export(@CurrentUser() user: AuthUser, @Res() res: Response) {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="clientes.csv"');
+    res.send(await this.svc.exportCsv(user));
+  }
+
+  @Can('customers.merge')
+  @Get('duplicates')
+  duplicates(@CurrentUser() user: AuthUser) {
+    return this.svc.duplicates(user);
+  }
+
+  @Get('fields')
+  fields(@CurrentUser() user: AuthUser) {
+    return this.svc.listFieldDefs(user.tenantId);
+  }
+
+  @Can('customers.fields')
+  @Post('fields')
+  createField(@CurrentUser() user: AuthUser, @Body() dto: FieldDefDto) {
+    return this.svc.createFieldDef(user, dto);
+  }
+
+  @Can('customers.fields')
+  @Delete('fields/:id')
+  @HttpCode(204)
+  removeField(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.removeFieldDef(user, id);
+  }
+
+  @Get(':id/timeline')
+  timeline(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.timeline(user, id);
+  }
+
+  @Can('customers.merge')
+  @Post(':id/merge')
+  merge(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MergeDto) {
+    return this.svc.merge(user, id, dto.sourceId);
   }
 
   @Get(':id')
