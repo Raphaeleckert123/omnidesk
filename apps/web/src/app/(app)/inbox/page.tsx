@@ -106,12 +106,12 @@ export default function InboxPage() {
             ))}
           </div>
           <div className="flex gap-1.5">
-            <Input className="min-w-0 flex-1" placeholder="Buscar por nome, e-mail ou telefone" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <div className="min-w-0 flex-1"><Input placeholder="Buscar por nome, e-mail ou telefone" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
             {allTags.length > 0 && (
-              <Select className="w-28 shrink-0 text-xs" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)} aria-label="Filtrar por etiqueta" title="Filtrar por etiqueta">
+              <div className="w-24 shrink-0"><Select className="text-xs" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)} aria-label="Filtrar por etiqueta" title="Filtrar por etiqueta">
                 <option value="">Etiqueta</option>
                 {allTags.map((t) => <option key={t.id} value={t.id}>{t.scope === 'customer' ? '● ' : ''}{t.name}</option>)}
-              </Select>
+              </Select></div>
             )}
           </div>
         </div>

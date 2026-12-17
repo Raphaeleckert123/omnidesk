@@ -102,7 +102,7 @@ function Shell({ children }: { children: ReactNode }) {
     <div className="flex h-full">
       <aside className={cx('flex shrink-0 flex-col border-r border-slate-200 bg-white transition-[width] duration-200', collapsed ? 'w-14' : 'w-56')}>
         <div className="rgb-line h-0.5" />
-        <div className={cx('flex items-center gap-2 py-3', collapsed ? 'justify-center px-2' : 'px-4')}>
+        <div className={cx('flex items-center gap-2 py-2.5', collapsed ? 'justify-center px-2' : 'px-4')}>
           <div className="rgb-flow flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sm font-bold text-on-brand shadow-sm">O</div>
           {!collapsed && (
             <div className="min-w-0">
@@ -112,7 +112,7 @@ function Shell({ children }: { children: ReactNode }) {
           )}
         </div>
 
-        <nav className={cx('flex-1 space-y-3 overflow-y-auto pb-2', collapsed ? 'px-1.5' : 'px-2')}>
+        <nav className={cx('flex-1 space-y-2.5 overflow-y-auto pb-2', collapsed ? 'px-1.5' : 'px-2')}>
           {NAV.map((group, i) => {
             const items = group.items.filter((it) => (!it.roles || it.roles.includes(user.role)) && (!it.platform || platformAdmin));
             if (!items.length) return null;
@@ -126,7 +126,7 @@ function Shell({ children }: { children: ReactNode }) {
                   const Icon = it.icon;
                   return (
                     <Link key={it.href} href={it.href} title={collapsed ? it.label : undefined}
-                      className={cx('group relative flex items-center gap-2 rounded-md py-1.5 text-[13px] leading-5 transition', collapsed ? 'justify-center px-2' : 'px-2.5',
+                      className={cx('group relative flex items-center gap-2 rounded-md py-[5px] text-[13px] leading-5 transition', collapsed ? 'justify-center px-2' : 'px-2.5',
                         active ? 'bg-brand-50 font-semibold text-brand-700' : 'font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900')}>
                       {active && <span className="rgb-flow absolute inset-y-1 left-0 w-0.5 rounded-full" />}
                       <Icon size={16} />
