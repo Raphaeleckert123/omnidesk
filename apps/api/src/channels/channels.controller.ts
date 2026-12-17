@@ -74,6 +74,19 @@ class VoiceDto {
   @IsOptional() @ValidateNested() @Type(() => OutboundDto) outbound?: OutboundDto;
 }
 
+class ChannelAiDto {
+  @IsIn(['inherit', 'off', 'custom']) mode: 'inherit' | 'off' | 'custom';
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(60) assistantName?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(4000) instructions?: string;
+  @IsOptional() @Transform(trim) @IsString() @Matches(/^[A-Za-z0-9._:/@-]{0,120}$/, { message: 'Modelo: só o identificador (ex.: claude-sonnet-5-5)' }) model?: string;
+  @IsOptional() @IsBoolean() autoReply?: boolean;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(1000) welcome?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(20) maxTurns?: number;
+  @IsOptional() @IsBoolean() copilot?: boolean;
+  @IsOptional() @IsBoolean() autoClassify?: boolean;
+  @IsOptional() @IsBoolean() autoSummary?: boolean;
+}
+
 class SettingsDto {
   @IsOptional() @Transform(trim) @IsString() @MaxLength(1000) greeting?: string;
   @IsOptional() @IsBoolean() departmentMenu?: boolean;
@@ -85,6 +98,7 @@ class SettingsDto {
   @IsOptional() @ValidateNested() @Type(() => TrunkDto) trunk?: TrunkDto;
   @IsOptional() @IsBoolean() intercom?: boolean;
   @IsOptional() @ValidateNested() @Type(() => VoiceDto) voice?: VoiceDto;
+  @IsOptional() @ValidateNested() @Type(() => ChannelAiDto) ai?: ChannelAiDto;
 }
 
 class SecretsDto {

@@ -103,6 +103,13 @@ Asterisk faz só o áudio; filas e regras ficam na API e no Redis, com várias i
 O documento fica cifrado no banco; a busca usa um índice cego (HMAC) e o atendente vê o documento mascarado
 (`•••.•••.247-25`). Campanhas e importações são só de administradores e supervisores, e ficam na auditoria.
 
+## Pesquisa de satisfação e IA por canal
+
+| Área | Recursos |
+|---|---|
+| **Pesquisa de satisfação (CSAT)** | Ao finalizar um atendimento humano no WhatsApp ou no webchat, o cliente recebe uma pergunta e responde com uma nota de 1 a 5 ("4", "nota 4", "4/5", "5 - ótimo" ou estrelas ⭐). Nota até 3 pede um comentário. Prazo para responder configurável (padrão 24 h); depois dele, ou se o cliente escrever outra coisa, a mensagem abre um atendimento novo. A nota aparece no atendimento, no histórico e no **Painel** (média, % de satisfeitos, distribuição, por atendente e por canal). Comentários cifrados no banco. |
+| **URA e assistente de IA por canal** | Cada canal escolhe o seu atendimento automático: menu de setores, um fluxo do editor (chatbot/URA) ou **"Assistente de IA atende primeiro"** (sem precisar montar fluxo: a IA responde pela base de conhecimento e passa para um humano quando precisa, no setor padrão ou pelo menu de setores). Na seção **Assistente de IA neste canal**: igual ao da empresa, desligado no canal ou personalizado (nome, orientações próprias somadas às da empresa, modelo, limite de respostas, copiloto, classificação e resumo), com botão para testar. O canal de voz tem URA por teclas e a mesma seção (resumo e classificação das ligações). |
+
 ## Segurança
 
 - Senhas com **Argon2id**; política de senha forte; tempo de resposta igual para e-mail existente ou não.
@@ -213,6 +220,7 @@ node fase3.test.mjs                     # Fase 3 (54 verificações)
 node cripto.test.mjs                    # criptografia em repouso (depois da Fase 2/3; precisa de DATABASE_URL e MEDIA_DIR)
 node backup.test.mjs                    # backup completo e restauração (depois do cripto; precisa do age, LOG_DIR e BACKUP_DIR)
 node clientes-campanhas.test.mjs        # clientes, etiquetas e campanhas (API com CAMPAIGN_TICK_MS=500; precisa de DATABASE_URL)
+node csat-ia-canal.test.mjs             # pesquisa de satisfação e IA por canal (API como na fase 3; precisa de DATABASE_URL)
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
@@ -280,6 +288,8 @@ oferece apenas templates.
 | GET/POST/PATCH/DELETE · POST | `/api/customers` · `/api/customers/import` | Clientes e importação CSV |
 | GET/POST/PATCH/DELETE · PUT | `/api/tags` · `/api/conversations/:id/tags` · `/api/conversations/:id/customer` | Etiquetas e cliente do atendimento |
 | GET/POST/PATCH/DELETE · POST | `/api/campaigns` · `/api/campaigns/preview` · `/api/campaigns/:id/start\|pause\|resume\|cancel` | Campanhas de template |
+| GET/PUT · GET | `/api/settings/csat` · `/api/dashboard/csat?days=30` | Pesquisa de satisfação: configuração e resultados |
+| GET | `/api/ai/status?channelId=` | IA e copiloto ligados no canal |
 | GET | `/api/dashboard`, `/api/audit-logs` | Gestão |
 | GET/PUT · POST | `/api/settings/ai`, `/api/ai/providers`, `/api/ai/status` · `/api/ai/test` | Configuração e teste da IA |
 | GET/POST/PATCH/DELETE · POST | `/api/knowledge` · `/api/knowledge/search` | Base de conhecimento |
@@ -308,7 +318,7 @@ só com o backup. Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 | ~~2. Automação~~ | ✅ Concluída: editor de fluxos, horário de atendimento, mídias, templates e conversa ativa |
 | ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...) |
 | 4. Integrações | Chaves de API por empresa, webhooks de saída, documentação OpenAPI, integrações com CRM/ERP |
-| 5. Voz e gestão | ✅ PABX virtual (URA, filas, telefone no navegador, supervisão, gravação, clicar para ligar, relatórios, gravações em S3, Kamailio). Falta: rtpengine, CSAT/NPS, Instagram/Messenger/e-mail |
+| 5. Voz e gestão | ✅ PABX virtual (URA, filas, telefone no navegador, supervisão, gravação, clicar para ligar, relatórios, gravações em S3, Kamailio). ✅ Pesquisa de satisfação (texto). Falta: rtpengine, pesquisa por teclas na ligação, Telegram/Instagram/Messenger/e-mail |
 | 6. Endurecimento | Ferramentas de LGPD (exportar/anonimizar dados), retenção de dados, testes de carga, pentest externo |
 
 ## Licença

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select } from '@/components/ui';
 import { api } from '@/lib/api';
+import { ChannelAiFields, cleanChannelAi, DEFAULT_CHANNEL_AI, type ChannelAi } from '@/components/channel-ai';
 import { dateTime } from '@/lib/format';
 import type { Department, UserRow, VoiceMe } from '@/lib/types';
 
@@ -10,6 +11,7 @@ interface IvrOption { digit: string; departmentId: string; priority?: number }
 interface VoiceChannel {
   id: string; type: 'voice'; name: string; publicKey: string; active: boolean; hasSipPassword: boolean; prompts: Record<string, string>;
   settings: {
+    ai?: ChannelAi;
     defaultDepartmentId?: string | null;
     trunk?: {
       host: string; port?: number; transport?: Transport; username?: string; register?: boolean; fromNumber?: string;
@@ -35,7 +37,7 @@ interface Form {
   id?: string; name: string; active: boolean; intercom: boolean;
   host: string; port: string; transport: Transport; username: string; register: boolean; sipPassword: string; hasSipPassword: boolean;
   srtp: boolean; allowedIps: string; maxCalls: string;
-  defaultDepartmentId: string; ivr: IvrOption[]; ivrTimeoutSeconds: string; identifyDocument: boolean; record: boolean; maxWaitSeconds: string;
+  ai: ChannelAi; defaultDepartmentId: string; ivr: IvrOption[]; ivrTimeoutSeconds: string; identifyDocument: boolean; record: boolean; maxWaitSeconds: string;
   overflowDepartmentId: string; wrapUpSeconds: string; ringSeconds: string; slaSeconds: string; retention: string;
   out: Required<Pick<Outbound, 'enabled' | 'mobile' | 'landline' | 'tollFree' | 'international' | 'manualDial' | 'dialFormat' | 'onlyBusinessHours'>>;
   outCountries: string; outBlocked: string; outHour: string; outConcurrent: string; outDay: string; outCsp: string;
@@ -82,7 +84,7 @@ export default function VoiceAdminPage() {
       },
       outCountries: (o?.countryCodes ?? []).join(', '), outBlocked: (o?.blockedPrefixes ?? []).join(', '),
       outHour: String(o?.maxPerAgentHour ?? 60), outConcurrent: String(o?.maxConcurrent ?? 10), outDay: String(o?.maxPerDay ?? 2000), outCsp: o?.csp ?? '',
-      defaultDepartmentId: c?.settings.defaultDepartmentId ?? '', ivr: v?.ivr ?? [],
+      ai: c?.settings.ai ?? DEFAULT_CHANNEL_AI, defaultDepartmentId: c?.settings.defaultDepartmentId ?? '', ivr: v?.ivr ?? [],
       ivrTimeoutSeconds: String(v?.ivrTimeoutSeconds ?? 6), identifyDocument: !!v?.identifyDocument, record: v?.record ?? true, maxWaitSeconds: String(v?.maxWaitSeconds ?? 600),
       overflowDepartmentId: v?.overflowDepartmentId ?? '', wrapUpSeconds: String(v?.wrapUpSeconds ?? 10), ringSeconds: String(v?.ringSeconds ?? 20),
     });
@@ -94,6 +96,7 @@ export default function VoiceAdminPage() {
     const settings = {
       defaultDepartmentId: form.defaultDepartmentId || null,
       intercom: form.intercom,
+      ai: cleanChannelAi({ ...form.ai, autoReply: false }),
       ...(form.intercom ? {} : { trunk: {
         host: form.host.trim(), transport: form.transport, register: form.register,
         ...(form.port ? { port: num(form.port, form.transport === 'tls' ? 5061 : 5060) } : {}), ...(form.username.trim() ? { username: form.username.trim() } : {}),
@@ -247,6 +250,8 @@ export default function VoiceAdminPage() {
               <span>Pedir CPF/CNPJ antes do menu para identificar o cliente
                 <span className="block text-xs text-slate-500">Só para números não reconhecidos. Precisa do áudio &quot;Pedido do documento&quot;; o cliente digita e tecla #. O atendente vê o cliente identificado na conversa.</span></span>
             </label>
+
+            <ChannelAiFields voice value={form.ai} onChange={(ai) => setForm({ ...form, ai })} />
 
             <div className="text-sm font-semibold text-slate-700">Fila</div>
             <div className="grid grid-cols-3 gap-3">

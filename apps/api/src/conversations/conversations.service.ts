@@ -1,12 +1,13 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { Brackets, DataSource, EntityManager, LessThan, Repository } from 'typeorm';
+import { Brackets, DataSource, EntityManager, IsNull, LessThan, Not, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { isSupervisor, type AuthUser } from '../common/types.js';
 import { AiService } from '../ai/ai.service.js';
 import { isOpen } from '../common/business-hours.js';
 import { Channel, Contact, Conversation, Department, Message, Tenant, User } from '../entities/index.js';
-import { FlowEngine } from '../flows/flow-engine.service.js';
+import { ASSISTANT_FLOW_ID, assistantGraph, FlowEngine } from '../flows/flow-engine.service.js';
+import type { FlowGraph } from '../entities/flow.entity.js';
 import { MediaService } from '../media/media.service.js';
 import { renderTemplate, templateVariableCount, WhatsAppClient } from '../whatsapp/whatsapp.client.js';
 import { toVisitorMessage } from './channel-dispatcher.service.js';
@@ -16,6 +17,7 @@ import { MessagingService } from './messaging.service.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { CampaignsService } from '../campaigns/campaigns.service.js';
 import { RoutingService } from './routing.service.js';
+import { csatOf, parseScore } from './csat.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 
 export interface InboundMessage {
@@ -73,6 +75,11 @@ export class ConversationsService {
           { tenantId: channel.tenantId, contactId: contact.id, channelId: channel.id, status: 'open' },
         ],
       });
+      // Resposta à pesquisa de satisfação de um atendimento recém-finalizado: não abre atendimento novo.
+      if (!conv && input.body && !input.attachment) {
+        const answered = await this.csatAnswer(em, channel, contact, input, pending);
+        if (answered) return answered;
+      }
       const isNew = !conv;
       if (!conv) {
         conv = await em.save(Conversation, em.create(Conversation, {
@@ -116,15 +123,21 @@ export class ConversationsService {
       }
 
       if (conv.status === 'bot') {
-        const flowId = channel.settings?.flowId;
+        // Canal sem fluxo com o assistente de IA ligado: a IA atende primeiro (fluxo "virtual").
+        let assistant: FlowGraph | undefined;
+        if (!channel.settings?.flowId && channel.settings?.ai?.mode === 'custom' && channel.settings.ai.autoReply) {
+          const { ai } = await this.ai.settingsOf(channel.tenantId, channel.id, em);
+          if (ai.enabled && ai.autoReply) assistant = assistantGraph(ai.welcome, ai.maxTurns);
+        }
+        const flowId = channel.settings?.flowId || (assistant ? ASSISTANT_FLOW_ID : null);
         const protocol = protocolOf(conv);
         let decision: { outcome: 'wait' | 'transfer' | 'close'; departmentId?: string | null; announce?: boolean } | null = null;
 
         if (flowId && (isNew || conv.botState)) {
-          // Fluxo do editor visual
+          // Fluxo do editor visual (ou o assistente do canal)
           const result = isNew
-            ? await this.flows.start(em, conv, contact, flowId, protocol, input.body || null)
-            : await this.flows.resume(em, conv, contact, input.body, protocol);
+            ? await this.flows.start(em, conv, contact, flowId, protocol, input.body || null, assistant)
+            : await this.flows.resume(em, conv, contact, input.body, protocol, assistant);
           for (const out of result.messages) {
             const text = typeof out === 'string' ? out : out.text;
             if (text.trim()) await say(text, typeof out === 'string' ? null : out.meta);
@@ -135,6 +148,10 @@ export class ConversationsService {
           }
           await em.update(Conversation, conv.id, { botState: result.state });
           decision = result;
+          // O assistente passou para um humano: com o menu de setores ligado, o cliente escolhe o setor.
+          if (assistant && result.outcome === 'transfer' && !result.departmentId && channel.settings?.departmentMenu) {
+            decision = await this.simpleMenu(em, conv, channel, true, '', say, { skipGreeting: true });
+          }
         } else {
           decision = await this.simpleMenu(em, conv, channel, isNew, input.body, say);
         }
@@ -149,7 +166,7 @@ export class ConversationsService {
             routeDept = dept.id;
             if (decision.announce) await say(`Certo! Encaminhamos você para o setor ${dept.name}. Aguarde, logo um atendente irá responder.`);
             // No menu simples, avisa automaticamente quando está fora do expediente.
-            if (!flowId) {
+            if (!channel.settings?.flowId) {
               const tenant = await em.findOneBy(Tenant, { id: channel.tenantId });
               const hours = tenant?.settings?.businessHours;
               if (!isOpen(hours) && hours?.offHoursMessage) await say(hours.offHoursMessage);
@@ -184,13 +201,70 @@ export class ConversationsService {
     return inbound;
   }
 
+  // ================= Pesquisa de satisfação =================
+
+  /** Ao finalizar um atendimento humano em canal de texto: pergunta a nota. */
+  private async csatAsk(em: EntityManager, conv: Conversation): Promise<Message[]> {
+    if (!conv.assignedUserId) return [];
+    const channel = await em.findOneBy(Channel, { id: conv.channelId });
+    if (!channel || channel.type === 'voice') return [];
+    const tenant = await em.findOneBy(Tenant, { id: conv.tenantId });
+    const cfg = csatOf(tenant?.settings);
+    if (!cfg.enabled) return [];
+    await em.update(Conversation, conv.id, { csatStep: 'score', csatAskedAt: new Date() });
+    return [await this.messaging.save(conv, { senderType: 'bot', body: cfg.question, meta: { csat: 'question' } }, em)];
+  }
+
+  /**
+   * Mensagem de quem tem pesquisa pendente: guarda a nota (e o comentário) no atendimento finalizado.
+   * Devolve null se a mensagem não é resposta à pesquisa (aí segue como atendimento novo).
+   */
+  private async csatAnswer(
+    em: EntityManager, channel: Channel, contact: Contact, input: InboundMessage, pending: { conv: Conversation; msg: Message }[],
+  ): Promise<{ conv: Conversation; inbound: Message } | null> {
+    const conv = await em.findOne(Conversation, {
+      where: { tenantId: channel.tenantId, contactId: contact.id, channelId: channel.id, status: 'closed', csatStep: Not(IsNull()) },
+      order: { closedAt: 'DESC' },
+    });
+    if (!conv) return null;
+    const tenant = await em.findOneBy(Tenant, { id: channel.tenantId });
+    const cfg = csatOf(tenant?.settings);
+    if (!conv.csatAskedAt || Date.now() - conv.csatAskedAt.getTime() > cfg.validHours * 3600_000) {
+      await em.update(Conversation, conv.id, { csatStep: null });
+      return null;
+    }
+    let reply: string;
+    if (conv.csatStep === 'score') {
+      const parsed = parseScore(input.body);
+      if (!parsed) {
+        // Não é nota: o cliente quer falar de outra coisa. Encerra a pesquisa e abre atendimento novo.
+        await em.update(Conversation, conv.id, { csatStep: null });
+        return null;
+      }
+      const wantsComment = cfg.askComment && parsed.score <= 3 && !parsed.comment;
+      await em.update(Conversation, conv.id, {
+        csatScore: parsed.score, csatComment: parsed.comment || null, csatAnsweredAt: new Date(), csatStep: wantsComment ? 'comment' : null,
+      });
+      reply = wantsComment ? cfg.commentQuestion : cfg.thanks;
+    } else {
+      await em.update(Conversation, conv.id, { csatComment: input.body.trim().slice(0, 1000), csatStep: null });
+      reply = cfg.thanks;
+    }
+    const inbound = await this.messaging.save(conv, {
+      senderType: 'contact', body: input.body, senderName: contact.name, externalId: input.externalId ?? null, meta: { csat: 'answer' },
+    }, em);
+    pending.push({ conv, msg: await this.messaging.save(conv, { senderType: 'bot', body: reply, meta: { csat: 'reply' } }, em) });
+    return { conv, inbound };
+  }
+
   /** Menu numerado simples (usado quando o canal não tem fluxo do editor visual). */
   private async simpleMenu(
     em: EntityManager, conv: Conversation, channel: Channel, isNew: boolean, body: string, say: (t: string) => Promise<unknown>,
+    opts: { skipGreeting?: boolean } = {},
   ): Promise<{ outcome: 'wait' | 'transfer'; departmentId?: string | null; announce?: boolean }> {
     const depts = await em.find(Department, { where: { tenantId: channel.tenantId }, order: { position: 'ASC', name: 'ASC' } });
     const useMenu = channel.settings?.departmentMenu && depts.length > 1;
-    if (isNew && channel.settings?.greeting) await say(channel.settings.greeting);
+    if (isNew && channel.settings?.greeting && !opts.skipGreeting) await say(channel.settings.greeting);
     // Sem menu: vai direto para o setor padrão e confirma ao cliente (o nome do setor é resolvido por quem chama).
     if (!useMenu) return { outcome: 'transfer', departmentId: channel.settings?.defaultDepartmentId ?? null, announce: true };
     if (!isNew) {
@@ -459,6 +533,7 @@ export class ConversationsService {
       return [
         await this.messaging.save(conv, { senderType: 'system', internal: true, body: `Atendimento finalizado por ${user.name}` }, em),
         await this.messaging.save(conv, { senderType: 'bot', body: 'Atendimento finalizado. Obrigado pelo contato! Se precisar, é só enviar uma nova mensagem.' }, em),
+        ...(await this.csatAsk(em, conv)),
       ];
     });
     for (const m of msgs) await this.messaging.publish(conv, m);

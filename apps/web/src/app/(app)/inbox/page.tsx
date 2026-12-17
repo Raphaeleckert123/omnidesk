@@ -153,6 +153,7 @@ export default function InboxPage() {
                     {c.department && <Badge>{c.department.name}</Badge>}
                     {c.status !== 'closed' && c.aiInsights?.urgency === 'alta' && <Badge color="red">Urgente</Badge>}
                     {c.status !== 'closed' && c.aiInsights?.sentiment === 'negativo' && <Badge color="red">🙁</Badge>}
+                    {c.csat?.score != null && <CsatBadge score={c.csat.score} />}
                     {(view === 'all' || view === 'closed') && c.assignedUser && <Badge color="green">{c.assignedUser.name.split(' ')[0]}</Badge>}
                     {view === 'all' && c.status !== 'open' && <Badge color={STATUS_COLOR[c.status]}>{STATUS_LABEL[c.status]}</Badge>}
                     <TagList ids={[...(c.customer?.tagIds ?? []), ...(c.tagIds ?? [])]} tags={allTags} small />
@@ -383,7 +384,7 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
   const [templateOpen, setTemplateOpen] = useState(false);
   const [aiNote, setAiNote] = useState('');
   const [suggesting, setSuggesting] = useState(false);
-  const aiEnabled = useAiEnabled();
+  const aiEnabled = useAiEnabled(conv.channel.id, 'copilot');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const isWhatsApp = conv.channel.type === 'whatsapp';
@@ -721,6 +722,12 @@ function ContactPanel({ conv, onSaved }: { conv: ConversationView; onSaved(c: Co
         <div>Aberto em: {dateTime(conv.createdAt)}</div>
         {conv.assignedAt && <div>Atribuído em: {dateTime(conv.assignedAt)}</div>}
         {conv.closedAt && <div>Finalizado em: {dateTime(conv.closedAt)}</div>}
+        {conv.csat && (
+          <div className="pt-1">
+            Pesquisa: {conv.csat.score != null ? <CsatBadge score={conv.csat.score} /> : <span className="italic">aguardando resposta</span>}
+            {conv.csat.comment && <p className="mt-1 rounded bg-slate-50 p-1.5 text-slate-600">“{conv.csat.comment}”</p>}
+          </div>
+        )}
       </div>
       <div>
         <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Atendimentos anteriores</h3>
@@ -730,7 +737,7 @@ function ContactPanel({ conv, onSaved }: { conv: ConversationView; onSaved(c: Co
             <li key={h.id} className="rounded-lg border border-slate-200 p-2 text-xs">
               <div className="font-medium">#{h.protocol}</div>
               <div className="text-slate-500">{dateTime(h.createdAt)} · {h.department?.name ?? '—'}</div>
-              <div className="text-slate-500">{STATUS_LABEL[h.status]}{h.assignedUser ? ` · ${h.assignedUser.name}` : ''}</div>
+              <div className="text-slate-500">{STATUS_LABEL[h.status]}{h.assignedUser ? ` · ${h.assignedUser.name}` : ''} {h.csat?.score != null && <CsatBadge score={h.csat.score} />}</div>
               {h.aiInsights?.summary && <p className="mt-1 line-clamp-4 text-slate-600" title={h.aiInsights.summary}>✨ {h.aiInsights.summary}</p>}
             </li>
           ))}
@@ -850,18 +857,28 @@ function ConversationTags({ conv, onSaved }: { conv: ConversationView; onSaved(c
   );
 }
 
-let aiStatus: Promise<boolean> | null = null;
+const aiStatus = new Map<string, Promise<{ enabled: boolean; copilot: boolean }>>();
 
-/** Se a IA está ativa e configurada na empresa (consulta uma vez por sessão do navegador). */
-function useAiEnabled() {
+/** IA ativa e configurada neste canal (o canal pode desligar a IA ou só o copiloto). Uma consulta por canal e sessão. */
+function useAiEnabled(channelId: string, what: 'enabled' | 'copilot' = 'enabled') {
   const [enabled, setEnabled] = useState(false);
   useEffect(() => {
-    aiStatus ??= api.get<{ enabled: boolean }>('/ai/status').then((r) => r.enabled).catch(() => { aiStatus = null; return false; });
+    let p = aiStatus.get(channelId);
+    if (!p) {
+      p = api.get<{ enabled: boolean; copilot: boolean }>(`/ai/status?channelId=${channelId}`)
+        .catch(() => { aiStatus.delete(channelId); return { enabled: false, copilot: false }; });
+      aiStatus.set(channelId, p);
+    }
     let alive = true;
-    void aiStatus.then((v) => alive && setEnabled(v));
+    void p.then((v) => alive && setEnabled(!!v[what]));
     return () => { alive = false; };
-  }, []);
+  }, [channelId, what]);
   return enabled;
+}
+
+/** Nota da pesquisa de satisfação (1 a 5). */
+function CsatBadge({ score }: { score: number }) {
+  return <span title={`Nota ${score} de 5 na pesquisa de satisfação`}><Badge color={score >= 4 ? 'green' : score === 3 ? 'yellow' : 'red'}>{'★'.repeat(score)}{'☆'.repeat(5 - score)}</Badge></span>;
 }
 
 const SENTIMENT: Record<string, { label: string; color: 'green' | 'gray' | 'red' }> = {
@@ -872,7 +889,7 @@ const URGENCY: Record<string, { label: string; color: 'gray' | 'yellow' | 'red' 
 };
 
 function InsightsPanel({ conv, onSaved }: { conv: ConversationView; onSaved(c: ConversationView): void }) {
-  const enabled = useAiEnabled();
+  const enabled = useAiEnabled(conv.channel.id);
   const [busy, setBusy] = useState<'' | 'classify' | 'summary'>('');
   const [error, setError] = useState('');
   const ins = conv.aiInsights;

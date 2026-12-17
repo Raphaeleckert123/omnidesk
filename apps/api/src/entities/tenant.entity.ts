@@ -35,8 +35,20 @@ export interface AiSettings {
   apiKeyEnc?: string | null;
 }
 
+export interface CsatSettings {
+  enabled: boolean;
+  question: string;
+  thanks: string;
+  /** Nota até 3: pede um comentário. */
+  askComment: boolean;
+  commentQuestion: string;
+  /** Horas que a pesquisa espera a resposta depois de finalizar. */
+  validHours: number;
+}
+
 export interface TenantSettings {
   businessHours?: BusinessHours;
+  csat?: CsatSettings;
   ai?: AiSettings;
 }
 

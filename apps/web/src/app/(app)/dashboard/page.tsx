@@ -99,6 +99,86 @@ export default function DashboardPage() {
           </table>
         </Card>
       </div>
+
+      <CsatSection />
     </div>
+  );
+}
+
+interface CsatData {
+  days: number; asked: number; answered: number; avg: number | null; satisfaction: number | null; detractors: number;
+  distribution: { score: number; n: number }[];
+  byAgent: { id: string; name: string; answered: number; avg: number | null }[];
+  byChannel: { id: string; name: string; type: string; answered: number; avg: number | null }[];
+}
+
+const fmtAvg = (v: number | null) => (v == null ? '—' : v.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
+
+/** Pesquisa de satisfação: notas de 1 a 5 dadas pelos clientes depois de finalizar. */
+function CsatSection() {
+  const [days, setDays] = useState(30);
+  const [d, setD] = useState<CsatData | null>(null);
+  useEffect(() => { api.get<CsatData>(`/dashboard/csat?days=${days}`).then(setD).catch(() => setD(null)); }, [days]);
+  if (!d) return null;
+  const max = Math.max(1, ...d.distribution.map((x) => x.n));
+  return (
+    <div className="mt-8">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="text-base font-semibold">Satisfação dos clientes</h2>
+        <select className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+          <option value={7}>Últimos 7 dias</option><option value={30}>Últimos 30 dias</option><option value={90}>Últimos 90 dias</option>
+        </select>
+      </div>
+      {d.asked === 0 && d.answered === 0 ? (
+        <Card className="p-4 text-sm text-slate-500">Nenhuma pesquisa no período. Ligue a pesquisa em Administração → Pesquisa de satisfação.</Card>
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-3">
+          <Card className="space-y-3 p-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div><div className="text-xs text-slate-500">Nota média</div><div className="text-2xl font-semibold tabular-nums">{fmtAvg(d.avg)}<span className="text-sm text-slate-400"> / 5</span></div></div>
+              <div><div className="text-xs text-slate-500">Satisfeitos (4 e 5)</div><div className="text-2xl font-semibold tabular-nums">{d.satisfaction == null ? '—' : `${d.satisfaction}%`}</div></div>
+              <div><div className="text-xs text-slate-500">Respostas</div><div className="text-lg font-semibold tabular-nums">{d.answered} <span className="text-sm font-normal text-slate-400">de {d.asked}</span></div></div>
+              <div><div className="text-xs text-slate-500">Notas 1 e 2</div><div className={`text-lg font-semibold tabular-nums ${d.detractors ? 'text-red-600' : ''}`}>{d.detractors}</div></div>
+            </div>
+            <div className="space-y-1 pt-1">
+              {[...d.distribution].reverse().map((x) => (
+                <div key={x.score} className="flex items-center gap-2 text-xs">
+                  <span className="w-6 text-right tabular-nums text-slate-500">{x.score}★</span>
+                  <div className="h-2.5 flex-1 rounded bg-slate-100">
+                    <div className="h-2.5 rounded bg-brand-500" style={{ width: `${(x.n / max) * 100}%` }} />
+                  </div>
+                  <span className="w-8 tabular-nums text-slate-600">{x.n}</span>
+                </div>
+              ))}
+            </div>
+          </Card>
+          <CsatTable title="Por atendente" rows={d.byAgent} />
+          <CsatTable title="Por canal" rows={d.byChannel} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CsatTable({ title, rows }: { title: string; rows: { id: string; name: string; answered: number; avg: number | null }[] }) {
+  return (
+    <Card>
+      <h3 className="border-b border-slate-200 px-4 py-3 text-sm font-semibold">{title}</h3>
+      <table className="w-full text-sm">
+        <thead className="text-left text-xs text-slate-500">
+          <tr><th className="px-4 py-2 font-medium">Nome</th><th className="px-4 py-2 text-right font-medium">Média</th><th className="px-4 py-2 text-right font-medium">Respostas</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id} className="border-t border-slate-100">
+              <td className="px-4 py-2">{r.name}</td>
+              <td className="px-4 py-2 text-right tabular-nums">{r.avg == null ? '—' : <Badge color={r.avg >= 4 ? 'green' : r.avg >= 3 ? 'yellow' : 'red'}>{fmtAvg(r.avg)}</Badge>}</td>
+              <td className="px-4 py-2 text-right tabular-nums">{r.answered}</td>
+            </tr>
+          ))}
+          {rows.length === 0 && <tr><td colSpan={3} className="px-4 py-3 text-slate-400">Sem respostas.</td></tr>}
+        </tbody>
+      </table>
+    </Card>
   );
 }
