@@ -1,4 +1,5 @@
 import { AiUsage } from './ai-usage.entity.js';
+import { Supplier } from './supplier.entity.js';
 import { ConversationEvent } from './conversation-event.entity.js';
 import { ConversationReview } from './conversation-review.entity.js';
 import { AuditLog } from './audit-log.entity.js';
@@ -22,8 +23,8 @@ import { Customer } from './customer.entity.js';
 import { Campaign, CampaignListRow, CampaignSend } from './campaign.entity.js';
 import { ApiKey, Webhook, WebhookDelivery } from './integration.entity.js';
 
-export { AiUsage, BackupRun, BackupSettings, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, ApiKey, Webhook, WebhookDelivery };
+export { AiUsage, BackupRun, BackupSettings, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, ApiKey, Webhook, WebhookDelivery };
 
 export const ENTITIES = [
-  AiUsage, BackupRun, BackupSettings, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, ApiKey, Webhook, WebhookDelivery,
+  AiUsage, BackupRun, BackupSettings, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, ApiKey, Webhook, WebhookDelivery,
 ];

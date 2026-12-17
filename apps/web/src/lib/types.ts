@@ -184,3 +184,8 @@ export const CAMPAIGN_STATUS_LABEL: Record<CampaignStatus, string> = {
   draft: 'Rascunho', scheduled: 'Agendada', running: 'Enviando', paused: 'Pausada', done: 'Concluída', canceled: 'Cancelada',
 };
 export const REPEAT_LABEL: Record<CampaignRepeat, string> = { none: 'Uma vez', daily: 'Todo dia', weekly: 'Toda semana', monthly: 'Todo mês' };
+
+export interface Supplier {
+  id: string; name: string; tradeName: string | null; document: string | null; hasDocument: boolean; phone: string | null; email: string | null;
+  contactName: string | null; category: string | null; address: string | null; notes: string | null; active: boolean; createdAt: string; updatedAt: string;
+}

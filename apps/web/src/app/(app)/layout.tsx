@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import {
-  IconBook, IconBuilding, IconChart, IconChevronLeft, IconChevronRight, IconClock, IconDatabase, IconFlow, IconIdCard, IconLock, IconCode, IconInbox, IconLogout, IconMegaphone, IconMonitor,
+  IconBook, IconBuilding, IconChart, IconChevronLeft, IconChevronRight, IconClock, IconDatabase, IconFlow, IconIdCard, IconLock, IconCode, IconInbox, IconLogout, IconTruck, IconMegaphone, IconMonitor,
   IconMoon, IconPhone, IconPlug, IconReply, IconShield, IconSparkles, IconStar, IconSun, IconTarget, IconSwitchboard, IconTag, IconUsers,
 } from '@/components/icons';
 import { PhoneDock, PhoneStatusButton } from '@/components/PhoneWidget';
@@ -24,6 +24,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
   { items: [
     { href: '/inbox', label: 'Atendimentos', icon: IconInbox },
     { href: '/customers', label: 'Clientes', icon: IconIdCard },
+    { href: '/suppliers', label: 'Fornecedores', icon: IconTruck },
     { href: '/dashboard', label: 'Painel', icon: IconChart, roles: ['admin', 'supervisor'] },
     { href: '/voice', label: 'Telefone', icon: IconPhone },
     { href: '/quality', label: 'Qualidade', icon: IconTarget },
