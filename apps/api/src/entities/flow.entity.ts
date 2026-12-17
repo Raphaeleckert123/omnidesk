@@ -1,6 +1,6 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
-export type FlowNodeType = 'start' | 'message' | 'menu' | 'question' | 'condition' | 'http' | 'ai' | 'transfer' | 'end';
+export type FlowNodeType = 'start' | 'message' | 'menu' | 'question' | 'condition' | 'http' | 'ai' | 'identify' | 'transfer' | 'end';
 
 export interface FlowNode {
   id: string;

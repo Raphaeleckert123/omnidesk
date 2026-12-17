@@ -49,6 +49,8 @@ export class Conversation {
   @Column({ type: 'jsonb', nullable: true, transformer: encryptedJson }) botState: BotState | null;
   @Column({ type: 'jsonb', nullable: true, transformer: encryptedJson }) aiInsights: AiInsights | null;
   @Column({ type: 'text', nullable: true, transformer: encryptedText }) lastMessagePreview: string | null;
+  /** Etiquetas do atendimento. */
+  @Column({ type: 'uuid', array: true, default: () => "'{}'" }) tagIds: string[];
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updatedAt: Date;
 }

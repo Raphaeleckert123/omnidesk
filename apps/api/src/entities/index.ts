@@ -15,9 +15,12 @@ import { Tenant } from './tenant.entity.js';
 import { User } from './user.entity.js';
 import { VoiceCall } from './voice-call.entity.js';
 import { InternalCall } from './internal-call.entity.js';
+import { Tag } from './tag.entity.js';
+import { Customer } from './customer.entity.js';
+import { Campaign, CampaignListRow, CampaignSend } from './campaign.entity.js';
 
-export { AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall };
+export { AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend };
 
 export const ENTITIES = [
-  AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall,
+  AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend,
 ];

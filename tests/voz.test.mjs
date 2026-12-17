@@ -474,6 +474,44 @@ check((await intList(sup.accessToken)).some((x) => x.id === icDone?.id), 'superv
 const d3 = await ctl('dial-extension', { endpoint: ep(ana.user.id), exten: '9999' });
 check((await until(async () => ((await ctl('state')).channels.some((c) => c.id === d3.chan) ? null : true), 'número inexistente')) === true, 'ramal inexistente: chamada recusada');
 
+// ---------------- Identificação do cliente na URA (CPF/CNPJ pelo teclado) ----------------
+check((await upload(CH, 'documento', wav(), A)).status === 201, 'áudio "documento" enviado');
+check((await http('PATCH', `/api/channels/${CH}`, { settings: { voice: { identifyDocument: true } } }, A)).status === 200, 'URA passa a pedir o documento');
+const cli = (await http('POST', '/api/customers', { name: 'Cliente da URA', document: '529.982.247-25', phone: '11 97654-3210' }, A)).data;
+const notesOf = async (convId) => (await msgs(convId)).filter((m) => m.senderType === 'system').map((m) => m.body);
+const pid = await ring('5521912340000');
+await until(async () => (await ctl('state')).plays.some((p) => p.chan === pid.chan && p.media.endsWith('/documento')), 'pedido do documento');
+check((await ctl('state')).plays.some((p) => p.chan === pid.chan && p.media.endsWith('/documento')), 'número desconhecido: URA pede o documento');
+check(!(await ctl('state')).plays.some((p) => p.chan === pid.chan && p.media.endsWith('/menu')), 'menu só depois do documento');
+for (const d of '52998224725#') await ctl('dtmf', { chan: pid.chan, digit: d });
+await until(async () => (await ctl('state')).plays.some((p) => p.chan === pid.chan && p.media.endsWith('/menu')), 'menu após documento');
+check((await ctl('state')).plays.some((p) => p.chan === pid.chan && p.media.endsWith('/menu')), 'depois do documento segue para o menu');
+const linked = (await db.query('SELECT "customerId" FROM contacts WHERE id = $1', [pid.call.contactId])).rows[0]?.customerId;
+check(linked === cli.id, 'cliente identificado pelo documento: contato vinculado ao cadastro');
+check((await notesOf(pid.call.conversationId)).some((b) => b.includes('Cliente identificado pelo documento na URA: Cliente da URA')), 'nota para o atendente com o cliente identificado');
+await ctl('hangup', { chan: pid.chan });
+
+const pid2 = await ring('5521912340001');
+await until(async () => (await ctl('state')).plays.some((p) => p.chan === pid2.chan && p.media.endsWith('/documento')), 'pedido do documento 2');
+for (const d of '11144477735#') await ctl('dtmf', { chan: pid2.chan, digit: d });
+await until(async () => (await notesOf(pid2.call.conversationId)).some((b) => b.includes('sem cadastro')), 'documento sem cadastro');
+check((await notesOf(pid2.call.conversationId)).some((b) => b.includes('Documento informado na URA sem cadastro: •••.•••.777-35')), 'documento sem cadastro: nota com o documento mascarado');
+await ctl('hangup', { chan: pid2.chan });
+
+const pid3 = await ring('5511976543210');
+await until(async () => (await notesOf(pid3.call.conversationId)).some((b) => b.includes('reconhecido pelo telefone')), 'reconhecido pelo telefone');
+check((await notesOf(pid3.call.conversationId)).some((b) => b.includes('Cliente reconhecido pelo telefone: Cliente da URA')), 'cliente que liga do número cadastrado é reconhecido sem digitar nada');
+await sleep(300);
+check(!(await ctl('state')).plays.some((p) => p.chan === pid3.chan && p.media.endsWith('/documento')), 'cliente reconhecido não precisa informar o documento');
+await ctl('hangup', { chan: pid3.chan });
+
+const pid4 = await ring('5521912340002');
+await until(async () => (await ctl('state')).plays.some((p) => p.chan === pid4.chan && p.media.endsWith('/documento')), 'pedido do documento 4');
+await until(async () => (await notesOf(pid4.call.conversationId)).some((b) => b.includes('não informou o documento')), 'sem documento', 20000, 300);
+check((await notesOf(pid4.call.conversationId)).some((b) => b.includes('não informou o documento')), 'sem digitar nada: segue depois do prazo');
+await ctl('hangup', { chan: pid4.chan });
+await http('PATCH', `/api/channels/${CH}`, { settings: { voice: { identifyDocument: false } } }, A);
+
 anaSock.close();
 supSock.close();
 await db.end();

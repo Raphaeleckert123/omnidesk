@@ -1,4 +1,4 @@
-export type BlockType = 'start' | 'message' | 'menu' | 'question' | 'condition' | 'http' | 'ai' | 'transfer' | 'end';
+export type BlockType = 'start' | 'message' | 'menu' | 'question' | 'identify' | 'condition' | 'http' | 'ai' | 'transfer' | 'end';
 
 export interface FlowGraph {
   nodes: { id: string; type: BlockType; position: { x: number; y: number }; data: Record<string, any> }[];
@@ -10,6 +10,7 @@ export const BLOCKS: Record<BlockType, { label: string; color: string; descripti
   message: { label: 'Mensagem', color: '#4f46e5', description: 'Envia um texto ao cliente' },
   menu: { label: 'Menu', color: '#7c3aed', description: 'Opções numeradas (URA)' },
   question: { label: 'Pergunta', color: '#0891b2', description: 'Pergunta e guarda a resposta' },
+  identify: { label: 'Identificar cliente', color: '#0d9488', description: 'Pede o CPF/CNPJ e localiza o cadastro' },
   condition: { label: 'Condição', color: '#d97706', description: 'Horário ou valor de variável' },
   http: { label: 'Integração (API)', color: '#059669', description: 'Consulta um sistema externo' },
   ai: { label: 'Assistente IA', color: '#c026d3', description: 'IA responde com a base de conhecimento' },
@@ -37,6 +38,7 @@ export function outputsOf(type: BlockType, data: Record<string, any>): { id: str
       ? [{ id: 'open', label: 'Aberto' }, { id: 'closed', label: 'Fechado' }]
       : [{ id: 'true', label: 'Sim' }, { id: 'false', label: 'Não' }];
     case 'http': return [{ id: 'success', label: 'Sucesso' }, { id: 'error', label: 'Erro' }];
+    case 'identify': return [{ id: 'found', label: 'Cliente encontrado' }, { id: 'notfound', label: 'Não encontrado' }];
     case 'ai': return [{ id: 'handoff', label: 'Chamar atendente' }, { id: 'resolved', label: 'Resolvido' }];
     default: return [];
   }
@@ -47,6 +49,7 @@ export function defaultData(type: BlockType): Record<string, any> {
     case 'message': return { text: 'Digite a mensagem' };
     case 'menu': return { text: 'Escolha uma opção:', options: [{ id: rid(), label: 'Opção 1' }, { id: rid(), label: 'Opção 2' }], invalidText: 'Opção inválida.', maxRetries: 3 };
     case 'question': return { text: 'Qual é o seu nome?', variable: 'nome', validation: 'text' };
+    case 'identify': return { text: 'Para localizar seu cadastro, informe seu CPF ou CNPJ (só os números).', invalidText: 'Documento inválido. Confira e envie novamente (só os números).', maxRetries: 3, skipIfKnown: true };
     case 'condition': return { mode: 'business_hours' };
     case 'http': return { method: 'GET', url: 'https://', saveAs: 'resposta', headers: [] };
     case 'ai': return { text: 'Olá! Sou o assistente virtual. Como posso ajudar?', instructions: '', maxTurns: 6 };

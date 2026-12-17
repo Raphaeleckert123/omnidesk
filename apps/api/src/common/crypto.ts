@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 import type { ValueTransformer } from 'typeorm';
 import { config } from '../config.js';
 
@@ -37,7 +37,16 @@ export function sha256(value: string): string {
 const derive = (info: string) => Buffer.from(hkdfSync('sha256', config.encryptionKey, Buffer.alloc(0), info, 32));
 const DATA_KEY = derive('omnidesk:conteudo:v1');
 const FILE_KEY = derive('omnidesk:arquivos:v1');
+const INDEX_KEY = derive('omnidesk:indice:v1');
 const TEXT_PREFIX = 'enc1:';
+
+/**
+ * Índice cego: permite achar um dado cifrado (ex.: CPF) pela igualdade sem guardá-lo em claro. HMAC com chave
+ * própria: sem a chave mestra, o banco vazado não permite testar CPFs.
+ */
+export function blindIndex(kind: string, value: string): string {
+  return createHmac('sha256', INDEX_KEY).update(`${kind}:${value}`).digest('hex');
+}
 const FILE_MAGIC = Buffer.from('OMNIENC1');
 
 export const isSealed = (v: unknown): v is string => typeof v === 'string' && v.startsWith(TEXT_PREFIX);

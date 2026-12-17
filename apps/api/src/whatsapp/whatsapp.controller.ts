@@ -6,6 +6,7 @@ import type { Request } from 'express';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Repository } from 'typeorm';
 import { Public } from '../common/decorators.js';
+import { CampaignsService } from '../campaigns/campaigns.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { Channel, Contact, Message } from '../entities/index.js';
 import type { DeliveryStatus } from '../entities/message.entity.js';
@@ -28,6 +29,7 @@ export class WhatsAppController {
   constructor(
     private readonly client: WhatsAppClient,
     private readonly conversations: ConversationsService,
+    private readonly campaigns: CampaignsService,
     private readonly realtime: RealtimeService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
@@ -115,7 +117,11 @@ export class WhatsAppController {
     const status = map[s.status];
     if (!status) return;
     const msg = await this.messages.findOneBy({ tenantId: channel.tenantId, externalId: s.id });
-    if (!msg) return;
+    if (!msg) {
+      // Não é mensagem de um atendimento: pode ser um envio de campanha.
+      await this.campaigns.onStatus(s.id, status as 'sent' | 'delivered' | 'read' | 'failed', s.errors?.[0]?.title ?? s.errors?.[0]?.message);
+      return;
+    }
     await this.messages.update(msg.id, { deliveryStatus: status });
     this.realtime.toAgents([rooms.supervisors(channel.tenantId), ...(msg.senderUserId ? [rooms.user(msg.senderUserId)] : [])], 'message_status', {
       conversationId: msg.conversationId, messageId: msg.id, deliveryStatus: status,
@@ -138,7 +144,7 @@ interface WaMessage {
   location?: { latitude: number; longitude: number; name?: string };
   interactive?: { button_reply?: { title: string }; list_reply?: { title: string } };
 }
-interface WaStatus { id: string; status: string }
+interface WaStatus { id: string; status: string; errors?: { code?: number; title?: string; message?: string }[] }
 interface WebhookBody {
   entry?: { changes?: { value?: { metadata?: { phone_number_id?: string }; contacts?: WaContact[]; messages?: WaMessage[]; statuses?: WaStatus[] } }[] }[];
 }

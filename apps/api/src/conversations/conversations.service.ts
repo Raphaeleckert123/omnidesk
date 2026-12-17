@@ -13,6 +13,8 @@ import { toVisitorMessage } from './channel-dispatcher.service.js';
 import { protocolOf, toView, withViewJoins } from './conversation-view.js';
 import type { ListConversationsQuery, TransferDto, UpdateContactDto } from './conversations.dto.js';
 import { MessagingService } from './messaging.service.js';
+import { CustomersService } from '../customers/customers.service.js';
+import { CampaignsService } from '../campaigns/campaigns.service.js';
 import { RoutingService } from './routing.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 
@@ -41,6 +43,8 @@ export class ConversationsService {
     private readonly media: MediaService,
     private readonly whatsapp: WhatsAppClient,
     private readonly ai: AiService,
+    private readonly customers: CustomersService,
+    private readonly campaigns: CampaignsService,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
     @InjectRepository(Department) private readonly departments: Repository<Department>,
@@ -93,6 +97,23 @@ export class ConversationsService {
 
       const say = async (body: string, meta: Record<string, unknown> | null = null) =>
         pending.push({ conv: conv!, msg: await this.messaging.save(conv!, { senderType: 'bot', body, meta }, em) });
+      const note = async (body: string, meta: Record<string, unknown> | null = null) =>
+        pending.push({ conv: conv!, msg: await this.messaging.save(conv!, { senderType: 'system', body, meta, internal: true }, em) });
+
+      if (isNew) {
+        // Cliente que volta: reconhecido pelo telefone (cadastro de clientes).
+        const known = await this.customers.recognize(contact, em);
+        if (known) await note(`👤 Cliente reconhecido pelo telefone: ${known.name}`, { event: 'customer', customerId: known.id, by: 'phone' });
+        // Resposta a uma campanha: avisa o atendente do que foi enviado e etiqueta o atendimento.
+        if (channel.type === 'whatsapp') {
+          const origin = await this.campaigns.replyOrigin(channel.tenantId, contact, input.body ?? '', em);
+          if (origin) {
+            await note(`📣 Respondeu à campanha "${origin.campaignName}" (enviada ${origin.sentAt.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}): ${origin.text}`, { event: 'campaign_reply', campaignId: origin.campaignId });
+            if (origin.tagId) await em.update(Conversation, conv.id, { tagIds: [origin.tagId] });
+            if (origin.optOut) await note('🚫 O cliente pediu para não receber mais campanhas (marcado no cadastro).', { event: 'opt_out' });
+          }
+        }
+      }
 
       if (conv.status === 'bot') {
         const flowId = channel.settings?.flowId;
@@ -109,6 +130,9 @@ export class ConversationsService {
             if (text.trim()) await say(text, typeof out === 'string' ? null : out.meta);
           }
           if (result.contactPatch && Object.keys(result.contactPatch).length) await em.update(Contact, contact.id, result.contactPatch);
+          if (result.identified) {
+            await note(`👤 Cliente identificado pelo documento: ${result.identified.name}${result.identified.created ? ' (novo cadastro)' : ''}`, { event: 'customer', customerId: result.identified.id, by: 'document' });
+          }
           await em.update(Conversation, conv.id, { botState: result.state });
           decision = result;
         } else {
@@ -207,8 +231,9 @@ export class ConversationsService {
     }
     if (q.search) {
       const term = `%${q.search.replace(/[%_\\]/g, '\\$&')}%`;
-      qb.andWhere(new Brackets((w) => w.where('ct.name ILIKE :term', { term }).orWhere('ct.email ILIKE :term').orWhere('ct.phone ILIKE :term')));
+      qb.andWhere(new Brackets((w) => w.where('ct.name ILIKE :term', { term }).orWhere('ct.email ILIKE :term').orWhere('ct.phone ILIKE :term').orWhere('cu.name ILIKE :term')));
     }
+    if (q.tagId) qb.andWhere('(:tag = ANY(c.tagIds) OR :tag = ANY(cu.tagIds))', { tag: q.tagId });
     qb.orderBy(q.view === 'queue' ? 'c.queuedAt' : 'c.lastMessageAt', q.view === 'queue' ? 'ASC' : 'DESC').limit(q.view === 'closed' ? 50 : 200);
     return (await qb.getRawMany()).map(toView);
   }
@@ -228,8 +253,11 @@ export class ConversationsService {
   /** Histórico de atendimentos anteriores do mesmo contato. */
   async contactHistory(user: AuthUser, id: string) {
     const conv = await this.findAccessible(user, id);
+    // Com cliente cadastrado, junta os atendimentos de todos os canais dele (WhatsApp, chat, telefone).
+    const contact = await this.contacts.findOneBy({ id: conv.contactId });
     const raws = await withViewJoins(this.conversations.createQueryBuilder('c'))
-      .where('c.tenantId = :tid AND c.contactId = :cid AND c.id <> :id', { tid: user.tenantId, cid: conv.contactId, id: conv.id })
+      .where('c.tenantId = :tid AND c.id <> :id', { tid: user.tenantId, id: conv.id })
+      .andWhere(contact?.customerId ? 'ct.customerId = :cust' : 'c.contactId = :cid', { cust: contact?.customerId, cid: conv.contactId })
       .orderBy('c.createdAt', 'DESC').limit(20).getRawMany();
     return raws.map(toView);
   }

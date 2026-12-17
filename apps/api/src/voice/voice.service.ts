@@ -14,6 +14,8 @@ import type { CallStatus } from '../entities/voice-call.entity.js';
 import type { VoiceSettings } from '../entities/channel.entity.js';
 import { MediaService } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
+import { CustomersService } from '../customers/customers.service.js';
+import { cleanDocument, maskDocument } from '../common/documents.js';
 import { InternalCallsService } from './internal-calls.service.js';
 import { AcdStore, queueScore, type AgentState, type AgentVoiceStatus, type LiveCall } from './acd.store.js';
 import { AriClient, AriError, type AriChannel, type AriEvent } from './ari.client.js';
@@ -21,6 +23,8 @@ import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredent
 import { checkAllowed, dialString, failureText, NumberError, numberVariants, outboundRules, parseNumber } from './outbound.js';
 import type { PromptName } from './prompts.js';
 
+/** Segundos para digitar o documento (renova a cada tecla). */
+const DOC_SECONDS = 10;
 const DEFAULTS = { ivrTimeoutSeconds: 6, maxWaitSeconds: 600, wrapUpSeconds: 10, ringSeconds: 20, record: true } as const;
 /** Gravações de chamada podem ser longas: WAV 8 kHz ≈ 58 MB por hora. */
 const MAX_RECORDING_BYTES = 300 * 1024 * 1024;
@@ -55,6 +59,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     private readonly media: MediaService,
     private readonly audit: AuditService,
     private readonly internal: InternalCallsService,
+    private readonly customers: CustomersService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
@@ -308,12 +313,27 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       return;
     }
     await this.play(call, 'saudacao');
+    // Cliente que volta: reconhecido pelo número; sem isso, a URA pode pedir o CPF/CNPJ.
+    const known = await this.customers.recognize(contact);
+    if (known) await this.note(conv, `👤 Cliente reconhecido pelo telefone: ${known.name}`, { event: 'customer', callId: call.id, customerId: known.id, by: 'phone' }, true);
+    else if (v.identifyDocument && (await this.hasPrompt(channel.id, 'documento'))) {
+      await this.play(call, 'documento');
+      await this.store.patchCall(call.id, { step: 'doc', digits: '', ivrUntil: Date.now() + (DOC_SECONDS + 60) * 1000 });
+      this.board(tenantId);
+      return;
+    }
+    await this.menuOrQueue(call, channel);
+  }
+
+  /** Depois da saudação (e do documento): menu da URA, se houver, ou direto para a fila padrão. */
+  private async menuOrQueue(call: LiveCall, channel: Channel) {
+    const v = this.settings(channel);
     const ivr = (v.ivr ?? []).filter((o) => /^[0-9]$/.test(o.digit));
     if (ivr.length && (await this.hasPrompt(channel.id, 'menu'))) {
       // Toca o menu e espera a tecla. O prazo conta do fim do menu (playbackDone); este é só o limite de segurança.
       await this.play(call, 'menu');
-      await this.store.patchCall(call.id, { ivrUntil: Date.now() + (v.ivrTimeoutSeconds + 60) * 1000 });
-      this.board(tenantId);
+      await this.store.patchCall(call.id, { step: '', ivrUntil: Date.now() + (v.ivrTimeoutSeconds + 60) * 1000 });
+      this.board(call.tenantId);
       return;
     }
     await this.toQueue(call.id, channel.settings?.defaultDepartmentId ?? null, 0);
@@ -323,6 +343,18 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const call = await this.store.getCall(callId);
     if (!call || call.status !== 'ivr') return;
     const channel = await this.channels.findOneBy({ id: call.channelId });
+    if (call.step === 'doc') {
+      if (call.playback) {
+        await this.store.patchCall(call.id, { playback: '' });
+        await this.ari.quiet(call.node, 'DELETE', `/playbacks/${call.playback}`);
+      }
+      if (digit === '#') return this.documentEntered(call.id);
+      if (!/^[0-9]$/.test(digit)) return;
+      const digits = `${call.digits ?? ''}${digit}`;
+      await this.store.patchCall(call.id, { digits, ivrUntil: Date.now() + DOC_SECONDS * 1000 });
+      if (digits.length >= 14) return this.documentEntered(call.id);
+      return;
+    }
     const opt = (this.settings(channel).ivr ?? []).find((o) => o.digit === digit);
     if (!opt) return; // tecla sem opção: continua esperando
     if (call.playback) {
@@ -330,6 +362,32 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       await this.ari.quiet(call.node, 'DELETE', `/playbacks/${call.playback}`);
     }
     await this.toQueue(call.id, opt.departmentId, opt.priority ?? 0, `URA: tecla ${digit}`);
+  }
+
+  /** Fim da digitação do documento (# , 14 dígitos ou tempo esgotado): procura o cliente e segue para o menu. */
+  private async documentEntered(callId: string) {
+    const call = await this.store.getCall(callId);
+    if (!call || call.status !== 'ivr' || call.step !== 'doc') return;
+    await this.store.patchCall(call.id, { step: '', digits: '', ivrUntil: 0 });
+    const conv = await this.conversations.findOneByOrFail({ id: call.conv });
+    const digits = call.digits ?? '';
+    if (digits) {
+      let doc: string | null = null;
+      try { doc = cleanDocument(digits); } catch { /* inválido */ }
+      const found = doc ? await this.customers.byDocument(call.tenantId, doc) : null;
+      if (found) {
+        await this.contacts.update(call.contact, { customerId: found.id });
+        await this.note(conv, `👤 Cliente identificado pelo documento na URA: ${found.name}`, { event: 'customer', callId: call.id, customerId: found.id, by: 'document' }, true);
+        await this.messaging.emitConversation(conv.id);
+      } else {
+        await this.note(conv, doc ? `Documento informado na URA sem cadastro: ${maskDocument(doc)}` : 'Documento informado na URA é inválido', { event: 'customer', callId: call.id, by: 'document', found: false }, true);
+      }
+    } else {
+      await this.note(conv, 'URA: o cliente não informou o documento', { event: 'customer', callId: call.id, by: 'document', found: false }, true);
+    }
+    const channel = await this.channels.findOneBy({ id: call.channelId });
+    if (!channel) return;
+    await this.menuOrQueue({ ...call, step: '', digits: '', ivrUntil: 0 }, channel);
   }
 
   /** Coloca a chamada na fila do setor (ou do setor padrão / primeiro setor). */
@@ -372,9 +430,9 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     if (call.status === 'queued') await this.waitingAudio(call);
     else if (call.status === 'answered' && call.held) await this.holdAudio(call);
     else if (call.status === 'ivr' && call.ivrUntil) {
-      // Fim do menu da URA: a partir de agora o cliente tem ivrTimeoutSeconds para teclar.
+      // Fim do áudio da URA: a partir de agora o cliente tem o prazo para teclar.
       const v = this.settings(await this.channels.findOneBy({ id: call.channelId }));
-      await this.store.patchCall(callId, { ivrUntil: Date.now() + v.ivrTimeoutSeconds * 1000 });
+      await this.store.patchCall(callId, { ivrUntil: Date.now() + (call.step === 'doc' ? DOC_SECONDS : v.ivrTimeoutSeconds) * 1000 });
     }
     else if (call.status === 'closed_hours' || call.status === 'unanswered') await this.hangupCustomer(call, call.status);
   }
@@ -698,7 +756,9 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
             else if (now - c.started > 12 * 3600_000) void this.run(c.chan, () => this.finish(c, 'limite de 12 h'));
             continue;
           }
-          if (c.status === 'ivr' && c.ivrUntil && now > c.ivrUntil) {
+          if (c.status === 'ivr' && c.step === 'doc' && c.ivrUntil && now > c.ivrUntil) {
+            void this.run(c.chan, () => this.documentEntered(c.id));
+          } else if (c.status === 'ivr' && c.ivrUntil && now > c.ivrUntil) {
             void this.run(c.chan, () => this.toQueue(c.id, chans.get(c.channelId)?.settings?.defaultDepartmentId ?? null, 0, 'URA: nenhuma tecla'));
           } else if (c.status === 'queued' && c.enq && now - c.enq > v.maxWaitSeconds * 1000) {
             void this.run(c.chan, () => this.overflow(c.id));

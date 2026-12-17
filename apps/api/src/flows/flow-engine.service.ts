@@ -1,11 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { isOpen } from '../common/business-hours.js';
-import { validCnpj, validCpf } from '../common/documents.js';
+import { cleanDocument, validCnpj, validCpf } from '../common/documents.js';
+import { normalizePhone, phoneKey } from '../common/phone.js';
+import { documentHash } from '../customers/customers.service.js';
 import { safeFetch } from '../common/safe-fetch.js';
 import { AiService } from '../ai/ai.service.js';
 import { AiError } from '../ai/providers.js';
-import { Contact, Flow, Tenant } from '../entities/index.js';
+import { Contact, Customer, Flow, Tenant } from '../entities/index.js';
 import type { BotState, Conversation } from '../entities/conversation.entity.js';
 import type { FlowGraph, FlowNode } from '../entities/flow.entity.js';
 
@@ -19,6 +21,8 @@ export interface BotResult {
   departmentId?: string | null;
   state: BotState | null;
   contactPatch?: Partial<Pick<Contact, 'name' | 'email' | 'phone'>>;
+  /** Cliente identificado pelo documento neste passo (vira nota para o atendente). */
+  identified?: { id: string; name: string; created: boolean } | null;
 }
 
 interface Ctx {
@@ -32,6 +36,7 @@ interface Ctx {
   contactPatch: BotResult['contactPatch'];
   /** 1ª mensagem do cliente (início do fluxo): o bloco de IA responde a ela se nenhum bloco a consumiu. */
   trigger: string | null;
+  identified: BotResult['identified'];
 }
 
 const MAX_STEPS = 60;
@@ -61,7 +66,7 @@ export class FlowEngine {
     if (!flow?.published) return { messages: [], outcome: 'transfer', departmentId: null, state: null };
 
     const ctx: Ctx = {
-      em, conv, contact, protocol, graph: flow.published, state: { ...initial, vars: { ...initial.vars } }, messages: [], contactPatch: undefined, trigger,
+      em, conv, contact, protocol, graph: flow.published, state: { ...initial, vars: { ...initial.vars } }, messages: [], contactPatch: undefined, trigger, identified: null,
     };
     if (!ctx.state.nodeId) ctx.state.nodeId = ctx.graph.nodes.find((n) => n.type === 'start')?.id ?? null;
 
@@ -95,6 +100,53 @@ export class FlowEngine {
         ctx.messages.push(this.interp(ctx, node.data.invalidText || (node.type === 'menu' ? 'Opção inválida.' : 'Resposta inválida. Tente novamente.')));
         if (node.type === 'menu') ctx.messages.push(this.menuText(ctx, node));
         return this.wait(ctx);
+      }
+
+      // Identificar cliente pelo CPF/CNPJ (quem já foi reconhecido pelo telefone pode pular a pergunta).
+      if (node.type === 'identify') {
+        if (!ctx.state.waiting || pendingInput === null) {
+          if (!ctx.state.waiting && ctx.contact.customerId && node.data.skipIfKnown !== false) {
+            const known = await ctx.em.findOneBy(Customer, { id: ctx.contact.customerId, tenantId: ctx.conv.tenantId });
+            if (known) {
+              this.setCustomerVars(ctx, known);
+              this.go(ctx, node, 'found');
+              continue;
+            }
+          }
+          ctx.messages.push(this.interp(ctx, node.data.text || 'Para localizar seu cadastro, informe seu CPF ou CNPJ (só os números).'));
+          ctx.state.waiting = true;
+          return this.wait(ctx);
+        }
+        const answer = pendingInput;
+        pendingInput = null;
+        ctx.trigger = null;
+        let doc: string | null = null;
+        try { doc = cleanDocument(answer); } catch { doc = null; }
+        if (!doc) {
+          ctx.state.retries++;
+          if (ctx.state.retries >= Number(node.data.maxRetries ?? 3)) { this.go(ctx, node, 'notfound'); continue; }
+          ctx.messages.push(this.interp(ctx, node.data.invalidText || 'Documento inválido. Confira e envie o CPF ou CNPJ novamente (só os números).'));
+          return this.wait(ctx);
+        }
+        ctx.state.vars.documento = doc;
+        let customer = await ctx.em.findOneBy(Customer, { tenantId: ctx.conv.tenantId, documentHash: documentHash(doc) });
+        let created = false;
+        if (!customer && node.data.createIfMissing) {
+          const phone = normalizePhone(ctx.contact.phone ?? (ctx.contact.channelType === 'whatsapp' ? ctx.contact.externalId : null));
+          customer = await ctx.em.save(Customer, ctx.em.create(Customer, {
+            tenantId: ctx.conv.tenantId, name: ctx.contact.name.slice(0, 120), document: doc, documentHash: documentHash(doc),
+            phone, phoneKey: phoneKey(phone), tagIds: [],
+          }));
+          created = true;
+        }
+        if (customer) {
+          await ctx.em.update(Contact, ctx.contact.id, { customerId: customer.id });
+          ctx.contact.customerId = customer.id;
+          this.setCustomerVars(ctx, customer);
+          ctx.identified = { id: customer.id, name: customer.name, created };
+        }
+        this.go(ctx, node, customer && !created ? 'found' : 'notfound');
+        continue;
       }
 
       // Assistente de IA: conversa com o cliente até resolver ou passar para um humano.
@@ -162,6 +214,11 @@ export class FlowEngine {
       ctx.messages.push({ text: 'Vou chamar um atendente para te ajudar. Só um instante!', meta: { ai: true, action: 'handoff', sources: [], reason: `IA indisponível: ${reason}` } });
       return 'handoff';
     }
+  }
+
+  private setCustomerVars(ctx: Ctx, c: Customer) {
+    ctx.state.vars.cliente_nome = c.name;
+    ctx.state.vars.cliente_id = c.id;
   }
 
   private menuText(ctx: Ctx, node: FlowNode) {
@@ -267,11 +324,11 @@ export class FlowEngine {
   }
 
   private wait(ctx: Ctx): BotResult {
-    return { messages: ctx.messages, outcome: 'wait', state: ctx.state, contactPatch: ctx.contactPatch };
+    return { messages: ctx.messages, outcome: 'wait', state: ctx.state, contactPatch: ctx.contactPatch, identified: ctx.identified };
   }
 
   private done(ctx: Ctx, outcome: 'transfer' | 'close', departmentId: string | null = null): BotResult {
-    return { messages: ctx.messages, outcome, departmentId, state: null, contactPatch: ctx.contactPatch };
+    return { messages: ctx.messages, outcome, departmentId, state: null, contactPatch: ctx.contactPatch, identified: ctx.identified };
   }
 
   /** Lê valores como contact.name, protocol ou vars.boleto.linhaDigitavel. */

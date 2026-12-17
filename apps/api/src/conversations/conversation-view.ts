@@ -1,5 +1,6 @@
 import type { SelectQueryBuilder } from 'typeorm';
 import { openJson, openText } from '../common/crypto.js';
+import { maskDocument } from '../common/documents.js';
 import type { Conversation } from '../entities/index.js';
 import type { AiInsights } from '../entities/conversation.entity.js';
 
@@ -9,6 +10,10 @@ export interface ConversationView {
   protocol: string;
   status: string;
   contact: { id: string; name: string; email: string | null; phone: string | null };
+  /** Cliente cadastrado reconhecido (documento mascarado; o completo fica no cadastro). */
+  customer: { id: string; name: string; document: string | null; tagIds: string[] } | null;
+  /** Etiquetas do atendimento. */
+  tagIds: string[];
   channel: { id: string; type: string; name: string };
   department: { id: string; name: string } | null;
   assignedUser: { id: string; name: string } | null;
@@ -35,7 +40,8 @@ export function withViewJoins(qb: SelectQueryBuilder<Conversation>) {
     .innerJoin('channels', 'ch', 'ch.id = c.channelId')
     .leftJoin('departments', 'd', 'd.id = c.departmentId')
     .leftJoin('users', 'u', 'u.id = c.assignedUserId')
-    .addSelect(['ct.name', 'ct.email', 'ct.phone', 'ch.type', 'ch.name', 'd.name', 'u.name']);
+    .leftJoin('customers', 'cu', 'cu.id = ct.customerId')
+    .addSelect(['ct.name', 'ct.email', 'ct.phone', 'ct.customerId', 'ch.type', 'ch.name', 'd.name', 'u.name', 'cu.name', 'cu.document', 'cu.tagIds']);
 }
 
 export function toView(raw: Record<string, any>): ConversationView {
@@ -44,6 +50,11 @@ export function toView(raw: Record<string, any>): ConversationView {
     protocol: protocolOf({ number: raw.c_number, createdAt: raw.c_createdAt }),
     status: raw.c_status,
     contact: { id: raw.c_contactId, name: raw.ct_name, email: raw.ct_email, phone: raw.ct_phone },
+    customer: raw.ct_customerId && raw.cu_name != null ? {
+      id: raw.ct_customerId, name: raw.cu_name, tagIds: pgArray(raw.cu_tagIds),
+      document: raw.cu_document ? maskDocument(openText(raw.cu_document)) : null,
+    } : null,
+    tagIds: pgArray(raw.c_tagIds),
     channel: { id: raw.c_channelId, type: raw.ch_type, name: raw.ch_name },
     department: raw.c_departmentId ? { id: raw.c_departmentId, name: raw.d_name } : null,
     assignedUser: raw.c_assignedUserId ? { id: raw.c_assignedUserId, name: raw.u_name } : null,
@@ -56,4 +67,11 @@ export function toView(raw: Record<string, any>): ConversationView {
     aiInsights: openJson<AiInsights>(raw.c_aiInsights),
     createdAt: raw.c_createdAt,
   };
+}
+
+/** Arrays do Postgres podem vir como texto ("{a,b}") em consultas cruas. */
+function pgArray(v: unknown): string[] {
+  if (Array.isArray(v)) return v as string[];
+  if (typeof v === 'string' && v.startsWith('{')) return v.slice(1, -1).split(',').filter(Boolean);
+  return [];
 }

@@ -91,7 +91,7 @@ export function SoundAlerts({ compact = false }: { compact?: boolean }) {
 function SoundToggle({ on, onClick, label, title, compact }: { on: boolean; onClick(): void; label: string; title: string; compact?: boolean }) {
   return (
     <button onClick={onClick} title={`${title}: ${on ? 'ligado' : 'desligado'}`} aria-pressed={on}
-      className={cx('flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition',
+      className={cx('flex h-7 flex-1 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium transition',
         on ? 'bg-brand-50 text-brand-700' : 'bg-slate-100 text-slate-400', !on && !compact && 'line-through')}>
       {on ? <IconBell size={14} /> : <IconBellOff size={14} />}{compact ? <span className="sr-only">{label}</span> : label}
     </button>

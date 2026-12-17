@@ -310,7 +310,7 @@ export function PhoneStatusButton({ collapsed }: { collapsed?: boolean }) {
   const { status } = phone.me;
   return (
     <button type="button" onClick={() => window.dispatchEvent(new Event(PHONE_OPEN_EVENT))} title={`Telefone: ${VOICE_STATUS_LABEL[status]}`}
-      className={cx('flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-slate-600 transition hover:bg-slate-100', collapsed && 'justify-center')}>
+      className={cx('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-slate-700 transition hover:bg-slate-100', collapsed && 'justify-center')}>
       <span className="relative">
         <IconPhone size={18} />
         <span className={cx('absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-white', DOT[status])} />

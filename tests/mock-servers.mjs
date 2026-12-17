@@ -90,7 +90,11 @@ export function startMock(port = 4010) {
 
     if (auth !== 'Bearer token-teste') return json(res, 401, { error: { message: 'token inválido' } });
     let m;
-    if (req.method === 'POST' && (m = url.pathname.match(/^\/v[\d.]+\/([^/]+)\/messages$/))) return json(res, 200, { messages: [{ id: `wamid.out.${++n}` }] });
+    if (req.method === 'POST' && (m = url.pathname.match(/^\/v[\d.]+\/([^/]+)\/messages$/))) {
+      // Número de teste que não tem WhatsApp: a Meta recusa o envio.
+      if (body.includes('"to":"5511900000000"')) return json(res, 400, { error: { message: 'Recipient phone number not in allowed list' } });
+      return json(res, 200, { messages: [{ id: `wamid.out.${++n}` }] });
+    }
     if (req.method === 'POST' && (m = url.pathname.match(/^\/v[\d.]+\/([^/]+)\/media$/))) return json(res, 200, { id: `media-up-${++n}` });
     if (req.method === 'GET' && (m = url.pathname.match(/^\/v[\d.]+\/([^/]+)\/message_templates$/))) {
       return json(res, 200, { data: [
