@@ -7,6 +7,8 @@ const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? val
 export class ListConversationsQuery {
   @IsIn(['mine', 'queue', 'all', 'closed']) view: 'mine' | 'queue' | 'all' | 'closed';
   @IsOptional() @IsString() @MaxLength(100) search?: string;
+  /** Etiqueta do atendimento ou do cliente. */
+  @IsOptional() @IsUUID() tagId?: string;
 }
 
 export class SendMessageDto {

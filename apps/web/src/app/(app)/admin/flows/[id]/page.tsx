@@ -294,6 +294,25 @@ function Inspector({ type, data, departments, onChange }: { type: BlockType; dat
         </>
       )}
 
+      {type === 'identify' && (
+        <>
+          {text('Pedido do documento', 'text', 3)}
+          {text('Mensagem de documento inválido', 'invalidText', 2)}
+          <Field label="Tentativas antes de seguir como não encontrado">
+            <Input type="number" min={1} max={10} value={data.maxRetries ?? 3} onChange={(e) => onChange({ maxRetries: Math.max(1, Math.min(10, Number(e.target.value) || 3)) })} />
+          </Field>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={data.skipIfKnown !== false} onChange={(e) => onChange({ skipIfKnown: e.target.checked })} />
+            Não perguntar se o cliente já foi reconhecido pelo telefone
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={!!data.createIfMissing} onChange={(e) => onChange({ createIfMissing: e.target.checked })} />
+            Cadastrar o cliente se o documento não existir (sai por &quot;Não encontrado&quot;)
+          </label>
+          <p className="text-xs text-slate-500">Encontrado: o atendimento é vinculado ao cadastro e as variáveis {'{{vars.cliente_nome}}'} e {'{{vars.documento}}'} ficam disponíveis.</p>
+        </>
+      )}
+
       {type === 'condition' && (
         <>
           <Field label="Verificar">

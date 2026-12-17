@@ -51,6 +51,10 @@ export interface LiveCall {
   held: number;
   transfers: number;
   missed: number;
+  /** URA: 'doc' = digitando o CPF/CNPJ. */
+  step?: 'doc' | '';
+  /** Dígitos teclados na etapa do documento. */
+  digits?: string;
   /** Atendente específico para quem a chamada foi transferida (vazio = qualquer um do setor). */
   target: string;
   /** 'out' = ligação feita pelo atendente (clicar para ligar). Vazio = recebida. */

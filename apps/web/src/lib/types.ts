@@ -21,6 +21,10 @@ export interface ConversationView {
   lastInboundAt: string | null;
   createdAt: string;
   aiInsights: AiInsights | null;
+  /** Cliente cadastrado vinculado ao contato (documento mascarado para atendentes). */
+  customer: { id: string; name: string; document: string | null; tagIds: string[] } | null;
+  /** Etiquetas do atendimento. */
+  tagIds: string[];
 }
 
 export interface AiInsights {
@@ -130,3 +134,28 @@ export interface InternalCallRow {
   startedAt: string; answeredAt: string | null; endedAt: string | null; talkSeconds: number | null; hangupCause: string | null;
   recording: { id: string; fileName: string; mimeType: string; size: number; url: string } | null;
 }
+
+export type TagScope = 'conversation' | 'customer';
+export interface Tag { id: string; name: string; color: string; scope: TagScope }
+
+export interface Customer {
+  id: string; name: string; phone: string | null; document: string | null; hasDocument: boolean; tagIds: string[]; optOut: boolean;
+  conversations?: number; lastConversationAt?: string | null; createdAt: string; updatedAt: string;
+  contacts?: { id: string; channelType: string; name: string; phone: string | null; email: string | null }[];
+}
+
+export type CampaignStatus = 'draft' | 'scheduled' | 'running' | 'paused' | 'done' | 'canceled';
+export type CampaignRepeat = 'none' | 'daily' | 'weekly' | 'monthly';
+export interface Campaign {
+  id: string; name: string; channelId: string;
+  template: { name: string; language: string; variables: string[] };
+  audience: { source: 'base' | 'csv'; tagIds?: string[]; tagMode?: 'any' | 'all' };
+  status: CampaignStatus; repeat: CampaignRepeat; nextRunAt: string | null; lastRunAt: string | null; run: number;
+  ratePerMinute: number; replyTagId: string | null; createdAt: string; updatedAt: string;
+  stats: Partial<Record<'total' | 'replied' | 'pending' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'skipped', number>>;
+  listSize?: number | null;
+}
+export const CAMPAIGN_STATUS_LABEL: Record<CampaignStatus, string> = {
+  draft: 'Rascunho', scheduled: 'Agendada', running: 'Enviando', paused: 'Pausada', done: 'Concluída', canceled: 'Cancelada',
+};
+export const REPEAT_LABEL: Record<CampaignRepeat, string> = { none: 'Uma vez', daily: 'Todo dia', weekly: 'Toda semana', monthly: 'Todo mês' };

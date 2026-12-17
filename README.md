@@ -91,6 +91,18 @@ Asterisk faz só o áudio; filas e regras ficam na API e no Redis, com várias i
 (e Kamailio na frente para crescer, com configuração pronta em `deploy/kamailio`). Instalação, firewall, NAT e capacidade medida em
 **[deploy/README.md](deploy/README.md#9-pabx-virtual-telefone)**.
 
+## Clientes, etiquetas e campanhas
+
+| Área | Recursos |
+|---|---|
+| **Cadastro de clientes** | Só o essencial: nome, documento (CPF/CNPJ, validado e único) e telefone. Busca por qualquer um dos três, importação de planilha CSV (cria ou atualiza pelo documento) e histórico de atendimentos de todos os canais. |
+| **Reconhecimento de quem volta** | Pelo telefone (WhatsApp e ligações, inclusive números antigos sem o nono dígito); pelo **documento informado no chatbot** (bloco "Identificar cliente" do editor de fluxos) e **na URA** (o cliente digita o CPF/CNPJ e tecla #). O atendente recebe uma nota com o cliente identificado. |
+| **Etiquetas** | De cliente (permanentes, ficam no cadastro e aparecem em todos os atendimentos) e de atendimento (valem só para aquela conversa). Filtro na lista de atendimentos e de clientes. |
+| **Campanhas (rotinas)** | Disparo de template aprovado do WhatsApp para clientes da base (por etiquetas) ou para uma lista CSV, cujas colunas viram variáveis (`{{nome}}`, `{{vencimento}}`...). Agora, agendado ou repetindo todo dia, semana ou mês; limite de envios por minuto; pausar, retomar e cancelar; entregue, lido, falhas e quem respondeu. A resposta do cliente abre o atendimento já com a mensagem da campanha e uma etiqueta; quem responde "SAIR" deixa de receber. |
+
+O documento fica cifrado no banco; a busca usa um índice cego (HMAC) e o atendente vê o documento mascarado
+(`•••.•••.247-25`). Campanhas e importações são só de administradores e supervisores, e ficam na auditoria.
+
 ## Segurança
 
 - Senhas com **Argon2id**; política de senha forte; tempo de resposta igual para e-mail existente ou não.
@@ -200,6 +212,7 @@ node fase2.test.mjs                     # Fase 2 (51 verificações)
 node fase3.test.mjs                     # Fase 3 (54 verificações)
 node cripto.test.mjs                    # criptografia em repouso (depois da Fase 2/3; precisa de DATABASE_URL e MEDIA_DIR)
 node backup.test.mjs                    # backup completo e restauração (depois do cripto; precisa do age, LOG_DIR e BACKUP_DIR)
+node clientes-campanhas.test.mjs        # clientes, etiquetas e campanhas (API com CAMPAIGN_TICK_MS=500; precisa de DATABASE_URL)
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
@@ -264,6 +277,9 @@ oferece apenas templates.
 | GET/PUT | `/api/settings/business-hours` | Horário de atendimento |
 | GET | `/api/channels/:id/templates` · `/api/media/:id?exp&sig` | Templates aprovados · mídia (link assinado) |
 | GET/POST/PATCH | `/api/users`, `/api/departments`, `/api/channels`, `/api/quick-replies` | Administração |
+| GET/POST/PATCH/DELETE · POST | `/api/customers` · `/api/customers/import` | Clientes e importação CSV |
+| GET/POST/PATCH/DELETE · PUT | `/api/tags` · `/api/conversations/:id/tags` · `/api/conversations/:id/customer` | Etiquetas e cliente do atendimento |
+| GET/POST/PATCH/DELETE · POST | `/api/campaigns` · `/api/campaigns/preview` · `/api/campaigns/:id/start\|pause\|resume\|cancel` | Campanhas de template |
 | GET | `/api/dashboard`, `/api/audit-logs` | Gestão |
 | GET/PUT · POST | `/api/settings/ai`, `/api/ai/providers`, `/api/ai/status` · `/api/ai/test` | Configuração e teste da IA |
 | GET/POST/PATCH/DELETE · POST | `/api/knowledge` · `/api/knowledge/search` | Base de conhecimento |

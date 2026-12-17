@@ -91,6 +91,8 @@ export interface VoiceSettings {
   ivr?: IvrOption[];
   /** Segundos esperando a tecla da URA antes de seguir para o setor padrão. */
   ivrTimeoutSeconds?: number;
+  /** Pede o CPF/CNPJ (teclado) antes do menu para reconhecer o cliente; precisa do áudio "documento". */
+  identifyDocument?: boolean;
   /** Gravar as chamadas atendidas (avise o cliente no áudio de saudação, LGPD). */
   record?: boolean;
   /** Tempo máximo na fila; depois disso vai para o setor de transbordo ou encerra com aviso. */

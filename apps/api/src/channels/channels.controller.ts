@@ -63,6 +63,7 @@ class OutboundDto {
 class VoiceDto {
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => IvrOptionDto) ivr?: IvrOptionDto[];
   @IsOptional() @IsInt() @Min(2) @Max(30) ivrTimeoutSeconds?: number;
+  @IsOptional() @IsBoolean() identifyDocument?: boolean;
   @IsOptional() @IsBoolean() record?: boolean;
   @IsOptional() @IsInt() @Min(15) @Max(3600) maxWaitSeconds?: number;
   @IsOptional() @IsUUID() overflowDepartmentId?: string | null;

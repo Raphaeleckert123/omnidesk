@@ -12,6 +12,7 @@ function summary(type: BlockType, d: Record<string, any>, deptName: (id: string)
     case 'start': return 'Primeira mensagem do cliente';
     case 'message': case 'menu': return d.text ?? '';
     case 'question': return `${d.text ?? ''}\n→ {{vars.${d.variable ?? '?'}}} · ${VALIDATIONS[d.validation ?? 'text']}`;
+    case 'identify': return `${d.text ?? ''}\n→ {{vars.cliente_nome}}${d.skipIfKnown !== false ? ' · pula se já reconhecido' : ''}${d.createIfMissing ? ' · cadastra se novo' : ''}`;
     case 'condition': return d.mode === 'business_hours' ? 'Está no horário de atendimento?' : `{{vars.${d.variable ?? '?'}}} ${OPERATORS[d.operator] ?? '?'} ${d.value ?? ''}`;
     case 'http': return `${d.method} ${d.url}\n→ {{vars.${d.saveAs ?? '?'}}}`;
     case 'ai': return `${d.text ? d.text + '\n' : ''}Até ${d.maxTurns ?? 6} respostas · usa a base de conhecimento`;

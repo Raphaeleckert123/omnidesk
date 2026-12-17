@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import {
-  IconBook, IconBuilding, IconChart, IconChevronLeft, IconChevronRight, IconClock, IconDatabase, IconFlow, IconInbox, IconLogout, IconMonitor,
-  IconMoon, IconPhone, IconPlug, IconReply, IconShield, IconSparkles, IconSun, IconSwitchboard, IconUsers,
+  IconBook, IconBuilding, IconChart, IconChevronLeft, IconChevronRight, IconClock, IconDatabase, IconFlow, IconIdCard, IconInbox, IconLogout, IconMegaphone, IconMonitor,
+  IconMoon, IconPhone, IconPlug, IconReply, IconShield, IconSparkles, IconSun, IconSwitchboard, IconTag, IconUsers,
 } from '@/components/icons';
 import { PhoneDock, PhoneStatusButton } from '@/components/PhoneWidget';
 import { SoundAlerts } from '@/components/sound-alerts';
@@ -23,8 +23,10 @@ const MENU_KEY = 'omnidesk:menu-recolhido';
 const NAV: { section?: string; items: NavItem[] }[] = [
   { items: [
     { href: '/inbox', label: 'Atendimentos', icon: IconInbox },
+    { href: '/customers', label: 'Clientes', icon: IconIdCard },
     { href: '/dashboard', label: 'Painel', icon: IconChart, roles: ['admin', 'supervisor'] },
     { href: '/voice', label: 'Telefone', icon: IconPhone },
+    { href: '/campaigns', label: 'Campanhas', icon: IconMegaphone, roles: ['admin', 'supervisor'] },
   ] },
   { section: 'Configurações', items: [
     { href: '/admin/users', label: 'Usuários', icon: IconUsers, roles: ['admin'] },
@@ -36,6 +38,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     { href: '/admin/ai', label: 'Inteligência artificial', icon: IconSparkles, roles: ['admin'] },
     { href: '/admin/knowledge', label: 'Base de conhecimento', icon: IconBook, roles: ['admin', 'supervisor'] },
     { href: '/admin/quick-replies', label: 'Respostas rápidas', icon: IconReply, roles: ['admin', 'supervisor'] },
+    { href: '/admin/tags', label: 'Etiquetas', icon: IconTag, roles: ['admin', 'supervisor'] },
     { href: '/admin/audit', label: 'Auditoria', icon: IconShield, roles: ['admin'] },
     { href: '/admin/backups', label: 'Backups', icon: IconDatabase, roles: ['admin'], platform: true },
   ] },
@@ -97,36 +100,36 @@ function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-full">
-      <aside className={cx('flex shrink-0 flex-col border-r border-slate-200 bg-white transition-[width] duration-200', collapsed ? 'w-16' : 'w-60')}>
+      <aside className={cx('flex shrink-0 flex-col border-r border-slate-200 bg-white transition-[width] duration-200', collapsed ? 'w-14' : 'w-56')}>
         <div className="rgb-line h-0.5" />
-        <div className={cx('flex items-center gap-2 py-4', collapsed ? 'justify-center px-2' : 'px-5')}>
-          <div className="rgb-flow flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-bold text-on-brand shadow-sm">O</div>
+        <div className={cx('flex items-center gap-2 py-2.5', collapsed ? 'justify-center px-2' : 'px-4')}>
+          <div className="rgb-flow flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sm font-bold text-on-brand shadow-sm">O</div>
           {!collapsed && (
             <div className="min-w-0">
-              <div className="font-semibold leading-tight">OmniDesk</div>
-              <div className="truncate text-xs text-slate-500">{user.tenantName}</div>
+              <div className="text-sm font-semibold leading-tight text-slate-900">OmniDesk</div>
+              <div className="truncate text-[11px] text-slate-500">{user.tenantName}</div>
             </div>
           )}
         </div>
 
-        <nav className={cx('flex-1 space-y-5 overflow-y-auto py-2', collapsed ? 'px-2' : 'px-3')}>
+        <nav className={cx('flex-1 space-y-2.5 overflow-y-auto pb-2', collapsed ? 'px-1.5' : 'px-2')}>
           {NAV.map((group, i) => {
             const items = group.items.filter((it) => (!it.roles || it.roles.includes(user.role)) && (!it.platform || platformAdmin));
             if (!items.length) return null;
             return (
-              <div key={i} className="space-y-0.5">
+              <div key={i} className="space-y-px">
                 {group.section && (collapsed
-                  ? <div className="mx-2 mb-2 border-t border-slate-200" />
-                  : <div className="mb-1 px-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{group.section}</div>)}
+                  ? <div className="mx-2 mb-1.5 border-t border-slate-200" />
+                  : <div className="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{group.section}</div>)}
                 {items.map((it) => {
                   const active = pathname.startsWith(it.href);
                   const Icon = it.icon;
                   return (
                     <Link key={it.href} href={it.href} title={collapsed ? it.label : undefined}
-                      className={cx('group relative flex items-center gap-2.5 rounded-lg py-2 text-sm transition', collapsed ? 'justify-center px-2' : 'px-3',
-                        active ? 'bg-brand-50 font-medium text-brand-700' : 'text-slate-600 hover:bg-slate-100')}>
-                      {active && <span className="rgb-flow absolute inset-y-1.5 left-0 w-0.5 rounded-full" />}
-                      <Icon size={18} />
+                      className={cx('group relative flex items-center gap-2 rounded-md py-[5px] text-[13px] leading-5 transition', collapsed ? 'justify-center px-2' : 'px-2.5',
+                        active ? 'bg-brand-50 font-semibold text-brand-700' : 'font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900')}>
+                      {active && <span className="rgb-flow absolute inset-y-1 left-0 w-0.5 rounded-full" />}
+                      <Icon size={16} />
                       {!collapsed && <span className="truncate">{it.label}</span>}
                     </Link>
                   );
@@ -136,40 +139,41 @@ function Shell({ children }: { children: ReactNode }) {
           })}
         </nav>
 
-        <div className={cx('space-y-2 border-t border-slate-200', collapsed ? 'p-2' : 'p-3')}>
-          <PhoneStatusButton collapsed={collapsed} />
-          <SoundAlerts compact={collapsed} />
-          <button onClick={toggleStatus} disabled={busy} title={collapsed ? (available ? 'Disponível (clique para pausar)' : 'Em pausa (clique para ficar disponível)') : undefined}
-            className={cx('flex w-full items-center justify-between rounded-lg py-2 text-sm font-medium transition', collapsed ? 'justify-center px-2' : 'px-3',
-              available ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800')}>
-            <span className="flex items-center gap-2">
-              <span className={cx('h-2.5 w-2.5 rounded-full', available ? 'bg-emerald-500' : 'bg-amber-500')} />
-              {!collapsed && (available ? 'Disponível' : 'Em pausa')}
-            </span>
-            {!collapsed && <span className="text-xs opacity-70">alterar</span>}
-          </button>
+        <div className={cx('space-y-1.5 border-t border-slate-200', collapsed ? 'p-1.5' : 'p-2')}>
           {!connected && (
-            <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700" title="Sem conexão em tempo real. Reconectando...">
+            <div className="rounded-md bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700" title="Sem conexão em tempo real. Reconectando...">
               {collapsed ? '⚠' : 'Sem conexão em tempo real. Reconectando...'}
             </div>
           )}
-          <ThemeSwitch collapsed={collapsed} />
-          <Link href="/account" title={collapsed ? user.name : undefined} className={cx('flex items-center gap-2 rounded-lg py-1.5 hover:bg-slate-100', collapsed ? 'justify-center px-1' : 'px-2')}>
-            <Avatar name={user.name} className="h-8 w-8 text-xs" />
-            {!collapsed && (
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium">{user.name}</div>
-                <div className="text-xs text-slate-500">{ROLE_LABEL[user.role]}</div>
-              </div>
-            )}
-          </Link>
           <div className={cx('flex gap-1', collapsed && 'flex-col')}>
-            <button onClick={async () => { await logout(); router.replace('/login'); }} title="Sair do sistema"
-              className={cx('flex flex-1 items-center gap-2 rounded-lg py-1.5 text-sm text-slate-500 hover:bg-slate-100', collapsed ? 'justify-center px-2' : 'px-3')}>
-              <IconLogout size={16} />{!collapsed && 'Sair'}
+            <button onClick={toggleStatus} disabled={busy} title={available ? 'Disponível (clique para pausar)' : 'Em pausa (clique para ficar disponível)'}
+              className={cx('flex flex-1 items-center gap-2 rounded-md py-1.5 text-[13px] font-medium transition', collapsed ? 'justify-center px-2' : 'px-2.5',
+                available ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800')}>
+              <span className={cx('h-2 w-2 shrink-0 rounded-full', available ? 'bg-emerald-500' : 'bg-amber-500')} />
+              {!collapsed && (available ? 'Disponível' : 'Em pausa')}
+            </button>
+            <div className={collapsed ? '' : 'w-9 shrink-0'}><PhoneStatusButton collapsed /></div>
+          </div>
+          <div className={cx('flex gap-1', collapsed && 'flex-col')}>
+            <div className="min-w-0 flex-1"><SoundAlerts compact={collapsed} /></div>
+            <ThemeSwitch collapsed={collapsed} />
+          </div>
+          <div className={cx('flex items-center gap-0.5', collapsed && 'flex-col')}>
+            <Link href="/account" title={user.name} className={cx('flex min-w-0 items-center gap-2 rounded-md py-1 hover:bg-slate-100', collapsed ? 'justify-center px-1' : 'flex-1 px-1.5')}>
+              <Avatar name={user.name} className="h-7 w-7 shrink-0 text-[11px]" />
+              {!collapsed && (
+                <div className="min-w-0 flex-1 leading-tight">
+                  <div className="truncate text-[13px] font-medium text-slate-800">{user.name}</div>
+                  <div className="text-[11px] text-slate-500">{ROLE_LABEL[user.role]}</div>
+                </div>
+              )}
+            </Link>
+            <button onClick={async () => { await logout(); router.replace('/login'); }} title="Sair do sistema" aria-label="Sair do sistema"
+              className="flex items-center justify-center rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800">
+              <IconLogout size={16} />
             </button>
             <button onClick={() => toggleMenu()} title={collapsed ? 'Expandir menu' : 'Recolher menu'} aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'}
-              className="flex items-center justify-center rounded-lg px-2 py-1.5 text-slate-500 hover:bg-slate-100">
+              className="flex items-center justify-center rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800">
               {collapsed ? <IconChevronRight size={16} /> : <IconChevronLeft size={16} />}
             </button>
           </div>
@@ -189,33 +193,22 @@ const THEME_OPTIONS: { mode: ThemeMode; label: string; icon: ComponentType<{ siz
   { mode: 'system', label: 'Automático (do sistema)', icon: IconMonitor },
 ];
 
-/** Claro / escuro / automático e a animação de cores (gradiente azul que percorre o RGB). */
+/** Claro / escuro / automático (um botão que alterna) e a animação de cores (gradiente azul que percorre o RGB). */
 function ThemeSwitch({ collapsed }: { collapsed: boolean }) {
   const { prefs, setMode, setRgb } = useTheme();
-  if (collapsed) {
-    const i = THEME_OPTIONS.findIndex((o) => o.mode === prefs.mode);
-    const next = THEME_OPTIONS[(i + 1) % THEME_OPTIONS.length]!;
-    const Cur = THEME_OPTIONS[i]?.icon ?? IconMonitor;
-    return (
-      <button type="button" onClick={() => setMode(next.mode)} title={`Tema: ${THEME_OPTIONS[i]?.label}. Clique para ${next.label.toLowerCase()}`}
-        className="flex w-full items-center justify-center rounded-lg px-2 py-1.5 text-slate-500 hover:bg-slate-100">
-        <Cur size={16} />
-      </button>
-    );
-  }
+  const i = Math.max(0, THEME_OPTIONS.findIndex((o) => o.mode === prefs.mode));
+  const next = THEME_OPTIONS[(i + 1) % THEME_OPTIONS.length]!;
+  const Cur = THEME_OPTIONS[i]!.icon;
   return (
-    <div className="flex items-center gap-1">
-      <div className="flex flex-1 gap-0.5 rounded-lg bg-slate-100 p-0.5" role="radiogroup" aria-label="Tema">
-        {THEME_OPTIONS.map(({ mode, label, icon: Icon }) => (
-          <button key={mode} type="button" role="radio" aria-checked={prefs.mode === mode} title={label} onClick={() => setMode(mode)}
-            className={cx('flex flex-1 items-center justify-center rounded-md py-1 transition', prefs.mode === mode ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500 hover:text-slate-700')}>
-            <Icon size={15} />
-          </button>
-        ))}
-      </div>
+    <div className={cx('flex gap-1', collapsed && 'flex-col')}>
+      <button type="button" onClick={() => setMode(next.mode)} title={`Tema: ${THEME_OPTIONS[i]!.label}. Clique para ${next.label.toLowerCase()}`}
+        aria-label={`Tema: ${THEME_OPTIONS[i]!.label}`}
+        className="flex h-7 items-center justify-center rounded-md bg-slate-100 px-2 text-slate-600 transition hover:text-slate-900">
+        <Cur size={15} />
+      </button>
       <button type="button" onClick={() => setRgb(!prefs.rgb)} aria-pressed={prefs.rgb}
         title={prefs.rgb ? 'Animação de cores ligada (clique para desligar)' : 'Animação de cores desligada (clique para ligar)'}
-        className={cx('h-7 w-7 shrink-0 rounded-lg transition', prefs.rgb ? 'rgb-flow shadow-sm' : 'bg-slate-200')}>
+        className={cx('h-7 rounded-md transition', collapsed ? 'w-full' : 'w-7 shrink-0', prefs.rgb ? 'rgb-flow shadow-sm' : 'bg-slate-200')}>
         <span className="sr-only">Animação de cores</span>
       </button>
     </div>

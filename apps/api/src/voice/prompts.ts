@@ -3,6 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 /** Áudios que o administrador pode enviar para cada canal de voz. */
 export const PROMPTS = {
   saudacao: 'Saudação (toca ao atender; avise aqui se a chamada é gravada)',
+  documento: 'Pedido do documento (ex.: "Digite seu CPF ou CNPJ e tecle jogo da velha")',
   menu: 'Menu da URA (ex.: "Para financeiro, tecle 1...")',
   espera: 'Espera na fila (toca em repetição enquanto o cliente aguarda)',
   fora_horario: 'Fora do horário de atendimento',
