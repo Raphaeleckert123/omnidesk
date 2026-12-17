@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
+import { ChannelAiFields, cleanChannelAi, DEFAULT_CHANNEL_AI, type ChannelAi } from '@/components/channel-ai';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select, Textarea } from '@/components/ui';
 import { api } from '@/lib/api';
 import { apiOrigin } from '@/lib/origin';
@@ -9,13 +10,13 @@ import type { Department } from '@/lib/types';
 
 interface Channel {
   id: string; type: 'webchat' | 'whatsapp' | 'voice'; name: string; active: boolean; publicKey: string;
-  settings: { greeting?: string; departmentMenu?: boolean; defaultDepartmentId?: string | null; phoneNumberId?: string; wabaId?: string; color?: string; flowId?: string | null };
+  settings: { greeting?: string; departmentMenu?: boolean; defaultDepartmentId?: string | null; phoneNumberId?: string; wabaId?: string; color?: string; flowId?: string | null; ai?: ChannelAi };
   embedSnippet?: string; webhookUrl?: string; verifyToken?: string; hasAccessToken?: boolean; hasAppSecret?: boolean;
 }
 
 interface Form {
   id?: string; type: 'webchat' | 'whatsapp'; name: string; active: boolean;
-  greeting: string; departmentMenu: boolean; defaultDepartmentId: string; color: string; phoneNumberId: string; wabaId: string; flowId: string;
+  greeting: string; departmentMenu: boolean; defaultDepartmentId: string; color: string; phoneNumberId: string; wabaId: string; flowId: string; ai: ChannelAi;
   accessToken: string; appSecret: string;
 }
 
@@ -40,6 +41,7 @@ export default function ChannelsPage() {
       greeting: c?.settings.greeting ?? '', departmentMenu: c?.settings.departmentMenu ?? true,
       defaultDepartmentId: c?.settings.defaultDepartmentId ?? '', color: c?.settings.color ?? '#4f46e5',
       phoneNumberId: c?.settings.phoneNumberId ?? '', wabaId: c?.settings.wabaId ?? '', flowId: c?.settings.flowId ?? '', accessToken: '', appSecret: '',
+      ai: c?.settings.ai ?? DEFAULT_CHANNEL_AI,
     });
   }
 
@@ -48,6 +50,7 @@ export default function ChannelsPage() {
     setError('');
     const settings = {
       greeting: form.greeting, departmentMenu: form.departmentMenu, defaultDepartmentId: form.defaultDepartmentId || null, flowId: form.flowId || null,
+      ai: cleanChannelAi({ ...form.ai, autoReply: !form.flowId && form.ai.mode === 'custom' && !!form.ai.autoReply }),
       ...(form.type === 'webchat' ? { color: form.color } : { phoneNumberId: form.phoneNumberId, wabaId: form.wabaId }),
     };
     const secrets = form.type === 'whatsapp' && (form.accessToken || form.appSecret)
@@ -74,7 +77,10 @@ export default function ChannelsPage() {
                 <Badge color="blue">{c.type === 'whatsapp' ? 'WhatsApp' : 'Webchat'}</Badge>
                 {!c.active && <Badge color="red">Inativo</Badge>}
                 {c.settings.flowId ? <Badge color="purple">Fluxo: {flows.find((f) => f.id === c.settings.flowId)?.name ?? '...'}</Badge>
+                  : c.settings.ai?.mode === 'custom' && c.settings.ai.autoReply ? <Badge color="purple">IA atende primeiro</Badge>
                   : c.settings.departmentMenu && <Badge color="purple">Menu de setores</Badge>}
+                {c.settings.ai?.mode === 'off' && <Badge color="gray">IA desligada</Badge>}
+                {c.settings.ai?.mode === 'custom' && <Badge color="green">IA: {c.settings.ai.assistantName || 'personalizada'}</Badge>}
               </div>
               <Button variant="ghost" onClick={() => edit(c)}>Editar</Button>
             </div>
@@ -107,20 +113,27 @@ export default function ChannelsPage() {
       </div>
 
       {form && (
-        <Modal open title={`${form.id ? 'Editar' : 'Novo'} canal ${form.type === 'whatsapp' ? 'WhatsApp' : 'Webchat'}`} onClose={() => setForm(null)}
+        <Modal open wide title={`${form.id ? 'Editar' : 'Novo'} canal ${form.type === 'whatsapp' ? 'WhatsApp' : 'Webchat'}`} onClose={() => setForm(null)}
           footer={<><Button variant="secondary" onClick={() => setForm(null)}>Cancelar</Button><Button onClick={save}>Salvar</Button></>}>
           <Field label="Nome"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-          <Field label="Atendimento automático" hint="Fluxos são criados em “Fluxos (chatbot/URA)”. Só aparecem os já publicados.">
-            <Select value={form.flowId} onChange={(e) => setForm({ ...form, flowId: e.target.value })}>
+          <Field label="URA / atendimento automático deste canal" hint="Fluxos são criados em “Fluxos (chatbot/URA)”. Só aparecem os já publicados.">
+            <Select value={form.flowId || (form.ai.mode === 'custom' && form.ai.autoReply ? '__ai__' : '')} onChange={(e) => {
+              const v = e.target.value;
+              if (v === '__ai__') setForm({ ...form, flowId: '', ai: { ...form.ai, mode: 'custom', autoReply: true } });
+              else setForm({ ...form, flowId: v, ai: { ...form.ai, autoReply: false } });
+            }}>
               <option value="">Menu simples de setores</option>
+              <option value="__ai__">Assistente de IA atende primeiro</option>
               {flows.filter((f) => f.publishedAt).map((f) => <option key={f.id} value={f.id}>Fluxo: {f.name}</option>)}
             </Select>
           </Field>
           {!form.flowId && <>
-          <Field label="Mensagem de boas-vindas"><Textarea rows={2} value={form.greeting} onChange={(e) => setForm({ ...form, greeting: e.target.value })} /></Field>
+          {!(form.ai.mode === 'custom' && form.ai.autoReply) && (
+            <Field label="Mensagem de boas-vindas"><Textarea rows={2} value={form.greeting} onChange={(e) => setForm({ ...form, greeting: e.target.value })} /></Field>
+          )}
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={form.departmentMenu} onChange={(e) => setForm({ ...form, departmentMenu: e.target.checked })} />
-            Perguntar ao cliente qual setor deseja (menu numerado)
+            {form.ai.mode === 'custom' && form.ai.autoReply ? 'Quando a IA chamar um humano, perguntar qual setor (menu numerado)' : 'Perguntar ao cliente qual setor deseja (menu numerado)'}
           </label>
           {!form.departmentMenu && (
             <Field label="Setor padrão">
@@ -131,6 +144,7 @@ export default function ChannelsPage() {
             </Field>
           )}
           </>}
+          <ChannelAiFields value={form.ai} channelId={form.id} onChange={(ai) => setForm({ ...form, ai })} />
           {form.type === 'webchat' && (
             <Field label="Cor do widget"><Input type="color" className="h-10 w-20 p-1" value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} /></Field>
           )}

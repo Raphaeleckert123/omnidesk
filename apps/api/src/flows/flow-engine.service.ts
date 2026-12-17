@@ -41,6 +41,20 @@ interface Ctx {
 
 const MAX_STEPS = 60;
 
+/** Fluxo "virtual" do canal sem fluxo com o assistente de IA atendendo primeiro. */
+export const ASSISTANT_FLOW_ID = 'assistente-ia';
+
+/** Monta o fluxo do assistente do canal: responde com a IA; "precisa de humano" ou limite → fila; resolvido → encerra. */
+export function assistantGraph(welcome: string, maxTurns: number): FlowGraph {
+  return {
+    nodes: [
+      { id: 'start', type: 'start', position: { x: 0, y: 0 }, data: {} },
+      { id: 'ai', type: 'ai', position: { x: 0, y: 120 }, data: { text: welcome, instructions: '', maxTurns } },
+    ],
+    edges: [{ id: 'e1', source: 'start', target: 'ai', sourceHandle: 'next' }],
+  } as unknown as FlowGraph;
+}
+
 /** Executa os fluxos de chatbot/URA, um passo de cada vez, guardando o estado na conversa. */
 @Injectable()
 export class FlowEngine {
@@ -49,24 +63,27 @@ export class FlowEngine {
   constructor(private readonly ai: AiService) {}
 
   /** Inicia o fluxo numa conversa nova. */
-  async start(em: EntityManager, conv: Conversation, contact: Contact, flowId: string, protocol: string, firstMessage: string | null = null): Promise<BotResult> {
+  async start(
+    em: EntityManager, conv: Conversation, contact: Contact, flowId: string, protocol: string, firstMessage: string | null = null, graph?: FlowGraph,
+  ): Promise<BotResult> {
     const state: BotState = { flowId, nodeId: null, waiting: false, vars: {}, retries: 0 };
-    return this.run(em, conv, contact, state, null, protocol, firstMessage);
+    return this.run(em, conv, contact, state, null, protocol, firstMessage, graph);
   }
 
-  /** Continua o fluxo com a resposta do cliente. */
-  async resume(em: EntityManager, conv: Conversation, contact: Contact, input: string, protocol: string): Promise<BotResult> {
-    return this.run(em, conv, contact, conv.botState!, input, protocol);
+  /** Continua o fluxo com a resposta do cliente. `graph` substitui o fluxo salvo (assistente do canal). */
+  async resume(em: EntityManager, conv: Conversation, contact: Contact, input: string, protocol: string, graph?: FlowGraph): Promise<BotResult> {
+    return this.run(em, conv, contact, conv.botState!, input, protocol, null, graph);
   }
 
   private async run(
     em: EntityManager, conv: Conversation, contact: Contact, initial: BotState, input: string | null, protocol: string, trigger: string | null = null,
+    override?: FlowGraph,
   ): Promise<BotResult> {
-    const flow = await em.findOneBy(Flow, { id: initial.flowId, tenantId: conv.tenantId });
-    if (!flow?.published) return { messages: [], outcome: 'transfer', departmentId: null, state: null };
+    const graph = override ?? (initial.flowId === ASSISTANT_FLOW_ID ? null : (await em.findOneBy(Flow, { id: initial.flowId, tenantId: conv.tenantId }))?.published);
+    if (!graph) return { messages: [], outcome: 'transfer', departmentId: null, state: null };
 
     const ctx: Ctx = {
-      em, conv, contact, protocol, graph: flow.published, state: { ...initial, vars: { ...initial.vars } }, messages: [], contactPatch: undefined, trigger, identified: null,
+      em, conv, contact, protocol, graph, state: { ...initial, vars: { ...initial.vars } }, messages: [], contactPatch: undefined, trigger, identified: null,
     };
     if (!ctx.state.nodeId) ctx.state.nodeId = ctx.graph.nodes.find((n) => n.type === 'start')?.id ?? null;
 

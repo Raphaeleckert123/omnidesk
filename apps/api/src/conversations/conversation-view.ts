@@ -24,6 +24,7 @@ export interface ConversationView {
   lastMessagePreview: string | null;
   lastInboundAt: Date | null;
   aiInsights: AiInsights | null;
+  csat: { score: number | null; comment: string | null; askedAt: string | null; answeredAt: string | null } | null;
   createdAt: Date;
 }
 
@@ -65,6 +66,9 @@ export function toView(raw: Record<string, any>): ConversationView {
     lastMessagePreview: raw.c_lastMessagePreview == null ? null : openText(raw.c_lastMessagePreview),
     lastInboundAt: raw.c_lastInboundAt,
     aiInsights: openJson<AiInsights>(raw.c_aiInsights),
+    csat: raw.c_csatScore != null || raw.c_csatAskedAt
+      ? { score: raw.c_csatScore == null ? null : Number(raw.c_csatScore), comment: raw.c_csatComment == null ? null : openText(raw.c_csatComment), askedAt: raw.c_csatAskedAt, answeredAt: raw.c_csatAnsweredAt }
+      : null,
     createdAt: raw.c_createdAt,
   };
 }

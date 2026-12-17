@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import {
   IconBook, IconBuilding, IconChart, IconChevronLeft, IconChevronRight, IconClock, IconDatabase, IconFlow, IconIdCard, IconInbox, IconLogout, IconMegaphone, IconMonitor,
-  IconMoon, IconPhone, IconPlug, IconReply, IconShield, IconSparkles, IconSun, IconSwitchboard, IconTag, IconUsers,
+  IconMoon, IconPhone, IconPlug, IconReply, IconShield, IconSparkles, IconStar, IconSun, IconSwitchboard, IconTag, IconUsers,
 } from '@/components/icons';
 import { PhoneDock, PhoneStatusButton } from '@/components/PhoneWidget';
 import { SoundAlerts } from '@/components/sound-alerts';
@@ -36,6 +36,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     { href: '/admin/flows', label: 'Fluxos (chatbot/URA)', icon: IconFlow, roles: ['admin'] },
     { href: '/admin/business-hours', label: 'Horário de atendimento', icon: IconClock, roles: ['admin'] },
     { href: '/admin/ai', label: 'Inteligência artificial', icon: IconSparkles, roles: ['admin'] },
+    { href: '/admin/csat', label: 'Pesquisa de satisfação', icon: IconStar, roles: ['admin'] },
     { href: '/admin/knowledge', label: 'Base de conhecimento', icon: IconBook, roles: ['admin', 'supervisor'] },
     { href: '/admin/quick-replies', label: 'Respostas rápidas', icon: IconReply, roles: ['admin', 'supervisor'] },
     { href: '/admin/tags', label: 'Etiquetas', icon: IconTag, roles: ['admin', 'supervisor'] },

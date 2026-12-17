@@ -40,6 +40,9 @@ node backup.test.mjs
 # Clientes, etiquetas e campanhas (disparos com a rotina rodando a cada 0,5 s)
 fresh
 node clientes-campanhas.test.mjs
+# Pesquisa de satisfação e assistente de IA por canal
+fresh
+node csat-ia-canal.test.mjs
 # Painel restrito à rede da empresa / VPN
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
 fresh

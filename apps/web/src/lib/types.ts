@@ -21,6 +21,7 @@ export interface ConversationView {
   lastInboundAt: string | null;
   createdAt: string;
   aiInsights: AiInsights | null;
+  csat: { score: number | null; comment: string | null; askedAt: string | null; answeredAt: string | null } | null;
   /** Cliente cadastrado vinculado ao contato (documento mascarado para atendentes). */
   customer: { id: string; name: string; document: string | null; tagIds: string[] } | null;
   /** Etiquetas do atendimento. */

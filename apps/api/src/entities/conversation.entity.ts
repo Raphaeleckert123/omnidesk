@@ -51,6 +51,12 @@ export class Conversation {
   @Column({ type: 'text', nullable: true, transformer: encryptedText }) lastMessagePreview: string | null;
   /** Etiquetas do atendimento. */
   @Column({ type: 'uuid', array: true, default: () => "'{}'" }) tagIds: string[];
+  /** Pesquisa de satisfação: nota 1 a 5, comentário (cifrado) e etapa em andamento ('score' | 'comment'). */
+  @Column({ type: 'smallint', nullable: true }) csatScore: number | null;
+  @Column({ type: 'text', nullable: true, transformer: encryptedText }) csatComment: string | null;
+  @Column({ type: 'varchar', length: 10, nullable: true }) csatStep: 'score' | 'comment' | null;
+  @Column({ type: 'timestamptz', nullable: true }) csatAskedAt: Date | null;
+  @Column({ type: 'timestamptz', nullable: true }) csatAnsweredAt: Date | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updatedAt: Date;
 }

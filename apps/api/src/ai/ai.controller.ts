@@ -1,11 +1,11 @@
 import {
   BadGatewayException, BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, ParseUUIDPipe,
-  Patch, Post, Put, UnprocessableEntityException,
+  Patch, Post, Put, Query, UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Throttle } from '@nestjs/throttler';
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { encrypt } from '../common/crypto.js';
@@ -37,6 +37,8 @@ class AiSettingsDto {
 
 class QuestionDto {
   @Transform(trim) @IsString() @MinLength(2) @MaxLength(2000) question: string;
+  /** Testa o assistente como ele está configurado neste canal. */
+  @IsOptional() @IsUUID() channelId?: string;
 }
 
 class ArticleDto {
@@ -138,15 +140,17 @@ export class AiController {
   @Post('ai/test')
   @HttpCode(200)
   async test(@CurrentUser() user: AuthUser, @Body() dto: QuestionDto) {
-    try { return await this.ai.playground(user.tenantId, dto.question); } catch (err) { httpError(err); }
+    try { return await this.ai.playground(user.tenantId, dto.question, dto.channelId); } catch (err) { httpError(err); }
   }
 
   /** Para o painel saber se mostra os botões de IA (qualquer perfil; não expõe configuração). */
+  /** Com ?channelId=, já com a configuração do canal (IA desligada ou copiloto desligado nele). */
   @Get('ai/status')
-  async status(@CurrentUser() user: AuthUser) {
-    const tenant = await this.tenants.findOneByOrFail({ id: user.tenantId });
-    const ai = aiSettingsOf(tenant.settings?.ai);
-    return { enabled: ai.enabled && this.ai.configured(ai) };
+  async status(@CurrentUser() user: AuthUser, @Query('channelId') channelId?: string) {
+    const id = channelId && /^[0-9a-f-]{36}$/i.test(channelId) ? channelId : null;
+    const { ai } = await this.ai.settingsOf(user.tenantId, id);
+    const enabled = ai.enabled && this.ai.configured(ai);
+    return { enabled, copilot: enabled && ai.copilot };
   }
 
   // ================= Base de conhecimento =================

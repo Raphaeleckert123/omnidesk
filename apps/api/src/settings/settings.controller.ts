@@ -1,7 +1,8 @@
 import { BadRequestException, Body, Controller, Get, Put } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsObject, IsString, Matches, MaxLength, ValidateNested } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsObject, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { csatOf } from '../conversations/csat.js';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { DEFAULT_BUSINESS_HOURS, isOpen, isValidTimezone } from '../common/business-hours.js';
@@ -22,6 +23,17 @@ class BusinessHoursDto {
 
 class UpdateHoursDto {
   @ValidateNested() @Type(() => BusinessHoursDto) businessHours: BusinessHoursDto;
+}
+
+const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+
+class CsatDto {
+  @IsBoolean() enabled: boolean;
+  @Transform(trim) @IsString() @MinLength(5) @MaxLength(500) question: string;
+  @Transform(trim) @IsString() @MinLength(2) @MaxLength(500) thanks: string;
+  @IsBoolean() askComment: boolean;
+  @Transform(trim) @IsString() @MinLength(5) @MaxLength(500) commentQuestion: string;
+  @IsInt() @Min(1) @Max(72) validHours: number;
 }
 
 @Controller('settings')
@@ -57,5 +69,22 @@ export class SettingsController {
     await this.tenants.save(t);
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'settings.business_hours', ip });
     return { businessHours: t.settings.businessHours, openNow: isOpen(t.settings.businessHours) };
+  }
+
+  @Roles('admin', 'supervisor')
+  @Get('csat')
+  async getCsat(@CurrentUser() user: AuthUser) {
+    const t = await this.tenants.findOneByOrFail({ id: user.tenantId });
+    return csatOf(t.settings);
+  }
+
+  @Roles('admin')
+  @Put('csat')
+  async putCsat(@CurrentUser() user: AuthUser, @Body() dto: CsatDto, @ClientIp() ip: string) {
+    const t = await this.tenants.findOneByOrFail({ id: user.tenantId });
+    const csat = { enabled: dto.enabled, question: dto.question, thanks: dto.thanks, askComment: dto.askComment, commentQuestion: dto.commentQuestion, validHours: dto.validHours };
+    await this.tenants.update(user.tenantId, { settings: { ...t.settings, csat } });
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'settings.csat', ip, meta: { enabled: csat.enabled } });
+    return csat;
   }
 }

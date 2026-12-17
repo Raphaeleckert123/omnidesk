@@ -23,6 +23,32 @@ export interface ChannelSettings {
   intercom?: boolean;
   /** Voz: URA, fila, gravação e tempos. */
   voice?: VoiceSettings;
+  /** Assistente de IA deste canal (sem isto, segue a configuração da empresa). */
+  ai?: ChannelAiSettings;
+}
+
+/**
+ * IA por canal. "inherit" usa a configuração da empresa; "off" desliga a IA neste canal (robô, copiloto, resumo e
+ * classificação); "custom" usa os campos abaixo, sobre o provedor e a chave da empresa.
+ */
+export interface ChannelAiSettings {
+  mode: 'inherit' | 'off' | 'custom';
+  /** Nome do assistente neste canal (vazio = o da empresa). */
+  assistantName?: string;
+  /** Orientações só deste canal, somadas às da empresa. */
+  instructions?: string;
+  /** Modelo neste canal, do mesmo provedor da empresa (vazio = o da empresa). */
+  model?: string;
+  /** Sem fluxo no canal: o assistente atende primeiro e passa para um humano quando precisar. */
+  autoReply?: boolean;
+  /** Mensagem antes da primeira resposta do assistente (opcional). */
+  welcome?: string;
+  /** Respostas do assistente antes de passar para um humano (1 a 20, padrão 8). */
+  maxTurns?: number;
+  /** Copiloto (sugerir resposta) para os atendentes deste canal. */
+  copilot?: boolean;
+  autoClassify?: boolean;
+  autoSummary?: boolean;
 }
 
 export interface TrunkSettings {
