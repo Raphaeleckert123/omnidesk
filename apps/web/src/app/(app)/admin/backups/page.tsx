@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, PageHeader } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { dateTime, timeAgo } from '@/lib/format';
+import { BackupSettings } from './settings';
 
 type Status = 'requested' | 'running' | 'ok' | 'failed';
 interface Run {
@@ -11,14 +12,20 @@ interface Run {
   encrypted: boolean | null; keysIncluded: boolean | null; appVersion: string | null;
   components: { name: string; bytes: number }[]; totalBytes: number; error: string | null;
   createdAt: string; startedAt: string | null; finishedAt: string | null; available: boolean | null; stalled: boolean;
+  upload: { status: 'pending' | 'uploading' | 'done' | 'failed' | 'expired'; attempts: number; error: string | null; at: string | null; nextAt: string | null; remote: string | null } | null;
 }
-interface Data { runs: Run[]; lastOk: Run | null }
+interface Data { runs: Run[]; lastOk: Run | null; lastUploaded: Run | null }
+
+const UP: Record<string, { label: string; color: 'gray' | 'blue' | 'green' | 'red' }> = {
+  pending: { label: 'Na fila para a nuvem', color: 'gray' }, uploading: { label: 'Enviando', color: 'blue' },
+  done: { label: 'Na nuvem', color: 'green' }, failed: { label: 'Falhou o envio', color: 'red' }, expired: { label: 'Apagado da nuvem (prazo)', color: 'gray' },
+};
 
 const STATUS: Record<Status, { label: string; color: 'gray' | 'blue' | 'green' | 'red' }> = {
   requested: { label: 'Na fila', color: 'gray' }, running: { label: 'Fazendo', color: 'blue' },
   ok: { label: 'Concluído', color: 'green' }, failed: { label: 'Falhou', color: 'red' },
 };
-const PART: Record<string, string> = { database: 'Conversas e dados', media: 'Anexos', keys: 'Chaves', logs: 'Logs', app: 'Aplicação' };
+const PART: Record<string, string> = { database: 'Conversas e dados', media: 'Anexos', keys: 'Chaves', logs: 'Logs', app: 'Aplicação (antigo)' };
 
 function size(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -44,7 +51,12 @@ export default function BackupsPage() {
   }), []);
 
   useEffect(() => { load(); }, [load]);
-  const pending = data?.runs.some((r) => r.status === 'requested' || r.status === 'running');
+  const pending = data?.runs.some((r) => r.status === 'requested' || r.status === 'running' || r.upload?.status === 'pending' || r.upload?.status === 'uploading');
+  const [busyUp, setBusyUp] = useState('');
+  async function resend(id: string) {
+    setBusyUp(id);
+    try { await api.post(`/backups/${id}/upload`, {}); await load(); } catch { setError('Não consegui pedir o reenvio.'); } finally { setBusyUp(''); }
+  }
   // Enquanto há backup na fila ou rodando, atualiza a cada 5 segundos.
   useEffect(() => {
     if (!pending) return;
@@ -71,10 +83,11 @@ export default function BackupsPage() {
     <div className="max-w-5xl space-y-4">
       <PageHeader
         title="Backups"
-        description="Cópia completa do servidor: conversas e dados de todas as empresas, anexos, chaves, logs e a aplicação. Roda todo dia sozinho; aqui você acompanha e pode fazer um agora."
+        description="Cópia do que não dá para reconstruir: banco de dados (com as chaves de API e dos canais), chaves de criptografia e anexos. A aplicação volta do GitHub. Roda todo dia sozinho e pode ser enviada para a nuvem; aqui você configura, acompanha e pode fazer um agora."
         actions={data && <Button onClick={backupNow} disabled={busy || !!pending}>{pending ? 'Backup em andamento...' : 'Fazer backup agora'}</Button>}
       />
       <ErrorText>{error}</ErrorText>
+      {data && <BackupSettings onSaved={load} />}
 
       {data && (
         <div className="grid gap-3 sm:grid-cols-3">
@@ -89,8 +102,9 @@ export default function BackupsPage() {
             <div className="text-xs text-slate-500">{last ? (last.keysIncluded ? 'Chaves incluídas no backup' : 'Chaves fora do backup') : ''}</div>
           </Card>
           <Card className="p-4">
-            <div className="text-xs text-slate-500">Versão da aplicação</div>
-            <div className="mt-1 truncate text-lg font-semibold">{last?.appVersion ?? '—'}</div>
+            <div className="text-xs text-slate-500">Cópia na nuvem</div>
+            <div className="mt-1 text-lg font-semibold">{data.lastUploaded?.upload?.at ? ago(data.lastUploaded.upload.at) : 'Nenhuma'}</div>
+            <div className="truncate text-xs text-slate-500">{data.lastUploaded?.upload?.remote ?? 'Configure um destino acima'}</div>
           </Card>
         </div>
       )}
@@ -103,7 +117,7 @@ export default function BackupsPage() {
       )}
       {last && !last.encrypted && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-          Os backups estão sem criptografia e sem as chaves. Defina <code>BACKUP_AGE_RECIPIENT</code> no .env do servidor (veja o guia de produção).
+          Os backups estão sem criptografia e sem as chaves. Em &quot;Configurações do backup&quot;, gere o par de chaves ou informe a chave pública para cifrar (e para poder enviar à nuvem).
         </p>
       )}
       {data?.runs.some((r) => r.stalled) && (
@@ -119,11 +133,11 @@ export default function BackupsPage() {
               <tr>
                 <th className="px-4 py-3 font-medium">Data</th><th className="px-4 py-3 font-medium">Origem</th>
                 <th className="px-4 py-3 font-medium">Situação</th><th className="px-4 py-3 font-medium">Conteúdo</th>
-                <th className="px-4 py-3 font-medium">Tamanho</th>
+                <th className="px-4 py-3 font-medium">Tamanho</th><th className="px-4 py-3 font-medium">Nuvem</th>
               </tr>
             </thead>
             <tbody>
-              {data.runs.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-500">Nenhum backup registrado ainda.</td></tr>}
+              {data.runs.length === 0 && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Nenhum backup registrado ainda.</td></tr>}
               {data.runs.map((r) => (
                 <tr key={r.id} className="border-t border-slate-100 align-top">
                   <td className="whitespace-nowrap px-4 py-2">
@@ -139,6 +153,18 @@ export default function BackupsPage() {
                   </td>
                   <td className="px-4 py-2 text-slate-600">{r.components.map((c) => PART[c.name] ?? c.name).join(', ') || '—'}</td>
                   <td className="whitespace-nowrap px-4 py-2 text-slate-600">{r.totalBytes ? size(r.totalBytes) : '—'}</td>
+                  <td className="px-4 py-2">
+                    {r.upload ? (
+                      <>
+                        <Badge color={UP[r.upload.status].color}>{UP[r.upload.status].label}</Badge>
+                        {r.upload.status === 'done' && r.upload.remote && <div className="mt-1 max-w-[14rem] break-all text-xs text-slate-500">{r.upload.remote}</div>}
+                        {r.upload.error && r.upload.status !== 'done' && <div className="mt-1 max-w-xs text-xs text-red-700">{r.upload.error}</div>}
+                        {(r.upload.status === 'failed' || r.upload.status === 'pending') && r.upload.error && (
+                          <button type="button" className="mt-1 text-xs text-blue-700 underline" disabled={busyUp === r.id} onClick={() => resend(r.id)}>Reenviar</button>
+                        )}
+                      </>
+                    ) : <span className="text-slate-400">—</span>}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -148,7 +174,7 @@ export default function BackupsPage() {
 
       <p className="text-xs text-slate-500">
         Os arquivos ficam na pasta de backups do servidor. Para testar ou restaurar um backup, use o rótulo mostrado na data
-        (ex.: <code>sh deploy/restore.sh --teste 2026-12-15_030000</code>). Copie a pasta para fora do servidor com frequência.
+        (ex.: <code>sh deploy/restore.sh --teste 2026-12-15_030000</code>). Para restaurar da nuvem, baixe a pasta do backup (prefixo/rótulo) para a pasta de backups do servidor e rode o mesmo comando.
       </p>
     </div>
   );

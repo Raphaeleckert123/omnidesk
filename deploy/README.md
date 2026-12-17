@@ -40,7 +40,7 @@ Preencha o `.env`. Gere cada segredo com o comando indicado ao lado dele. **Nunc
 | `JWT_ACCESS_SECRET`, `WEBCHAT_JWT_SECRET` | `openssl rand -base64 48` (um diferente para cada) |
 | `DATA_ENCRYPTION_KEY` | `openssl rand -base64 32` — cifra mensagens, anexos e segredos. **Guarde uma cópia fora do servidor** (cofre de senhas): sem ela, nem você lê os dados, nem os backups |
 | `REDIS_PASSWORD` | `openssl rand -hex 24` |
-| `BACKUP_AGE_RECIPIENT` | chave **pública** `age1...` para cifrar os backups (seção 5). Recomendado |
+| `BACKUP_AGE_RECIPIENT` | opcional: chave **pública** `age1...` inicial; o normal é configurar pelo painel (seção 5) |
 | `DOMAIN` | `atendimento.suaempresa.com.br` |
 | `ACME_EMAIL` | seu e-mail (avisos do certificado) |
 | `ALLOW_SIGNUP` | deixe `false` (você cria os usuários pelo painel) |
@@ -91,40 +91,47 @@ O bloqueio é feito **duas vezes**: no Caddy e dentro da API. Se um dos dois for
 
 ## 5. Backup
 
-O serviço `backup` faz um **backup completo** todo dia às `BACKUP_HOUR` horas (horário do container, UTC) e sempre que
-o administrador pede no painel (**Configurações → Backups → Fazer backup agora**). Os arquivos ficam em `./backups`
-por `BACKUP_KEEP_DAYS` dias, todos com o mesmo rótulo de data e hora (ex.: `2026-12-15_030000`):
+O serviço `backup` guarda **o que não dá para reconstruir**: o banco (que já contém as chaves de API de IA e os tokens
+dos canais, cifrados) e o `.env` com a `DATA_ENCRYPTION_KEY`. **A aplicação não entra**: ela volta do GitHub com
+`sh deploy/update.sh`. Roda todo dia e sempre que o administrador pede no painel. Tudo se configura em
+**Administração → Backups → Configurações do backup** (as variáveis `BACKUP_*` do `.env` só valem até o painel ser salvo).
+Os arquivos têm o mesmo rótulo de data e hora (ex.: `2026-12-15_030000`):
 
 | Arquivo | O que tem |
 |---|---|
-| `omni_*.dump` | Banco inteiro: conversas, mensagens, contatos, usuários, setores, fluxos, configurações e auditoria |
-| `media_*.tar.gz` | Anexos (fotos, áudios, documentos) |
-| `keys_*.tar.gz` | **Chaves**: o `.env` do servidor, com a `DATA_ENCRYPTION_KEY` e os demais segredos. **Só em backup cifrado** |
-| `logs_*.tar.gz` | Logs da API (um arquivo por dia), log de acesso do Caddy, log dos backups e a auditoria em CSV |
-| `app_*.tar.gz` | A aplicação: código, `docker-compose`, `Caddyfile` e scripts (sem `.env`, dependências nem compilados) |
+| `omni_*.dump` | Banco inteiro: conversas, contatos, usuários, fluxos, configurações, auditoria e chaves de API/canais (cifradas) |
+| `keys_*.tar.gz` | **Chaves**: o `.env` do servidor, com a `DATA_ENCRYPTION_KEY`. **Só em backup cifrado** |
+| `media_*.tar.gz` | Anexos e gravações de chamadas (opcional, ligado por padrão) |
+| `logs_*.tar.gz` | Logs da API/Caddy e a auditoria em CSV (opcional, desligado por padrão) |
 | `manifest_*.json` | Versão da aplicação, tamanhos e contagens (sem segredos, nunca cifrado) |
 | `checksums_*.sha256` | Conferência de integridade de cada arquivo |
 
-No painel aparecem o último backup, se está cifrado, se as chaves foram incluídas, a versão e o histórico (inclusive
-falhas, com o motivo). Os backups cobrem **o servidor inteiro** (todas as empresas), então só o administrador da
-plataforma vê essa tela: os e-mails em `BACKUP_ADMIN_EMAILS` ou, se vazio, os administradores da primeira empresa
-cadastrada. A tela não baixa arquivos: eles só saem do servidor por quem tem acesso a ele.
+No painel você define: o que entra, a **chave pública de criptografia** (ou clica em *Gerar par de chaves*, que baixa
+a privada uma única vez), o horário, quantos dias guardar no servidor e o **destino na nuvem**. Os backups cobrem o
+servidor inteiro (todas as empresas), então só o administrador da plataforma vê a tela: `BACKUP_ADMIN_EMAILS` ou, se
+vazio, os administradores da primeira empresa cadastrada.
 
-### Cifrar os backups (recomendado, e obrigatório para levar as chaves)
+### Enviar para a nuvem
 
-No **seu computador**, não no servidor:
+Qualquer armazenamento compatível com S3: Amazon S3, Backblaze B2, Cloudflare R2, Wasabi, Google Cloud Storage (chave
+HMAC), DigitalOcean Spaces, MinIO ou NAS. No painel escolha o serviço (preenche o endereço), informe bucket, pasta, access
+key e secret key e use **Salvar e testar destino** (grava, lê e apaga um arquivo de teste). Detalhes:
 
-```sh
-age-keygen -o omnidesk-backup.key      # mostra "Public key: age1..."
-```
+- Só backups **cifrados** são enviados; por isso a nuvem exige a chave pública configurada.
+- Cada backup vai para `BUCKET/PASTA/ROTULO/`. Arquivos grandes sobem em partes. Se o envio falha, tenta de novo
+  (1 min, 5 min, 30 min, 2 h) e depois marca *Falhou o envio*, com botão **Reenviar**; o backup local continua válido.
+- A secret key fica cifrada no banco. Use uma chave de acesso só com permissão de gravar e apagar naquele bucket.
+- *Guardar na nuvem por (dias)* apaga da nuvem os backups mais antigos (0 = nunca apaga).
+- O serviço de backup entrega os arquivos ao usuário da API (`BACKUP_FILE_OWNER`, padrão `1000:1000`), que faz o envio.
 
-Coloque a chave pública em `BACKUP_AGE_RECIPIENT` no `.env` do servidor e guarde `omnidesk-backup.key` com você
-(cofre de senhas + uma cópia offline). Todos os arquivos de dados passam a sair como `.age`: quem copiar a pasta de
-backups, ou o servidor inteiro, não consegue abri-los. Pode mandá-los para qualquer nuvem.
+### Cifrar os backups (obrigatório para a nuvem e para levar as chaves)
 
-**Como as chaves ficam protegidas:** o `.env` só entra em backup **cifrado** (sem `BACKUP_AGE_RECIPIENT`, ele nunca
-entra, e o painel avisa). Assim, com o backup e a chave privada do age você monta um servidor novo do zero. A
-contrapartida: **a chave privada do age passa a abrir tudo**, então ela não pode ficar no servidor nem junto dos
+Pelo painel (*Gerar par de chaves e baixar a privada*) ou, no seu computador, com `age-keygen -o omnidesk-backup.key`
+(mostra `Public key: age1...`). Guarde a **chave privada fora do servidor** (cofre de senhas + cópia offline): o
+OmniDesk não guarda cópia, e sem ela nenhum backup abre.
+
+**Como as chaves ficam protegidas:** o `.env` só entra em backup **cifrado**. Com o backup e a chave privada você monta
+um servidor novo do zero. A contrapartida: a chave privada abre tudo, então não deve ficar no servidor nem junto dos
 backups. Se preferir guardar as chaves só no cofre de senhas, use `BACKUP_INCLUDE_KEYS=false`.
 
 ### Comandos
@@ -162,15 +169,16 @@ restauram: `sh deploy/restore.sh backups/omni_....dump.age backups/media_....tar
 Com os arquivos do backup e a chave privada do age:
 
 ```sh
-mkdir omnidesk && age -d -i omnidesk-backup.key app_2026-12-15_030000.tar.gz.age | tar -xz -C omnidesk
-cd omnidesk && mkdir backups && cp /onde/estao/os/backups/*2026-12-15_030000* backups/
+git clone https://github.com/Raphaeleckert123/omnidesk.git && cd omnidesk && mkdir backups
+# da nuvem: baixe a pasta PASTA/2026-12-15_030000/ do bucket para ./backups (aws s3 cp --recursive, rclone, console...)
+# ou copie do disco: cp /onde/estao/os/backups/*2026-12-15_030000* backups/
 AGE_KEY=../omnidesk-backup.key sh deploy/restore.sh --chaves 2026-12-15_030000 .env   # recupera o .env
 docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
 AGE_KEY=../omnidesk-backup.key sh deploy/restore.sh 2026-12-15_030000
 ```
 
-Ajuste `DOMAIN` no `.env` se mudou e aponte o DNS para o servidor novo. Logs e aplicação de um backup podem ser
-abertos para consulta com `sh deploy/restore.sh --extrair ROTULO pasta`.
+Ajuste `DOMAIN` no `.env` se mudou e aponte o DNS para o servidor novo. Os logs de um backup podem ser
+abertos para consulta com `sh deploy/restore.sh --extrair ROTULO pasta`. Backups antigos com `app_*` ainda abrem.
 
 ### Logs
 
@@ -187,7 +195,7 @@ abertos para consulta com `sh deploy/restore.sh --extrair ROTULO pasta`.
 | No disco | Arquivos de anexo (fotos, PDFs, áudios) | AES-256-GCM, chave própria derivada da mesma chave mestra |
 | Senhas | Senhas dos usuários e tokens de sessão | Hash (Argon2 / SHA-256), não dá para reverter |
 | Redis | Sessões, bloqueios de login | Senha obrigatória, só na rede interna do Docker |
-| Backups | Banco, anexos, chaves, logs e aplicação | `age` com chave pública; a privada não fica no servidor. As chaves só entram em backup cifrado |
+| Backups | Banco, chaves, anexos e (opcional) logs; destino na nuvem | `age` com chave pública; a privada não fica no servidor. As chaves só entram em backup cifrado |
 | Disco inteiro | Todo o resto (logs, cache, swap) | **LUKS** — recomendado, ver abaixo |
 
 **O que fica em claro de propósito:** nome, telefone e e-mail dos contatos (são usados na busca e na

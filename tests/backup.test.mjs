@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startMockS3 } from './mock-s3.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const require = createRequire(new URL('../apps/api/package.json', import.meta.url));
@@ -87,7 +88,7 @@ const run1 = list.runs.find((x) => x.id === req.data.id);
 check(run1?.status === 'ok' && run1.trigger === 'manual', 'painel mostra o backup concluído');
 check(run1?.encrypted === true && run1?.keysIncluded === true, 'backup cifrado e com as chaves');
 const names = (run1?.components ?? []).map((c) => c.name).sort().join(',');
-check(names === 'app,database,keys,logs,media', `conteúdo completo: ${names}`);
+check(names === 'database,keys,media', `conteúdo padrão: banco, chaves e anexos, sem aplicação nem logs (${names})`);
 check(run1?.available === true && run1.totalBytes > 0, 'painel confirma que os arquivos estão no servidor');
 check(/^\d+\.\d+\.\d+/.test(run1?.appVersion ?? ''), `versão da aplicação registrada (${run1?.appVersion})`);
 check(list.lastOk?.id === run1?.id, 'último backup concluído aparece no resumo');
@@ -96,7 +97,7 @@ const label = run1.label;
 // ---- Nada em claro no servidor
 const files = readdirSync(BACKUP_DIR).filter((f) => f.includes(label));
 const dataFiles = files.filter((f) => !/^(manifest|checksums)_/.test(f));
-check(dataFiles.length === 5 && dataFiles.every((f) => f.endsWith('.age')), `todos os arquivos de dados cifrados (${dataFiles.length})`);
+check(dataFiles.length === 3 && dataFiles.every((f) => f.endsWith('.age')), `todos os arquivos de dados cifrados (${dataFiles.length})`);
 const leaks = files.filter((f) => readFileSync(join(BACKUP_DIR, f)).includes(Buffer.from(DATA_ENCRYPTION_KEY)));
 check(leaks.length === 0, 'a DATA_ENCRYPTION_KEY não aparece em claro em nenhum arquivo do backup');
 const manifest = JSON.parse(readFileSync(join(BACKUP_DIR, `manifest_${label}.json`), 'utf8'));
@@ -156,7 +157,7 @@ try { plain = JSON.parse(decrypt.stdout.trim().split('\n').pop()); } catch { /* 
 check(sample.length > 0 && plain.length === sample.length && plain.every((p) => typeof p === 'string' && !p.startsWith('enc1:')),
   `mensagens restauradas abrem com a chave do backup (${plain.length}/${sample.length})${decrypt.status ? `: ${decrypt.stderr}` : ''}`);
 
-// ---- Anexos, logs e aplicação
+// ---- Anexos e chaves
 const list_ = (name) => {
   const f = dataFiles.find((x) => x.startsWith(`${name}_`));
   const r = spawnSync('sh', ['-c', `age -d -i "$1" "$2" | tar -tzf -`, 'sh', join(work, 'backup.key'), join(BACKUP_DIR, f)], { encoding: 'utf8', maxBuffer: 64 << 20 });
@@ -164,15 +165,6 @@ const list_ = (name) => {
 };
 const mediaFiles = readdirSync(MEDIA_DIR, { recursive: true }).length;
 check(list_('media').length >= mediaFiles && mediaFiles > 0, `anexos no backup (${mediaFiles} itens na pasta)`);
-const logs = list_('logs');
-check(logs.some((f) => /api-\d{4}-\d{2}-\d{2}\.log$/.test(f)), 'logs da API (arquivo do dia) no backup');
-check(logs.some((f) => f.endsWith('auditoria.csv')), 'trilha de auditoria (CSV) no backup');
-const audit = spawnSync('sh', ['-c', `age -d -i "$1" "$2" | tar -xzOf - ./auditoria.csv`, 'sh', join(work, 'backup.key'),
-  join(BACKUP_DIR, dataFiles.find((x) => x.startsWith('logs_')))], { encoding: 'utf8', maxBuffer: 64 << 20 }).stdout;
-check(audit.includes('backup.requested'), 'auditoria registra o pedido de backup');
-const app = list_('app');
-check(['./README.md', './deploy/backup.sh', './apps/api/src/main.ts', './apps/api/src/backups/backups.service.ts', './docker-compose.yml'].every((f) => app.includes(f)), `aplicação no backup (${app.length} arquivos)`);
-check(!app.some((f) => /(^|\/)\.env(\.local)?$/.test(f) || f.includes('node_modules/') || f.includes('/dist/')), 'aplicação sem .env, dependências ou compilados');
 check(list_('keys').includes('omnidesk.env'), 'arquivo de chaves no backup cifrado');
 
 // ---- Sem criptografia: chaves ficam de fora
@@ -198,6 +190,93 @@ utimesSync(old, past, past);
 backup(['now'], { BACKUP_KEEP_DAYS: '14' });
 check(!existsSync(old), 'backups mais antigos que BACKUP_KEEP_DAYS são apagados');
 check(existsSync(join(BACKUP_DIR, `manifest_${label}.json`)), 'backups recentes continuam');
+
+// ---- Configuração pelo painel e envio para a nuvem
+const S3 = { port: 4050, accessKey: 'bk-access', secretKey: 'bk-secret' };
+const mock = await startMockS3(S3);
+const objs = async () => (await (await fetch(`http://127.0.0.1:${S3.port}/_control/objects`)).json());
+const until = async (fn, ms = 30000) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) return null; await new Promise((r) => setTimeout(r, 300)); } };
+const dest = (over = {}) => ({ type: 's3', provider: 'other', endpoint: `http://localhost:${S3.port}`, region: 'us-east-1', bucket: 'bkp', prefix: 'omni', accessKey: S3.accessKey, pathStyle: true, keepDays: 30, ...over });
+const put = (body, tk = admin) => http('PUT', '/api/backups/settings', body, tk);
+
+check((await http('GET', '/api/backups/settings', undefined, agent)).status === 403, 'atendente não vê a configuração de backup');
+check((await put({ includeLogs: true }, other)).status === 403, 'admin de outra empresa não altera a configuração');
+check((await put({ ageRecipient: 'age1curta' })).status === 400, 'chave pública inválida é recusada');
+check((await put({ destination: dest(), destinationSecret: S3.secretKey })).status === 400, 'nuvem sem criptografia configurada é recusada');
+const kp = (await http('POST', '/api/backups/settings/keypair', {}, admin)).data;
+check(/^age1/.test(kp.recipient ?? '') && /^AGE-SECRET-KEY-/.test(kp.identity ?? ''), 'painel gera par de chaves (privada devolvida uma vez)');
+const idFile = join(work, 'gerada.key'); writeFileSync(idFile, kp.identity + '\n', { mode: 0o600 });
+const s1 = await put({ ageRecipient: kp.recipient, includeLogs: true, hour: 4, keepDays: 7 });
+check(s1.status === 200 && s1.data.ageRecipient === kp.recipient && s1.data.includeLogs === true, 'configuração salva');
+check(!JSON.stringify(s1.data).includes(kp.identity), 'a chave privada não fica no servidor');
+check((await put({ destination: dest({ endpoint: 'http://example.com' }), destinationSecret: S3.secretKey })).status === 400, 'endereço http fora da lista é recusado');
+check((await put({ destination: dest({ endpoint: 'https://s3.{region}.amazonaws.com' }), destinationSecret: S3.secretKey })).status === 400, 'endereço com {region} sem trocar é recusado');
+check((await put({ destination: dest() })).status === 400, 'nuvem sem secret key é recusada');
+
+const t0 = await put({ destination: dest(), destinationSecret: 'errado' });
+check(t0.status === 200 && t0.data.hasDestinationSecret === true && !JSON.stringify(t0.data).includes('errado'), 'secret salva e nunca devolvida');
+const tBad = (await http('POST', '/api/backups/settings/test', {}, admin)).data;
+check(tBad.ok === false && !!tBad.error, `teste do destino acusa credencial errada (${tBad.error})`);
+const stored = (await one(`SELECT "destinationSecret" s FROM backup_settings`))[0].s;
+check(stored.startsWith('enc1:') && !stored.includes('errado'), 'secret fica cifrada no banco');
+
+await put({ destinationSecret: S3.secretKey });
+check((await http('POST', '/api/backups/settings/test', {}, admin)).data.ok === true, 'teste do destino passa (grava, lê e apaga um arquivo)');
+check((await objs()).objects.length === 0, 'teste não deixa lixo no bucket');
+
+// backup com as opções do painel (logs ligados), cifrado com a chave gerada, e envio em partes
+const r2 = await http('POST', '/api/backups', {}, admin);
+check(backup(['once'], { BACKUP_AGE_RECIPIENT: '' }).status === 0, 'serviço faz o backup usando a configuração do painel');
+const up1 = await until(async () => { const x = (await http('GET', '/api/backups', undefined, admin)).data.runs.find((r) => r.id === r2.data.id); return x?.upload?.status === 'done' ? x : null; });
+check(!!up1, 'backup enviado para a nuvem');
+const lab2 = up1?.label;
+check(['database', 'keys', 'logs', 'media'].join() === up1.components.map((c) => c.name).sort().join(), 'painel manda incluir logs: banco, chaves, logs e anexos');
+const o1 = (await objs());
+const mine = o1.objects.filter((o) => o.key.startsWith(`/bkp/omni/${lab2}/`));
+const localFiles = readdirSync(BACKUP_DIR).filter((f) => f.includes(lab2));
+const fileOf = (n) => localFiles.find((f) => f.startsWith(`${n}_`));
+const expectedFiles = [...up1.components.map((c) => fileOf(c.name)), `manifest_${lab2}.json`, `checksums_${lab2}.sha256`];
+check(mine.length === expectedFiles.length, `todos os arquivos estão no bucket em omni/${lab2}/ (${mine.length})`);
+check(mine.filter((o) => o.key.endsWith('.age')).every((o) => o.head.startsWith('age-')), 'na nuvem só chega conteúdo cifrado');
+check(o1.multipart > 0, `arquivos grandes foram em partes (${o1.multipart} envio(s) multipart)`);
+check(mine.every((o) => o.size === readFileSync(join(BACKUP_DIR, o.key.split('/').pop())).length), 'tamanhos na nuvem iguais aos locais');
+check(/omni\/.*\//.test(up1.upload.remote ?? '') && up1.upload.attempts === 1, `painel mostra onde está (${up1.upload.remote})`);
+check(backup(['verify', lab2]).status === 0, 'integridade do backup enviado confere');
+const idKeys = spawnSync('sh', ['-c', `age -d -i "$1" "$2" | tar -tzf -`, 'sh', idFile, join(BACKUP_DIR, fileOf('keys'))], { encoding: 'utf8' });
+check(idKeys.stdout.includes('omnidesk.env'), 'a chave privada gerada pelo painel abre o backup');
+const logs = spawnSync('sh', ['-c', `age -d -i "$1" "$2" | tar -tzf -`, 'sh', idFile, join(BACKUP_DIR, fileOf('logs'))], { encoding: 'utf8', maxBuffer: 64 << 20 }).stdout;
+check(/api-\d{4}-\d{2}-\d{2}\.log$/m.test(logs) && /auditoria\.csv/.test(logs), 'logs da API e auditoria entram quando ligados');
+check(!/\.(sh|ts|tsx)$/m.test(logs) && up1.components.every((c) => c.name !== 'app'), 'a aplicação não entra no backup');
+
+// falha no envio: tenta de novo, depois marca como falho; corrigir e reenviar funciona
+await put({ destinationSecret: 'errado' });
+const r3 = await http('POST', '/api/backups', {}, admin);
+backup(['once']);
+const bad = await until(async () => { const x = (await http('GET', '/api/backups', undefined, admin)).data.runs.find((r) => r.id === r3.data.id); return x?.upload?.status === 'failed' ? x : null; });
+check(!!bad && bad.upload.attempts >= 2 && !!bad.upload.error, `envio com erro tenta de novo e depois marca falha (${bad?.upload?.attempts} tentativas)`);
+check(bad?.status === 'ok', 'o backup local continua válido mesmo com a nuvem falhando');
+await put({ destinationSecret: S3.secretKey });
+check((await http('POST', `/api/backups/${r3.data.id}/upload`, {}, admin)).status === 202, 'painel pede para reenviar');
+const fixed = await until(async () => { const x = (await http('GET', '/api/backups', undefined, admin)).data.runs.find((r) => r.id === r3.data.id); return x?.upload?.status === 'done' ? x : null; });
+check(!!fixed, 'reenvio funciona depois de corrigir a credencial');
+check((await http('POST', `/api/backups/${r3.data.id}/upload`, {}, agent)).status === 403, 'atendente não reenvia');
+
+// prazo na nuvem: apaga os arquivos antigos do bucket
+await one(`UPDATE backup_runs SET "uploadedAt" = now() - interval '40 days' WHERE id = $1`, [r2.data.id]);
+const gone = await until(async () => (await objs()).objects.every((o) => !o.key.includes(`/${lab2}/`)));
+const expired = (await http('GET', '/api/backups', undefined, admin)).data.runs.find((r) => r.id === r2.data.id);
+check(!!gone && expired.upload.status === 'expired', 'backups além do prazo são apagados da nuvem');
+check((await objs()).objects.some((o) => o.key.includes(`/${fixed?.label}/`)), 'os mais novos continuam na nuvem');
+
+// sem criptografia nada vai para a nuvem
+await one(`UPDATE backup_settings SET "ageRecipient" = NULL`);
+const r4 = await http('POST', '/api/backups', {}, admin);
+backup(['once'], { BACKUP_AGE_RECIPIENT: '' });
+await new Promise((r) => setTimeout(r, 2500));
+const plain4 = (await http('GET', '/api/backups', undefined, admin)).data.runs.find((r) => r.id === r4.data.id);
+check(plain4?.status === 'ok' && plain4.encrypted === false && !plain4.upload, 'backup sem criptografia não é enviado à nuvem');
+check((await put({ ageRecipient: '' })).status === 400, 'não dá para tirar a criptografia com a nuvem ligada');
+await mock.server.close();
 
 await db.end();
 if (fails) { console.error(`\n${fails} verificação(ões) falharam`); process.exit(1); }
