@@ -1,12 +1,12 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { CurrentUser, Roles } from '../common/decorators.js';
+import { Can, CurrentUser } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { UsersService } from '../users/users.service.js';
 
 @Controller('dashboard')
-@Roles('admin', 'supervisor')
+@Can('reports.view')
 export class DashboardController {
   constructor(@InjectDataSource() private readonly ds: DataSource, private readonly users: UsersService) {}
 

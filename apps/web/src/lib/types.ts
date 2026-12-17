@@ -3,6 +3,8 @@ export type Role = 'admin' | 'supervisor' | 'agent';
 export interface Me {
   id: string; tenantId: string; name: string; email: string; role: Role;
   totpEnabled: boolean; agentStatus: 'available' | 'paused'; tenantName?: string;
+  /** Permissões efetivas (perfil + ajustes do administrador). */
+  permissions?: string[];
 }
 
 export interface ConversationView {
@@ -122,7 +124,10 @@ export interface VoiceCallRow {
 export interface UserRow {
   id: string; name: string; email?: string; role?: Role; active?: boolean; maxConcurrent?: number;
   agentStatus: 'available' | 'paused'; totpEnabled?: boolean; online: boolean; openConversations?: number; departmentIds: string[];
+  permissions?: string[];
 }
+
+export interface PermissionInfo { key: string; label: string; roles: Role[] }
 
 export interface QuickReply { id: string; shortcut: string; body: string }
 

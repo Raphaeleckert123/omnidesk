@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
-import { CurrentUser, Roles } from '../common/decorators.js';
+import { Can, CurrentUser } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { SuppliersService } from './suppliers.service.js';
 
@@ -43,7 +43,7 @@ export class SuppliersController {
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SupplierDto) { return this.svc.update(user, id, dto); }
 
-  @Roles('admin')
+  @Can('suppliers.delete')
   @Delete(':id')
   @HttpCode(204)
   remove(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) { return this.svc.remove(user, id); }

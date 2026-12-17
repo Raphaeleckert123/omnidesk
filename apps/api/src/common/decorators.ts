@@ -1,4 +1,5 @@
 import { createParamDecorator, ExecutionContext, SetMetadata } from '@nestjs/common';
+import type { Permission } from './permissions.js';
 import type { Role } from './types.js';
 
 export const IS_PUBLIC = 'isPublic';
@@ -8,6 +9,10 @@ export const Public = () => SetMetadata(IS_PUBLIC, true);
 export const ROLES_KEY = 'roles';
 /** Restringe a rota aos perfis informados. */
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
+
+export const CAN_KEY = 'can';
+/** Exige TODAS as permissões informadas (padrão do perfil + ajustes do administrador). */
+export const Can = (...perms: Permission[]) => SetMetadata(CAN_KEY, perms);
 
 export const CurrentUser = createParamDecorator((_: unknown, ctx: ExecutionContext) => {
   return ctx.switchToHttp().getRequest().user;

@@ -1,3 +1,5 @@
+import type { Role } from '../common/types.js';
+import { effectivePermissions } from '../common/permissions.js';
 import { sel } from '../common/types.js';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -28,7 +30,7 @@ export interface IssuedSession {
 
 export interface PublicUser {
   id: string; tenantId: string; name: string; email: string; role: string;
-  totpEnabled: boolean; agentStatus: string; tenantName?: string;
+  totpEnabled: boolean; agentStatus: string; tenantName?: string; permissions: string[];
 }
 
 // Hash fixo usado quando o e-mail não existe, para o tempo de resposta não revelar quais e-mails estão cadastrados.
@@ -79,7 +81,7 @@ export class AuthService {
     const ip = meta.ip ?? 'desconhecido';
     const user = await this.users.findOne({
       where: { email },
-      select: sel<User>('id', 'tenantId', 'name', 'email', 'role', 'active', 'passwordHash', 'totpEnabled', 'agentStatus', 'tokenVersion'),
+      select: sel<User>('id', 'tenantId', 'name', 'email', 'role', 'active', 'passwordHash', 'totpEnabled', 'agentStatus', 'tokenVersion', 'permissionsExtra', 'permissionsRevoked'),
     });
 
     if (!user) {
@@ -135,7 +137,7 @@ export class AuthService {
     }
     const user = await this.users.findOne({
       where: { id: payload.sub, active: true },
-      select: sel<User>('id', 'tenantId', 'name', 'email', 'role', 'totpSecret', 'totpEnabled', 'agentStatus', 'tokenVersion'),
+      select: sel<User>('id', 'tenantId', 'name', 'email', 'role', 'totpSecret', 'totpEnabled', 'agentStatus', 'tokenVersion', 'permissionsExtra', 'permissionsRevoked'),
     });
     if (!user?.totpSecret || !(await this.checkTotp(user.totpSecret, code))) {
       if (user) await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.mfa_failed', ip: meta.ip });
@@ -266,6 +268,6 @@ export class AuthService {
   }
 
   private toPublic(u: User): PublicUser {
-    return { id: u.id, tenantId: u.tenantId, name: u.name, email: u.email, role: u.role, totpEnabled: u.totpEnabled, agentStatus: u.agentStatus };
+    return { id: u.id, tenantId: u.tenantId, name: u.name, email: u.email, role: u.role, totpEnabled: u.totpEnabled, agentStatus: u.agentStatus, permissions: effectivePermissions(u.role as Role, u.permissionsExtra, u.permissionsRevoked) };
   }
 }

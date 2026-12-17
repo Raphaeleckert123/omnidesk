@@ -12,6 +12,9 @@ export class User {
   @Column({ select: false }) passwordHash: string;
   @Column({ type: 'varchar', length: 20, default: 'agent' }) role: Role;
   @Column({ default: true }) active: boolean;
+  /** Ajustes de permissão em relação ao padrão do perfil (ver common/permissions.ts). */
+  @Column({ type: 'text', array: true, default: () => "'{}'" }) permissionsExtra: string[];
+  @Column({ type: 'text', array: true, default: () => "'{}'" }) permissionsRevoked: string[];
 
   /** Segredo TOTP criptografado (AES-256-GCM). */
   @Column({ type: 'text', nullable: true, select: false }) totpSecret: string | null;

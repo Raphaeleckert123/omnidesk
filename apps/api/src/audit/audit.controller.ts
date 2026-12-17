@@ -1,10 +1,10 @@
 import { BadRequestException, Controller, Get, Query } from '@nestjs/common';
-import { CurrentUser, Roles } from '../common/decorators.js';
+import { Can, CurrentUser } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { AuditService } from './audit.service.js';
 
 @Controller('audit-logs')
-@Roles('admin')
+@Can('audit.view')
 export class AuditController {
   constructor(private readonly audit: AuditService) {}
 

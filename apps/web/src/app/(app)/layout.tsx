@@ -17,7 +17,7 @@ import { SocketProvider, useSocket, useSocketEvent } from '@/lib/socket';
 import { useTheme, type ThemeMode } from '@/lib/theme';
 import { ROLE_LABEL, type Role } from '@/lib/types';
 
-interface NavItem { href: string; label: string; icon: ComponentType<{ size?: number }>; roles?: Role[]; platform?: boolean }
+interface NavItem { href: string; label: string; icon: ComponentType<{ size?: number }>; roles?: Role[]; /** Se definida, vale no lugar do perfil: o administrador pode liberar ou retirar por usuário. */ perm?: string; platform?: boolean }
 const MENU_KEY = 'omnidesk:menu-recolhido';
 
 const NAV: { section?: string; items: NavItem[] }[] = [
@@ -25,10 +25,11 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     { href: '/inbox', label: 'Atendimentos', icon: IconInbox },
     { href: '/customers', label: 'Clientes', icon: IconIdCard },
     { href: '/suppliers', label: 'Fornecedores', icon: IconTruck },
-    { href: '/dashboard', label: 'Painel', icon: IconChart, roles: ['admin', 'supervisor'] },
+    { href: '/dashboard', label: 'Painel', icon: IconChart, perm: 'reports.view' },
+    { href: '/reports', label: 'Relatórios', icon: IconChart, perm: 'reports.view' },
     { href: '/voice', label: 'Telefone', icon: IconPhone },
     { href: '/quality', label: 'Qualidade', icon: IconTarget },
-    { href: '/campaigns', label: 'Campanhas', icon: IconMegaphone, roles: ['admin', 'supervisor'] },
+    { href: '/campaigns', label: 'Campanhas', icon: IconMegaphone, perm: 'campaigns.manage' },
   ] },
   { section: 'Configurações', items: [
     { href: '/admin/users', label: 'Usuários', icon: IconUsers, roles: ['admin'] },
@@ -41,10 +42,10 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     { href: '/admin/csat', label: 'Pesquisa de satisfação', icon: IconStar, roles: ['admin'] },
     { href: '/admin/knowledge', label: 'Base de conhecimento', icon: IconBook, roles: ['admin', 'supervisor'] },
     { href: '/admin/quick-replies', label: 'Respostas rápidas', icon: IconReply, roles: ['admin', 'supervisor'] },
-    { href: '/admin/tags', label: 'Etiquetas', icon: IconTag, roles: ['admin', 'supervisor'] },
+    { href: '/admin/tags', label: 'Etiquetas', icon: IconTag, perm: 'tags.manage' },
     { href: '/admin/integrations', label: 'Integrações (API)', icon: IconCode, roles: ['admin'] },
     { href: '/admin/privacy', label: 'Privacidade (LGPD)', icon: IconLock, roles: ['admin'] },
-    { href: '/admin/audit', label: 'Auditoria', icon: IconShield, roles: ['admin'] },
+    { href: '/admin/audit', label: 'Auditoria', icon: IconShield, perm: 'audit.view' },
     { href: '/admin/backups', label: 'Backups', icon: IconDatabase, roles: ['admin'], platform: true },
   ] },
 ];
@@ -119,7 +120,7 @@ function Shell({ children }: { children: ReactNode }) {
 
         <nav className={cx('flex-1 space-y-2.5 overflow-y-auto pb-2 [@media(max-height:820px)]:space-y-1.5', collapsed ? 'px-1.5' : 'px-2')}>
           {NAV.map((group, i) => {
-            const items = group.items.filter((it) => (!it.roles || it.roles.includes(user.role)) && (!it.platform || platformAdmin));
+            const items = group.items.filter((it) => (it.perm ? !!user.permissions?.includes(it.perm) : !it.roles || it.roles.includes(user.role)) && (!it.platform || platformAdmin));
             if (!items.length) return null;
             return (
               <div key={i} className="space-y-px">
