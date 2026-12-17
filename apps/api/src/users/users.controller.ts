@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
+import { PERMISSION_KEYS, PERMISSIONS } from '../common/permissions.js';
 import { isSupervisor, type AuthUser } from '../common/types.js';
 import { AgentStatusDto, CreateUserDto, UpdateUserDto } from './users.dto.js';
 import { UsersService } from './users.service.js';
@@ -15,6 +16,13 @@ export class UsersController {
     if (isSupervisor(user)) return all;
     // Atendentes só veem o necessário para transferir conversas.
     return all.filter((u) => u.active).map(({ id, name, departmentIds, online, agentStatus }) => ({ id, name, departmentIds, online, agentStatus }));
+  }
+
+  /** Catálogo de permissões e o padrão de cada perfil (para a tela de usuários). */
+  @Roles('admin')
+  @Get('permissions')
+  catalog() {
+    return PERMISSION_KEYS.map((key) => ({ key, label: PERMISSIONS[key].label, roles: PERMISSIONS[key].roles }));
   }
 
   @Patch('me/status')

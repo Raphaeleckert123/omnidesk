@@ -24,6 +24,7 @@ import { ConversationsController } from './conversations/conversations.controlle
 import { ConversationsService } from './conversations/conversations.service.js';
 import { SuppliersController } from './suppliers/suppliers.controller.js';
 import { SuppliersService } from './suppliers/suppliers.service.js';
+import { ReportsController } from './reports/reports.controller.js';
 import { SlaService } from './conversations/sla.service.js';
 import { MessagingService } from './conversations/messaging.service.js';
 import { RoutingService } from './conversations/routing.service.js';
@@ -78,7 +79,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
   ],
   controllers: [
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
-    ConversationsController, SuppliersController, DashboardController, AuditController, WebchatController, WhatsAppController, TelegramController, MetaMessagingController,
+    ConversationsController, SuppliersController, ReportsController, DashboardController, AuditController, WebchatController, WhatsAppController, TelegramController, MetaMessagingController,
     FlowsController, SettingsController, MediaController, AiController, AiToolsController, VoiceController, IntercomController, BackupsController,
     CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController, IntegrationsController, PublicApiController,
   ],

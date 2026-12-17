@@ -4,7 +4,7 @@ import { Transform } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
-import { CurrentUser, Roles } from '../common/decorators.js';
+import { Can, CurrentUser } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { MessagingService } from '../conversations/messaging.service.js';
@@ -71,14 +71,14 @@ export class CustomersController {
     return this.svc.update(user, id, dto);
   }
 
-  @Roles('admin')
+  @Can('customers.delete')
   @Delete(':id')
   @HttpCode(204)
   remove(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.remove(user, id);
   }
 
-  @Roles('admin', 'supervisor')
+  @Can('customers.import')
   @Post('import')
   import(@CurrentUser() user: AuthUser, @Body() dto: ImportDto) {
     return this.svc.importCsv(user, dto.csv, dto.tagIds);
@@ -100,7 +100,7 @@ export class TagsController {
     return this.tags.find({ where: { tenantId: user.tenantId }, order: { scope: 'ASC', name: 'ASC' } });
   }
 
-  @Roles('admin', 'supervisor')
+  @Can('tags.manage')
   @Post()
   async create(@CurrentUser() user: AuthUser, @Body() dto: TagDto) {
     if (await this.tags.existsBy({ tenantId: user.tenantId, scope: dto.scope, name: dto.name })) throw new ConflictException('Já existe uma etiqueta com este nome');
@@ -110,7 +110,7 @@ export class TagsController {
     return tag;
   }
 
-  @Roles('admin', 'supervisor')
+  @Can('tags.manage')
   @Patch(':id')
   async update(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateTagDto) {
     const tag = await this.tags.findOneBy({ id, tenantId: user.tenantId });
@@ -122,7 +122,7 @@ export class TagsController {
     return this.tags.findOneBy({ id });
   }
 
-  @Roles('admin', 'supervisor')
+  @Can('tags.manage')
   @Delete(':id')
   @HttpCode(204)
   async remove(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {

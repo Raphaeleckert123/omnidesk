@@ -63,6 +63,9 @@ node atendimento.test.mjs
 # Cadastro de fornecedores
 fresh
 node fornecedores.test.mjs
+# Relatórios e permissões granulares
+fresh
+node relatorios.test.mjs
 # Painel restrito à rede da empresa / VPN
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
 fresh

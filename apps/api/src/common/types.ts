@@ -6,6 +6,8 @@ export interface AuthUser {
   id: string;
   tenantId: string;
   role: Role;
+  /** Permissões efetivas (perfil + ajustes do administrador). */
+  permissions?: string[];
   /** Sessão (família de refresh tokens) a que o token de acesso pertence. */
   sid?: string;
   name: string;

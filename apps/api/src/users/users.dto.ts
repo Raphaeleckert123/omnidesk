@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { PASSWORD_MESSAGE, PASSWORD_RULE } from '../auth/auth.dto.js';
+import { PERMISSION_KEYS } from '../common/permissions.js';
 import { ROLES, type Role } from '../common/types.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -12,6 +13,7 @@ export class CreateUserDto {
   @IsIn(ROLES) role: Role;
   @IsOptional() @IsInt() @Min(1) @Max(50) maxConcurrent?: number;
   @IsOptional() @IsArray() @ArrayMaxSize(100) @IsUUID('all', { each: true }) departmentIds?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(50) @IsIn(PERMISSION_KEYS, { each: true }) permissions?: string[];
 }
 
 export class UpdateUserDto {
@@ -21,6 +23,8 @@ export class UpdateUserDto {
   @IsOptional() @IsInt() @Min(1) @Max(50) maxConcurrent?: number;
   @IsOptional() @IsArray() @ArrayMaxSize(100) @IsUUID('all', { each: true }) departmentIds?: string[];
   @IsOptional() @IsString() @Matches(PASSWORD_RULE, { message: PASSWORD_MESSAGE }) password?: string;
+  /** Permissões desejadas (substitui os ajustes). Ignorado para administradores, que têm todas. */
+  @IsOptional() @IsArray() @ArrayMaxSize(50) @IsIn(PERMISSION_KEYS, { each: true }) permissions?: string[];
 }
 
 export class AgentStatusDto {

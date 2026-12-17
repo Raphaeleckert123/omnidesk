@@ -6,7 +6,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { config } from '../config.js';
 import { User } from '../entities/index.js';
-import { API_SCOPE_KEY, IS_PUBLIC, ROLES_KEY } from './decorators.js';
+import { API_SCOPE_KEY, CAN_KEY, IS_PUBLIC, ROLES_KEY } from './decorators.js';
+import { effectivePermissions } from './permissions.js';
 import { ApiKeysService, looksLikeApiKey } from '../integrations/api-keys.service.js';
 import { RedisService } from './redis.service.js';
 import type { AuthUser, Role } from './types.js';
@@ -14,7 +15,7 @@ import type { AuthUser, Role } from './types.js';
 /** Chave no Redis que marca uma sessão encerrada (logout) até o token de acesso dela expirar. */
 export const revokedSessionKey = (sid: string) => `rv:sid:${sid}`;
 
-interface CachedState { active: boolean; ver: number; role: Role; at: number }
+interface CachedState { active: boolean; ver: number; role: Role; permissions: string[]; at: number }
 const STATE_TTL_MS = 10_000;
 
 /**
@@ -37,7 +38,7 @@ export class TokenVerifier {
     const state = await this.state(payload.sub);
     if (!state?.active || state.ver !== payload.ver) throw new Error('sessão revogada');
     if (payload.sid && (await this.redis.client.exists(revokedSessionKey(payload.sid)))) throw new Error('sessão encerrada');
-    return { id: payload.sub, tenantId: payload.tid, role: state.role, name: payload.name, sid: payload.sid };
+    return { id: payload.sub, tenantId: payload.tid, role: state.role, permissions: state.permissions, name: payload.name, sid: payload.sid };
   }
 
   invalidate(userId: string) {
@@ -47,9 +48,9 @@ export class TokenVerifier {
   private async state(userId: string): Promise<CachedState | null> {
     const hit = this.cache.get(userId);
     if (hit && Date.now() - hit.at < STATE_TTL_MS) return hit;
-    const u = await this.users.findOne({ where: { id: userId }, select: sel<User>('id', 'active', 'tokenVersion', 'role') });
+    const u = await this.users.findOne({ where: { id: userId }, select: sel<User>('id', 'active', 'tokenVersion', 'role', 'permissionsExtra', 'permissionsRevoked') });
     if (!u) return null;
-    const s = { active: u.active, ver: u.tokenVersion, role: u.role, at: Date.now() };
+    const s = { active: u.active, ver: u.tokenVersion, role: u.role, permissions: effectivePermissions(u.role, u.permissionsExtra, u.permissionsRevoked), at: Date.now() };
     this.cache.set(userId, s);
     if (this.cache.size > 10_000) this.cache.clear();
     return s;
@@ -97,9 +98,12 @@ export class RolesGuard implements CanActivate {
 
   canActivate(ctx: ExecutionContext): boolean {
     const roles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [ctx.getHandler(), ctx.getClass()]);
-    if (!roles?.length) return true;
+    const perms = this.reflector.getAllAndOverride<string[]>(CAN_KEY, [ctx.getHandler(), ctx.getClass()]);
+    if (!roles?.length && !perms?.length) return true;
     const user: AuthUser | undefined = ctx.switchToHttp().getRequest().user;
-    if (!user || !roles.includes(user.role)) throw new ForbiddenException('Sem permissão para esta ação');
+    if (!user) throw new ForbiddenException('Sem permissão para esta ação');
+    if (roles?.length && !roles.includes(user.role)) throw new ForbiddenException('Sem permissão para esta ação');
+    if (perms?.length && !perms.every((p) => user.permissions?.includes(p))) throw new ForbiddenException('Sem permissão para esta ação');
     return true;
   }
 }

@@ -3,7 +3,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
-import { CurrentUser, Roles } from '../common/decorators.js';
+import { Can, CurrentUser } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import type { CampaignRepeat } from '../entities/campaign.entity.js';
 import { CampaignsService } from './campaigns.service.js';
@@ -43,7 +43,7 @@ class PreviewDto {
 
 /** Campanhas e rotinas de disparo de templates do WhatsApp. Só administradores e supervisores. */
 @Controller('campaigns')
-@Roles('admin', 'supervisor')
+@Can('campaigns.manage')
 export class CampaignsController {
   constructor(private readonly campaigns: CampaignsService) {}
 

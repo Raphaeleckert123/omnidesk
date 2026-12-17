@@ -4,10 +4,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { ROLE_LABEL, type Department, type Role, type UserRow } from '@/lib/types';
+import { ROLE_LABEL, type Department, type Role, type PermissionInfo, type UserRow } from '@/lib/types';
 
-interface FormState { id?: string; name: string; email: string; password: string; role: Role; maxConcurrent: number; departmentIds: string[]; active: boolean }
-const EMPTY: FormState = { name: '', email: '', password: '', role: 'agent', maxConcurrent: 5, departmentIds: [], active: true };
+interface FormState { permissions: string[]; id?: string; name: string; email: string; password: string; role: Role; maxConcurrent: number; departmentIds: string[]; active: boolean }
+const EMPTY: FormState = { permissions: [], name: '', email: '', password: '', role: 'agent', maxConcurrent: 5, departmentIds: [], active: true };
 
 export default function UsersPage() {
   const { user: me } = useAuth();
@@ -15,10 +15,13 @@ export default function UsersPage() {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [form, setForm] = useState<FormState | null>(null);
   const [error, setError] = useState('');
+  const [catalog, setCatalog] = useState<PermissionInfo[]>([]);
+  const defaultsOf = (role: Role) => catalog.filter((p) => p.roles.includes(role)).map((p) => p.key);
 
   const load = useCallback(() => {
     api.get<UserRow[]>('/users').then(setUsers).catch(() => {});
     api.get<Department[]>('/departments').then(setDepartments).catch(() => {});
+    api.get<PermissionInfo[]>('/users/permissions').then(setCatalog).catch(() => {});
   }, []);
   useEffect(load, [load]);
 
@@ -31,11 +34,13 @@ export default function UsersPage() {
       if (form.id) {
         await api.patch(`/users/${form.id}`, {
           name: form.name, role: form.role, maxConcurrent: form.maxConcurrent, departmentIds: form.departmentIds, active: form.active,
+          ...(form.role !== 'admin' && catalog.length ? { permissions: form.permissions } : {}),
           ...(form.password ? { password: form.password } : {}),
         });
       } else {
         await api.post('/users', {
           name: form.name, email: form.email, password: form.password, role: form.role, maxConcurrent: form.maxConcurrent, departmentIds: form.departmentIds,
+          ...(form.role !== 'admin' && catalog.length ? { permissions: form.permissions } : {}),
         });
       }
       setForm(null);
@@ -76,7 +81,7 @@ export default function UsersPage() {
                 <td className="px-4 py-3 text-right">
                   <Button variant="ghost" onClick={() => {
                     setError('');
-                    setForm({ id: u.id, name: u.name, email: u.email ?? '', password: '', role: u.role ?? 'agent', maxConcurrent: u.maxConcurrent ?? 5, departmentIds: u.departmentIds, active: u.active ?? true });
+                    setForm({ permissions: u.permissions ?? [], id: u.id, name: u.name, email: u.email ?? '', password: '', role: u.role ?? 'agent', maxConcurrent: u.maxConcurrent ?? 5, departmentIds: u.departmentIds, active: u.active ?? true });
                   }}>Editar</Button>
                 </td>
               </tr>
@@ -95,7 +100,7 @@ export default function UsersPage() {
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Perfil">
-              <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })} disabled={form.id === me?.id}>
+              <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role, permissions: defaultsOf(e.target.value as Role) })} disabled={form.id === me?.id}>
                 <option value="agent">Atendente</option><option value="supervisor">Supervisor</option><option value="admin">Administrador</option>
               </Select>
             </Field>
@@ -114,6 +119,19 @@ export default function UsersPage() {
               ))}
             </div>
           </Field>
+          {catalog.length > 0 && (
+            <Field label="Permissões" hint={form.role === 'admin' ? 'O administrador sempre tem todas.' : 'Começa pelo padrão do perfil; marque ou desmarque para este usuário.'}>
+              <div className="grid gap-1 sm:grid-cols-2">
+                {catalog.map((p) => (
+                  <label key={p.key} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" disabled={form.role === 'admin'} checked={form.role === 'admin' || form.permissions.includes(p.key)}
+                      onChange={(e) => setForm({ ...form, permissions: e.target.checked ? [...form.permissions, p.key] : form.permissions.filter((x) => x !== p.key) })} />
+                    {p.label}{!p.roles.includes(form.role) && form.permissions.includes(p.key) && <span className="text-xs text-amber-700">(extra)</span>}
+                  </label>
+                ))}
+              </div>
+            </Field>
+          )}
           {form.id && form.id !== me?.id && (
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} />

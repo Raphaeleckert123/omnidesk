@@ -45,9 +45,9 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [ ] Aprovação humana para ações sensíveis do agente
 
 ## 7. Administração e relatórios
-- [ ] Permissões granulares (hoje 3 papéis fixos) e equipes
-- [ ] Relatórios: TMA, primeira resposta, taxa de resolução, volume por canal, SLA
-- [ ] Exportação de relatórios (CSV/PDF)
+- [x] Permissões granulares por usuário (equipes continuam pendentes)
+- [x] Relatórios: TMA, primeira resposta, taxa de resolução, volume por canal, SLA
+- [x] Exportação de relatórios em CSV (PDF pendente)
 
 ## 8. Segurança (continuar)
 - [ ] Mapear e cobrir o ASVS nível 2 com testes (matriz de requisitos)

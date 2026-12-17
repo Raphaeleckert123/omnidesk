@@ -1,3 +1,5 @@
+import { diffFromRole, effectivePermissions, type Permission } from '../common/permissions.js';
+import type { Role } from '../common/types.js';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
@@ -36,6 +38,7 @@ export class UsersService {
     const open = new Map(openCounts.map((r: { id: string; n: string }) => [r.id, Number(r.n)]));
     return users.map((u) => ({
       id: u.id, name: u.name, email: u.email, role: u.role, active: u.active, maxConcurrent: u.maxConcurrent,
+      permissions: effectivePermissions(u.role, u.permissionsExtra, u.permissionsRevoked),
       agentStatus: u.agentStatus, totpEnabled: u.totpEnabled, online: online.has(u.id), openConversations: open.get(u.id) ?? 0,
       departmentIds: members.filter((m) => m.userId === u.id).map((m) => m.departmentId),
     }));
@@ -49,6 +52,7 @@ export class UsersService {
     const user = await this.ds.transaction(async (em) => {
       const u = await em.save(User, em.create(User, {
         tenantId: actor.tenantId, name: dto.name, email, passwordHash, role: dto.role, maxConcurrent: dto.maxConcurrent ?? 5,
+        ...(dto.permissions && dto.role !== 'admin' ? (({ extra, revoked }) => ({ permissionsExtra: extra, permissionsRevoked: revoked }))(diffFromRole(dto.role, dto.permissions as Permission[])) : {}),
       }));
       if (dto.departmentIds?.length) {
         await em.insert(DepartmentMember, dto.departmentIds.map((departmentId) => ({ departmentId, userId: u.id, tenantId: actor.tenantId })));
@@ -81,6 +85,13 @@ export class UsersService {
       if (dto.role !== undefined) patch.role = dto.role;
       if (dto.active !== undefined) patch.active = dto.active;
       if (dto.maxConcurrent !== undefined) patch.maxConcurrent = dto.maxConcurrent;
+      // Permissões: guarda só a diferença em relação ao perfil final (se o perfil mudar sem lista nova, zera os ajustes).
+      const finalRole = (dto.role ?? user.role) as Role;
+      if (dto.permissions !== undefined || (dto.role !== undefined && dto.role !== user.role)) {
+        const d = diffFromRole(finalRole, (dto.permissions ?? effectivePermissions(finalRole, [], [])) as Permission[]);
+        patch.permissionsExtra = finalRole === 'admin' ? [] : d.extra;
+        patch.permissionsRevoked = finalRole === 'admin' ? [] : d.revoked;
+      }
       if (dto.password) patch.passwordHash = await AuthService.hashPassword(dto.password);
       if (revokeSessions) patch.tokenVersion = user.tokenVersion + 1;
       if (Object.keys(patch).length) await em.update(User, id, patch);
