@@ -331,7 +331,7 @@ só com o backup. Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 | Fase | Entrega |
 |---|---|
 | ~~2. Automação~~ | ✅ Concluída: editor de fluxos, horário de atendimento, mídias, templates e conversa ativa |
-| ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...) |
+| ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...), transcrição de áudios e ligações, avaliação do atendente e melhoria de escrita |
 | 4. Integrações | Chaves de API por empresa, webhooks de saída, documentação OpenAPI, integrações com CRM/ERP |
 | 5. Voz e gestão | ✅ PABX virtual (URA, filas, telefone no navegador, supervisão, gravação, clicar para ligar, relatórios, gravações em S3, Kamailio). ✅ Pesquisa de satisfação (texto). Falta: rtpengine, pesquisa por teclas na ligação, Telegram/Instagram/Messenger/e-mail |
 | 6. Endurecimento | Ferramentas de LGPD (exportar/anonimizar dados), retenção de dados, testes de carga, pentest externo |
