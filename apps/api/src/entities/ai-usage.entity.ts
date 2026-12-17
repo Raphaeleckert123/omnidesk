@@ -9,4 +9,7 @@ export class AiUsage {
   @Column({ type: 'bigint', default: 0 }) inputTokens: string;
   @Column({ type: 'bigint', default: 0 }) outputTokens: string;
   @Column({ type: 'int', default: 0 }) requests: number;
+  /** Transcrições de áudio no mês e segundos de áudio enviados. */
+  @Column({ type: 'int', default: 0 }) transcriptions: number;
+  @Column({ type: 'int', default: 0 }) audioSeconds: number;
 }

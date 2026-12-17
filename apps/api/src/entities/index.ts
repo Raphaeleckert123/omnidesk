@@ -1,4 +1,5 @@
 import { AiUsage } from './ai-usage.entity.js';
+import { ConversationReview } from './conversation-review.entity.js';
 import { AuditLog } from './audit-log.entity.js';
 import { BackupRun } from './backup-run.entity.js';
 import { Channel } from './channel.entity.js';
@@ -19,8 +20,8 @@ import { Tag } from './tag.entity.js';
 import { Customer } from './customer.entity.js';
 import { Campaign, CampaignListRow, CampaignSend } from './campaign.entity.js';
 
-export { AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend };
+export { AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend, ConversationReview };
 
 export const ENTITIES = [
-  AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend,
+  AiUsage, BackupRun, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend, ConversationReview,
 ];

@@ -80,6 +80,12 @@ export class MessagingService {
     this.realtime.toAgents(this.roomsFor(conv, extraUserIds), 'message', { conversationId: conv.id, message: view });
   }
 
+  /** Mensagem já enviada mudou (ex.: transcrição do áudio pronta): atualiza no painel. */
+  async emitMessageUpdate(conv: Conversation, msg: Message) {
+    const [view] = await this.present([msg]);
+    this.realtime.toAgents(this.roomsFor(conv, []), 'message_update', { conversationId: conv.id, message: view });
+  }
+
   async post(conv: Conversation, data: NewMessage): Promise<Message> {
     const msg = await this.save(conv, data);
     await this.publish(conv, msg);

@@ -31,6 +31,9 @@ class AiSettingsDto {
   @IsBoolean() autoSummary: boolean;
   @IsBoolean() maskSensitive: boolean;
   @IsInt() @Min(0) @Max(1_000_000_000_000) monthlyTokenLimit: number;
+  @IsOptional() @IsBoolean() autoReview?: boolean;
+  @IsOptional() @IsBoolean() reviewVisibleToAgent?: boolean;
+  @IsOptional() @IsString() @MaxLength(4000) reviewGuidelines?: string;
   /** Ausente = mantém a chave salva; vazio = remove. */
   @IsOptional() @Transform(trim) @IsString() @MaxLength(500) apiKey?: string;
 }
@@ -58,7 +61,7 @@ class AnalyzeDto {
 }
 
 /** Converte erros da IA em respostas HTTP compreensíveis para o painel. */
-function httpError(err: unknown): never {
+export function httpError(err: unknown): never {
   if (!(err instanceof AiError)) throw err;
   switch (err.code) {
     case 'not_configured': throw new BadRequestException(err.message);

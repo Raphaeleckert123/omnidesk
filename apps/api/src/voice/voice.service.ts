@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
+import { TranscriptionService } from '../ai/transcription.service.js';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
@@ -60,6 +61,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     private readonly audit: AuditService,
     private readonly internal: InternalCallsService,
     private readonly customers: CustomersService,
+    private readonly transcription: TranscriptionService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
@@ -719,6 +721,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         });
         await this.messaging.publish(conv, msg);
       }
+      void this.transcription.enqueue(media.id, 'call').catch(() => undefined);
       await this.ari.quiet(node, 'DELETE', `/recordings/stored/${name}`);
     } catch (err) {
       this.logger.error(`Gravação ${name} não foi salva (continua no Asterisk): ${(err as Error).message}`);

@@ -37,7 +37,11 @@ const MAGIC: Record<string, (b: Buffer) => boolean> = {
   'audio/x-wav': (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WAVE',
 };
 
-export interface MediaView { id: string; fileName: string; mimeType: string; size: number; url: string }
+export interface MediaView {
+  id: string; fileName: string; mimeType: string; size: number; url: string;
+  /** Só em áudios: transcrição (painel). */
+  transcript?: { status: 'pending' | 'done' | 'failed'; text: string | null; error: string | null } | null;
+}
 
 @Injectable()
 export class MediaService {
@@ -103,7 +107,10 @@ export class MediaService {
   }
 
   view(m: Media, absolute = false): MediaView {
-    return { id: m.id, fileName: m.fileName, mimeType: m.mimeType, size: m.size, url: this.signedUrl(m.id, absolute) };
+    return {
+      id: m.id, fileName: m.fileName, mimeType: m.mimeType, size: m.size, url: this.signedUrl(m.id, absolute),
+      ...(m.transcriptStatus ? { transcript: { status: m.transcriptStatus, text: m.transcript, error: m.transcriptError } } : {}),
+    };
   }
 
   /** Link temporário (válido por algumas horas). Arredondado para a hora, para o navegador poder usar o cache. */

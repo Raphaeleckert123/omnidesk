@@ -43,6 +43,9 @@ node clientes-campanhas.test.mjs
 # Pesquisa de satisfação e assistente de IA por canal
 fresh
 node csat-ia-canal.test.mjs
+# Módulo de IA: transcrição de áudios, avaliação do atendente e melhoria de escrita
+fresh
+node ia-modulo.test.mjs
 # Painel restrito à rede da empresa / VPN
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
 fresh

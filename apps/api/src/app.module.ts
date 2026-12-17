@@ -4,6 +4,8 @@ import { JwtModule } from '@nestjs/jwt';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { ClientThrottlerGuard } from './common/throttler.guard.js';
 import { AiController } from './ai/ai.controller.js';
+import { AiToolsController } from './ai/ai-tools.controller.js';
+import { TranscriptionService } from './ai/transcription.service.js';
 import { AiService } from './ai/ai.service.js';
 import { KnowledgeService } from './ai/knowledge.service.js';
 import { AuditController } from './audit/audit.controller.js';
@@ -61,7 +63,7 @@ import { CampaignsService } from './campaigns/campaigns.service.js';
   controllers: [
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, DashboardController, AuditController, WebchatController, WhatsAppController,
-    FlowsController, SettingsController, MediaController, AiController, VoiceController, IntercomController, BackupsController,
+    FlowsController, SettingsController, MediaController, AiController, AiToolsController, VoiceController, IntercomController, BackupsController,
     CustomersController, TagsController, ConversationCustomerController, CampaignsController,
   ],
   providers: [
@@ -70,7 +72,7 @@ import { CampaignsService } from './campaigns/campaigns.service.js';
     { provide: APP_GUARD, useClass: RolesGuard },
     RedisService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, VisitorTokenService, VisitorGuard,
-    FlowEngine, MediaService, AiService, KnowledgeService, BackupsService,
+    FlowEngine, MediaService, AiService, TranscriptionService, KnowledgeService, BackupsService,
     AriClient, AcdStore, AsteriskConfigService, VoiceService, InternalCallsService, CustomersService, CampaignsService,
   ],
 })

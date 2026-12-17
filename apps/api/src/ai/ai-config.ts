@@ -64,6 +64,9 @@ export const DEFAULT_AI: AiSettings = {
   autoSummary: true,
   maskSensitive: true,
   monthlyTokenLimit: 0,
+  autoReview: false,
+  reviewVisibleToAgent: true,
+  reviewGuidelines: '',
   apiKeyEnc: null,
 };
 
