@@ -1,4 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
+import { open } from 'node:fs/promises';
 
 /**
  * Cliente mínimo de armazenamento compatível com S3 (AWS S3, MinIO, Wasabi, Backblaze B2, Cloudflare R2,
@@ -37,17 +38,23 @@ export class S3Client {
     return new URL(`${base.protocol}//${this.c.bucket}.${base.host}${base.pathname.replace(/\/$/, '')}/${enc(path)}`);
   }
 
-  async request(method: 'PUT' | 'GET' | 'DELETE' | 'HEAD', key: string, body?: Buffer): Promise<Buffer> {
+  async request(method: 'PUT' | 'GET' | 'DELETE' | 'HEAD' | 'POST', key: string, body?: Buffer, query: Record<string, string> = {}): Promise<Buffer> {
+    return (await this.send(method, key, body, query)).body;
+  }
+
+  private async send(method: 'PUT' | 'GET' | 'DELETE' | 'HEAD' | 'POST', key: string, body?: Buffer, query: Record<string, string> = {}) {
     const url = this.url(key);
+    const qs = Object.keys(query).sort().map((k) => `${enc(k).replace(/\//g, '%2F')}=${enc(query[k]).replace(/\//g, '%2F')}`).join('&');
+    if (qs) url.search = qs;
     const now = new Date();
     const amzDate = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
     const day = amzDate.slice(0, 8);
     const payloadHash = sha256(body ?? '');
     const headers: Record<string, string> = { host: url.host, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate };
-    if (body) headers['content-type'] = 'application/octet-stream';
+    if (body) headers['content-type'] = method === 'POST' ? 'application/xml' : 'application/octet-stream';
     const signed = Object.keys(headers).sort();
     const canonical = [
-      method, url.pathname, '', ...signed.map((h) => `${h}:${headers[h]}`), '', signed.join(';'), payloadHash,
+      method, url.pathname, qs, ...signed.map((h) => `${h}:${headers[h]}`), '', signed.join(';'), payloadHash,
     ].join('\n');
     const scope = `${day}/${this.c.region}/s3/aws4_request`;
     const toSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256(canonical)].join('\n');
@@ -55,7 +62,7 @@ export class S3Client {
     const signature = createHmac('sha256', key4).update(toSign).digest('hex');
     const { host: _host, ...send } = headers;
     const res = await fetch(url, {
-      method, body: body ? new Uint8Array(body) : undefined, signal: AbortSignal.timeout(60_000),
+      method, body: body ? new Uint8Array(body) : undefined, signal: AbortSignal.timeout(body && body.length > 8 << 20 ? 600_000 : 60_000),
       headers: { ...send, authorization: `AWS4-HMAC-SHA256 Credential=${this.c.accessKey}/${scope}, SignedHeaders=${signed.join(';')}, Signature=${signature}` },
     });
     const buf = Buffer.from(await res.arrayBuffer());
@@ -63,7 +70,45 @@ export class S3Client {
       const code = /<Code>([^<]{1,80})<\/Code>/.exec(buf.toString('utf8'))?.[1] ?? '';
       throw new S3Error(res.status, `armazenamento externo respondeu ${res.status}${code ? ` (${code})` : ''}`);
     }
-    return buf;
+    return { body: buf, etag: res.headers.get('etag') ?? '' };
+  }
+
+  /**
+   * Envia um arquivo do disco. Até `partBytes` vai num pedido só; maior que isso, em partes (multipart), lendo um
+   * pedaço por vez: um backup de vários GB não precisa caber na memória.
+   */
+  async putFile(key: string, path: string, partBytes = 64 << 20): Promise<void> {
+    const fh = await open(path, 'r');
+    try {
+      const { size } = await fh.stat();
+      const read = async (pos: number, len: number) => {
+        const b = Buffer.alloc(len);
+        const { bytesRead } = await fh.read(b, 0, len, pos);
+        return b.subarray(0, bytesRead);
+      };
+      if (size <= partBytes) {
+        await this.put(key, await read(0, size));
+        return;
+      }
+      const init = (await this.request('POST', key, undefined, { uploads: '' })).toString('utf8');
+      const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(init)?.[1];
+      if (!uploadId) throw new S3Error(500, 'armazenamento externo não iniciou o envio em partes');
+      const parts: string[] = [];
+      try {
+        for (let pos = 0, n = 1; pos < size; pos += partBytes, n++) {
+          const { etag } = await this.send('PUT', key, await read(pos, Math.min(partBytes, size - pos)), { partNumber: String(n), uploadId });
+          parts.push(`<Part><PartNumber>${n}</PartNumber><ETag>${etag.replace(/[<>&]/g, '')}</ETag></Part>`);
+        }
+        const done = await this.request('POST', key, Buffer.from(`<CompleteMultipartUpload>${parts.join('')}</CompleteMultipartUpload>`), { uploadId });
+        // O S3 pode responder 200 com um erro no corpo.
+        if (/<Error>/.test(done.toString('utf8'))) throw new S3Error(500, 'armazenamento externo recusou juntar as partes');
+      } catch (err) {
+        await this.request('DELETE', key, undefined, { uploadId }).catch(() => undefined);
+        throw err;
+      }
+    } finally {
+      await fh.close();
+    }
   }
 
   put(key: string, body: Buffer) {

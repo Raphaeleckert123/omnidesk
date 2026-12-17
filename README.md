@@ -367,10 +367,12 @@ versão anterior se a API não subir. Detalhes em [deploy/README.md](deploy/READ
 
 Para colocar no ar em um servidor próprio, com HTTPS automático (IPv4, IPv6 e HTTP/3), painel restrito à rede da empresa ou VPN, backup e monitoramento, siga **[deploy/README.md](deploy/README.md)**.
 
-**Backup completo:** todo dia e quando pedido no painel (*Configurações → Backups*), com conversas e dados, anexos,
-chaves (só em backup cifrado), logs e a própria aplicação. Cifrado com `age`, com conferência de integridade, teste de
-restauração numa base temporária (`sh deploy/restore.sh --teste ROTULO`) e passo a passo para montar um servidor novo
-só com o backup. Detalhes em [deploy/README.md](deploy/README.md#5-backup).
+**Backup do que não dá para reconstruir:** o banco (com as chaves de API e tokens dos canais, cifrados), o `.env` com a
+chave de criptografia (só em backup cifrado) e, se quiser, anexos e logs. A aplicação não entra: volta do GitHub. Todo dia
+e quando pedido no painel (*Administração → Backups*), cifrado com `age`, **enviado para a nuvem** (S3, Backblaze B2,
+Cloudflare R2, Wasabi, Google Cloud Storage, Spaces, MinIO...) com tentativas automáticas e prazo de retenção, conferência
+de integridade, teste de restauração (`sh deploy/restore.sh --teste ROTULO`) e passo a passo para servidor novo.
+Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 
 ## Próximas fases
 

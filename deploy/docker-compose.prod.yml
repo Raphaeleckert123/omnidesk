@@ -34,7 +34,7 @@ services:
       PANEL_ALLOWED_NETWORKS: "${PANEL_ALLOWED_NETWORKS:-private_ranges}"
       CORS_ORIGINS: https://${DOMAIN}
       PUBLIC_API_URL: https://${DOMAIN}
-      # A API só lê a pasta de backups, para mostrar no painel se os arquivos ainda estão no servidor.
+      # A API só lê a pasta de backups: mostra no painel o que está no servidor e envia para a nuvem configurada.
       BACKUP_DIR: /backups
       # PABX: a API fala com o Asterisk pela rede interna omni-voip (Asterisk escuta só em 172.31.255.1).
       ARI_URL: ${ARI_URL:-}
@@ -53,8 +53,9 @@ services:
       args:
         NEXT_PUBLIC_WS_URL: https://${DOMAIN}
 
-  # Backup completo (banco, anexos, chaves, logs e aplicação): diário na hora BACKUP_HOUR e quando pedido
-  # pelo painel (Configurações → Backups). Guarda os últimos BACKUP_KEEP_DAYS dias. Ver deploy/README.md.
+  # Backup do que não dá para reconstruir (banco com as chaves de API, .env com a chave de criptografia, anexos e,
+  # se quiser, logs): diário e quando pedido pelo painel. Tudo se configura em Administração → Backups, inclusive o
+  # destino na nuvem (a API envia). As variáveis BACKUP_* abaixo só valem até o painel ser salvo. Ver deploy/README.md.
   backup:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -71,6 +72,8 @@ services:
       BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
       # As chaves (.env) só entram em backup cifrado. false = nunca incluir.
       BACKUP_INCLUDE_KEYS: ${BACKUP_INCLUDE_KEYS:-true}
+      # Os arquivos passam para o usuário da API (node, 1000), que lê e envia para a nuvem.
+      BACKUP_FILE_OWNER: "1000:1000"
     volumes:
       - ./deploy/backup.sh:/backup.sh:ro
       - ${BACKUP_DIR:-./backups}:/backups
@@ -78,7 +81,7 @@ services:
       - api_logs:/logs/api:ro
       - caddy_logs:/logs/caddy:ro
       - ./.env:/secrets/omnidesk.env:ro
-      # A própria aplicação (código, compose, Caddyfile). O backup deixa de fora .env, dependências e backups.
+      # Só para registrar no manifesto qual versão da aplicação gerou o backup (o código não entra no backup).
       - ./:/project:ro
     entrypoint: ["/bin/sh", "/backup.sh", "loop"]
 

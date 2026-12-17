@@ -6,7 +6,11 @@
 #                                                abre cada arquivo e restaura o banco numa base temporária
 #   sh deploy/restore.sh ROTULO                  restaura banco e anexos (SUBSTITUI os dados atuais)
 #   sh deploy/restore.sh --chaves ROTULO [ARQ]   recupera o .env (chaves) em ARQ (padrão: .env.restaurado)
-#   sh deploy/restore.sh --extrair ROTULO PASTA  extrai logs e aplicação em PASTA, para consulta
+#   sh deploy/restore.sh --extrair ROTULO PASTA  extrai os logs em PASTA, para consulta
+#
+# Backup na nuvem: baixe a pasta PREFIXO/ROTULO/ do bucket (painel → Backups mostra onde está) para ./backups
+# (ex.: aws s3 cp --recursive s3://BUCKET/omnidesk/2026-12-15_030000/ backups/ --endpoint-url ...) e use os comandos acima.
+# Servidor novo do zero: instale o OmniDesk (deploy/README.md), recupere o .env com --chaves, suba e rode a restauração.
 #
 # Backups cifrados (.age): informe a chave privada em AGE_KEY=caminho/omnidesk-backup.key
 # Pasta dos backups: BACKUP_DIR (padrão ./backups).
@@ -42,7 +46,7 @@ restore_sql() {
   open_file "$1" | pgx pg_restore --no-owner --no-comments -f - | sed '/^SET transaction_timeout/d'
 }
 
-# Arquivo de uma parte do backup ($1 = omni, media, keys, logs, app; $2 = rótulo). Vazio se não existir.
+# Arquivo de uma parte do backup ($1 = omni, media, keys, logs, app (backups antigos); $2 = rótulo). Vazio se não existir.
 part() {
   for ext in .dump.age .dump .tar.gz.age .tar.gz; do
     [ -f "$DIR/$1_$2$ext" ] && { echo "$DIR/$1_$2$ext"; return; }
@@ -139,7 +143,7 @@ extract_rest() {
   mkdir -p "$out"
   for p in logs app; do
     f=$(part "$p" "$label")
-    [ -n "$f" ] || { echo "Sem $p neste backup"; continue; }
+    if [ -z "$f" ]; then [ "$p" = logs ] && echo "Sem logs neste backup"; continue; fi
     mkdir -p "$out/$p"
     open_file "$f" | tar -xzf - -C "$out/$p"
     echo "$p extraído em $out/$p"
@@ -150,7 +154,7 @@ case "${1:-}" in
   --teste) test_backup "${2:?informe o rótulo}" ;;
   --chaves) extract_keys "${2:?informe o rótulo}" "${3:-}" ;;
   --extrair) extract_rest "${2:?informe o rótulo}" "${3:-}" ;;
-  ""|-h|--help) sed -n '2,15p' "$0" ;;
+  ""|-h|--help) sed -n '2,18p' "$0" ;;
   *.dump|*.dump.age) restore_files "$1" "${2:-}" ;;
   *) restore_all "$1" ;;
 esac

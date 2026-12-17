@@ -35,7 +35,7 @@ export class BackupsService {
     return first?.id === user.tenantId;
   }
 
-  private async assertCanManage(user: AuthUser) {
+  async assertCanManage(user: AuthUser) {
     if (!(await this.canManage(user))) {
       throw new ForbiddenException('Os backups do servidor são gerenciados pelo administrador da plataforma');
     }
@@ -62,9 +62,11 @@ export class BackupsService {
       // Arquivos ainda no servidor? (só quando a API enxerga a pasta de backups)
       available: r.status === 'ok' && r.label && config.backupDir ? existsSync(join(config.backupDir, `manifest_${r.label}.json`)) : null,
       stalled: r.status === 'requested' && now - r.createdAt.getTime() > STALLED_MS,
+      upload: r.uploadStatus ? { status: r.uploadStatus, attempts: r.uploadAttempts, error: r.uploadError, at: r.uploadedAt, nextAt: r.uploadNextAt, remote: r.remote } : null,
     }));
     const lastOk = runs.find((r) => r.status === 'ok') ?? null;
-    return { runs, lastOk };
+    const lastUploaded = runs.find((r) => r.upload?.status === 'done') ?? null;
+    return { runs, lastOk, lastUploaded };
   }
 
   /** Pede um backup agora. Se já houver um na fila ou em andamento, devolve esse em vez de criar outro. */
