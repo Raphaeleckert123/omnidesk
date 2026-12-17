@@ -1,0 +1,77 @@
+# OmniDesk — Roadmap (somente o que falta)
+
+Itens já entregues foram descartados desta lista (ver README). Referência de segurança: OWASP ASVS nível 2.
+Regras de cada entrega: analisar o código existente, pequenas entregas, testes automatizados, documentação e nada de "seguro" sem evidência.
+
+## 1. Atendimento (prioridade alta)
+- [ ] Prioridade do atendimento (normal/alta/urgente) com ordenação na fila
+- [ ] SLA por setor: tempo de primeira resposta e de resolução, indicador e escalonamento
+- [ ] Alerta de atendimento parado (sem resposta há X min) para o atendente e o supervisor
+- [ ] Reabrir protocolo encerrado (mantendo o número) e histórico de movimentações (quem fez o quê)
+- [ ] Pesquisa global por protocolo e conteúdo das mensagens (hoje só nome, telefone e e-mail) — exige índice sobre texto cifrado
+- [ ] Filtros avançados: canal, etiqueta, período, SLA, prioridade, sem resposta
+- [ ] Agendamento de mensagens
+- [ ] Menções (@) em notas internas, com aviso ao mencionado
+- [ ] Indicador de digitação e presença (verificar o que já existe)
+- [ ] Atalhos de teclado e navegação otimizada para grande volume
+
+## 2. Omnichannel
+- [ ] Várias contas do mesmo canal por empresa (revisar o que o modelo já permite)
+- [ ] Unificação de contatos entre canais (mesma pessoa em WhatsApp + e-mail)
+- [ ] Regras específicas por canal (horário, mensagem de ausência, limites)
+
+## 3. CRM
+- [ ] Campos personalizados de cliente/contato
+- [ ] Detecção e mesclagem de duplicados
+- [ ] Linha do tempo do relacionamento
+- [ ] Empresas (pessoa ↔ empresa) e oportunidades comerciais
+- [ ] Pipeline de vendas opcional
+- [ ] Exportação CSV de clientes (importação já existe)
+
+## 4. Automação
+- [ ] Gatilhos por evento fora do chat (conversa encerrada, SLA estourado, nova tag) com condições e ações
+- [ ] Execução agendada e histórico de execuções com repetição automática em falha
+- [ ] Escalonamento automático por SLA
+
+## 5. Telefonia
+- [ ] Construtor visual de URA de voz com DTMF e fluxos condicionais (hoje a URA é por texto)
+- [ ] Mensagens de espera personalizadas e TTS/reconhecimento de voz
+
+## 6. Inteligência artificial
+- [ ] RAG com busca semântica (embeddings) na base de conhecimento
+- [ ] Classificação automática de intenção e de prioridade
+- [ ] Roteamento de modelo por complexidade e orçamento mensal em valor (hoje há limite de tokens)
+- [ ] Aprovação humana para ações sensíveis do agente
+
+## 7. Administração e relatórios
+- [ ] Permissões granulares (hoje 3 papéis fixos) e equipes
+- [ ] Relatórios: TMA, primeira resposta, taxa de resolução, volume por canal, SLA
+- [ ] Exportação de relatórios (CSV/PDF)
+
+## 8. Segurança (continuar)
+- [ ] Mapear e cobrir o ASVS nível 2 com testes (matriz de requisitos)
+- [ ] Testes automatizados de isolamento entre empresas em todos os endpoints novos
+- [ ] Rotação da chave mestra de criptografia (hoje manual)
+
+## 9. API e ecossistema
+- [ ] OAuth2 para integrações
+- [ ] Limite de consumo por chave de API
+- [ ] Eventos internos padronizados (barramento) e SDK
+- [ ] Plugins extensíveis
+
+## 10. Interface
+- [ ] Layout personalizável e identidade visual por empresa (logo/cores)
+- [ ] Acessibilidade (auditoria WCAG) e ajuste para listas muito grandes (paginação virtual)
+
+## Ordem sugerida
+1. Atendimento: prioridade + SLA + alertas + reabrir + histórico + filtros/pesquisa
+2. Relatórios e permissões granulares
+3. CRM (campos, duplicados, empresas, pipeline)
+4. Automação por eventos
+5. IA (RAG, classificação) e telefonia visual
+6. Ecossistema (OAuth2, SDK, plugins)
+
+## Riscos e débitos
+- Texto de mensagens é cifrado em repouso: pesquisa por conteúdo precisa de índice próprio (ex.: hash de termos) ou busca só em memória por período.
+- Sem rotação de chave de criptografia.
+- Telefonia depende de Asterisk/Kamailio externos; testada só em laboratório.
