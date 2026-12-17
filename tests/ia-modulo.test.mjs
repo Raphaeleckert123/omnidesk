@@ -74,6 +74,7 @@ const audioMsgs = async (convId) => (await http('GET', `/api/conversations/${con
 const t0 = await http('GET', '/api/settings/transcription', null, T);
 check(t0.status === 200 && t0.data.enabled === false && t0.data.provider === 'openai' && t0.data.language === 'pt' && t0.data.configured === false, 'transcrição: desligada por padrão');
 check((await http('GET', '/api/settings/transcription', null, ANA)).status === 403, 'transcrição: atendente não vê a configuração');
+check((await http('GET', '/api/ai/status', null, ANA)).data.transcription === false, 'transcrição: desligada informada ao painel');
 const provs = (await http('GET', '/api/ai/transcription/providers', null, T)).data;
 check(['openai', 'groq', 'local', 'custom'].every((id) => provs.some((p) => p.id === id)), 'transcrição: OpenAI, Groq, servidor local e outra API compatível');
 const tBase = { enabled: true, provider: 'local', model: 'whisper-large-v3', language: 'pt', autoAudio: true, autoCalls: true, monthlyMinutes: 0 };
@@ -82,6 +83,7 @@ check((await http('PUT', '/api/settings/transcription', { ...tBase, provider: 'c
 check((await http('PUT', '/api/settings/transcription', { ...tBase, baseUrl: 'http://localhost:4010/openai/v1', language: 'português' }, T)).status === 400, 'transcrição: idioma inválido recusado');
 const t1 = await http('PUT', '/api/settings/transcription', { ...tBase, baseUrl: 'http://localhost:4010/openai/v1', apiKey: 'sk-openai-teste' }, T);
 check(t1.status === 200 && t1.data.configured && t1.data.hasOwnKey && !JSON.stringify(t1.data).includes('sk-openai-teste'), 'transcrição: servidor local configurado, chave guardada sem voltar para a tela');
+check((await http('GET', '/api/ai/status', null, ANA)).data.transcription === true, 'transcrição: painel do atendente sabe que pode transcrever (botão)');
 
 // ================= Mensagem de voz do cliente =================
 await voiceNote('5511944440001', 'Clara Voz', 'Quero a segunda via do boleto');
@@ -153,7 +155,7 @@ check(rev && rev.timing && rev.timing.avgResponse !== undefined && rev.details.s
 const revSys = aiCalls.map((c) => (c.body.system ?? []).map((x) => x.text).join('\n')).find((x) => x.includes('analista de qualidade')) ?? '';
 check(revSys.includes('Sempre informar o número do protocolo.'), 'avaliação: usa as regras da empresa');
 const sum = await until(async () => (await http('GET', `/api/conversations/${conv.id}`, null, T)).data?.aiInsights?.summary);
-check(!!sum && sum.includes('prazo de entrega') === false && sum.length > 10, 'resumo automático ao finalizar');
+check(!!sum && sum.includes('prazo de entrega'), 'resumo automático ao finalizar');
 const [rrow] = (await db.query('SELECT details FROM conversation_reviews WHERE "conversationId" = $1', [conv.id])).rows;
 check(rrow && !rrow.details.includes('Atendimento cordial'), 'avaliação: comentários cifrados no banco');
 check((await http('GET', `/api/conversations/${conv.id}/review`, null, ANA)).data?.score === 79, 'atendente vê a avaliação do próprio atendimento');

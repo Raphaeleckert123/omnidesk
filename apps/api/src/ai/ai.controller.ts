@@ -16,6 +16,7 @@ import { Tenant } from '../entities/index.js';
 import { aiSettingsOf, PROVIDERS, type AiProviderId } from './ai-config.js';
 import { AiService } from './ai.service.js';
 import { KnowledgeService } from './knowledge.service.js';
+import { TranscriptionService } from './transcription.service.js';
 import { AiError } from './providers.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -91,6 +92,7 @@ export class AiController {
     private readonly knowledge: KnowledgeService,
     private readonly conversations: ConversationsService,
     private readonly audit: AuditService,
+    private readonly transcription: TranscriptionService,
     @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
   ) {}
 
@@ -153,7 +155,9 @@ export class AiController {
     const id = channelId && /^[0-9a-f-]{36}$/i.test(channelId) ? channelId : null;
     const { ai } = await this.ai.settingsOf(user.tenantId, id);
     const enabled = ai.enabled && this.ai.configured(ai);
-    return { enabled, copilot: enabled && ai.copilot };
+    const t = await this.transcription.settingsOf(user.tenantId);
+    const transcription = t.enabled && this.transcription.configured(t, !!(await this.transcription.keyOf(user.tenantId, t)));
+    return { enabled, copilot: enabled && ai.copilot, transcription };
   }
 
   // ================= Base de conhecimento =================

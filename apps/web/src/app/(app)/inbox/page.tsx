@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CustomerForm } from '@/components/customer-form';
+import { ReviewDetails, scoreColor } from '@/components/review';
 import { TagList, TagPicker, useTags } from '@/components/tags';
 import { Avatar, Badge, Button, cx, ErrorText, Field, Input, Modal, Select, Textarea } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
@@ -9,7 +10,7 @@ import { useAuth } from '@/lib/auth';
 import { clock, dateTime, duration, timeAgo } from '@/lib/format';
 import { OPEN_EVENT, OPEN_KEY, usePhone } from '@/lib/phone';
 import { useSocketEvent } from '@/lib/socket';
-import { CHANNEL_LABEL, INTERNAL_CALL_LABEL, isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationView, type Customer, type Department, type InternalCallRow, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
+import { CHANNEL_LABEL, INTERNAL_CALL_LABEL, isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationReview, type ConversationView, type Customer, type Department, type InternalCallRow, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
 
 type View = 'mine' | 'queue' | 'all' | 'closed';
 const VIEWS: { id: View; label: string; supervisorOnly?: boolean }[] = [
@@ -245,6 +246,12 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
     else setConv(c);
   }, [id, onGone]));
 
+  // Mensagem alterada (ex.: a transcrição de um áudio ficou pronta).
+  useSocketEvent<{ conversationId: string; message: Message }>('message_update', useCallback(({ conversationId, message }) => {
+    if (conversationId !== id) return;
+    setMessages((prev) => prev.map((m) => (m.id === message.id ? message : m)));
+  }, [id]));
+
   useSocketEvent<{ conversationId: string; messageId: string; deliveryStatus: string }>('message_status', useCallback((s) => {
     if (s.conversationId !== id) return;
     setMessages((prev) => prev.map((m) => (m.id === s.messageId ? { ...m, deliveryStatus: s.deliveryStatus } : m)));
@@ -308,7 +315,7 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
           onScroll={(e) => { const el = e.currentTarget; stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
           onLoadCapture={() => { if (stickRef.current) bottomRef.current?.scrollIntoView({ block: 'end' }); }}
         >
-          {messages.map((m) => <Bubble key={m.id} m={m} />)}
+          {messages.map((m) => <Bubble key={m.id} m={m} convId={id} onMedia={(media) => setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, media } : x)))} />)}
           <div ref={bottomRef} />
         </div>
 
@@ -325,14 +332,14 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
   );
 }
 
-function Bubble({ m }: { m: Message }) {
+function Bubble({ m, convId, onMedia }: { m: Message; convId: string; onMedia(media: Message['media']): void }) {
   if (m.senderType === 'system' && m.media) {
     // Gravação de chamada (nota interna com o áudio).
     return (
       <div className="flex justify-center">
         <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
           <div className="mb-1">🎙️ {m.body} · {clock(m.createdAt)}</div>
-          <Attachment media={m.media} type={m.type} light={false} />
+          <Attachment media={m.media} type={m.type} light={false} convId={convId} onMedia={onMedia} />
         </div>
       </div>
     );
@@ -360,7 +367,7 @@ function Bubble({ m }: { m: Message }) {
             {note ? `Nota interna · ${m.senderName ?? ''}` : m.senderType === 'bot' ? (m.meta?.ai ? '✨ Assistente IA' : 'Robô') : m.senderName}
           </div>
         )}
-        {m.media && <Attachment media={m.media} type={m.type} light={!fromContact && !note && m.senderType === 'agent'} />}
+        {m.media && <Attachment media={m.media} type={m.type} light={!fromContact && !note && m.senderType === 'agent'} convId={convId} onMedia={onMedia} />}
         {m.type === 'template' && <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-70">Template · {m.meta?.name}</div>}
         {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
         {m.meta?.ai && !!m.meta.sources?.length && <div className="mt-1 text-[10px] opacity-70">Fontes: {m.meta.sources.join(' · ')}</div>}
@@ -384,6 +391,9 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
   const [templateOpen, setTemplateOpen] = useState(false);
   const [aiNote, setAiNote] = useState('');
   const [suggesting, setSuggesting] = useState(false);
+  const [rewriteOpen, setRewriteOpen] = useState(false);
+  const [rewriting, setRewriting] = useState(false);
+  const [undo, setUndo] = useState<string | null>(null);
   const aiEnabled = useAiEnabled(conv.channel.id, 'copilot');
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -411,6 +421,7 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
       await api.post(`/conversations/${conversationId}/messages`, { body, internal });
       setText('');
       setAiNote('');
+      setUndo(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -430,6 +441,24 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
       setError((e as Error).message);
     } finally {
       setSuggesting(false);
+    }
+  }
+
+  /** Melhora a escrita do rascunho (corrigir, mais cordial...) e guarda o texto anterior para desfazer. */
+  async function rewrite(mode: string) {
+    const draft = text.trim();
+    setRewriteOpen(false);
+    if (!draft || rewriting) return;
+    setRewriting(true);
+    setError('');
+    try {
+      const r = await api.post<{ text: string }>('/ai/rewrite', { text: draft, mode, conversationId });
+      setUndo(text);
+      setText(r.text);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRewriting(false);
     }
   }
 
@@ -472,6 +501,15 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
         </ul>
       )}
       {error && <div className="mb-2"><ErrorText>{error}</ErrorText></div>}
+      {undo !== null && (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-fuchsia-50 px-3 py-1.5 text-xs text-fuchsia-900">
+          <span>✨ Texto melhorado pela IA — revise antes de enviar.</span>
+          <span className="flex gap-3">
+            <button className="font-medium hover:underline" onClick={() => { setText(undo); setUndo(null); }}>Desfazer</button>
+            <button className="text-fuchsia-400 hover:text-fuchsia-700" aria-label="Fechar" onClick={() => setUndo(null)}>×</button>
+          </span>
+        </div>
+      )}
       {aiNote && (
         <div className="mb-2 flex items-start justify-between gap-2 rounded-lg bg-fuchsia-50 px-3 py-1.5 text-xs text-fuchsia-900">
           <span>✨ Sugestão da IA — revise antes de enviar. {aiNote}</span>
@@ -485,7 +523,7 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
       >
         <textarea
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => { setText(e.target.value); if (!e.target.value) setUndo(null); }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
@@ -515,6 +553,28 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
                 {suggesting ? '✨ Pensando...' : '✨ Sugerir resposta'}
               </button>
             )}
+            {aiEnabled && (
+              <div className="relative">
+                <button className="text-xs font-medium text-fuchsia-700 hover:underline disabled:opacity-50" disabled={rewriting || !text.trim()}
+                  onClick={() => setRewriteOpen((v) => !v)} title="A IA corrige e melhora o texto que você escreveu, sem mudar o sentido">
+                  {rewriting ? '✨ Melhorando...' : '✨ Melhorar ▾'}
+                </button>
+                {rewriteOpen && (
+                  <>
+                    <div className="fixed inset-0 z-10" onClick={() => setRewriteOpen(false)} />
+                    <ul className="absolute bottom-full left-0 z-20 mb-1 w-48 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                      {REWRITE_MODES.map((m) => (
+                        <li key={m.id}>
+                          <button className="block w-full px-3 py-1.5 text-left text-sm hover:bg-slate-50" onClick={() => rewrite(m.id)}>
+                            {m.label}<span className="block text-[11px] text-slate-500">{m.hint}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-1">
             <input ref={fileRef} type="file" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); }}
@@ -530,13 +590,23 @@ function Composer({ conv, canReply }: { conv: ConversationView; canReply: boolea
   );
 }
 
+const REWRITE_MODES = [
+  { id: 'corrigir', label: 'Corrigir', hint: 'ortografia, acentos e pontuação' },
+  { id: 'cordial', label: 'Mais cordial', hint: 'mais gentil e acolhedor' },
+  { id: 'formal', label: 'Mais formal', hint: 'tom profissional' },
+  { id: 'curto', label: 'Mais curto', hint: 'direto ao ponto' },
+  { id: 'claro', label: 'Mais claro', hint: 'fácil de entender' },
+];
+
 function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function Attachment({ media, type, light }: { media: NonNullable<Message['media']>; type: Message['type']; light: boolean }) {
+type MediaOf = NonNullable<Message['media']>;
+
+function Attachment({ media, type, light, convId, onMedia }: { media: MediaOf; type: Message['type']; light: boolean; convId: string; onMedia(m: MediaOf): void }) {
   if (type === 'image') {
     return (
       <a href={media.url} target="_blank" rel="noreferrer" className="mb-1 block">
@@ -545,7 +615,14 @@ function Attachment({ media, type, light }: { media: NonNullable<Message['media'
       </a>
     );
   }
-  if (type === 'audio') return <audio controls src={media.url} className="mb-1 w-64" />;
+  if (type === 'audio' || media.mimeType.startsWith('audio/')) {
+    return (
+      <div className="mb-1 max-w-md">
+        <audio controls src={media.url} className="w-64" />
+        <Transcript media={media} light={light} convId={convId} onMedia={onMedia} />
+      </div>
+    );
+  }
   if (type === 'video') return <video controls src={media.url} className="mb-1 max-h-64 max-w-full rounded-lg" />;
   return (
     <a href={media.url} target="_blank" rel="noreferrer"
@@ -553,6 +630,61 @@ function Attachment({ media, type, light }: { media: NonNullable<Message['media'
       <span className="text-lg">📄</span>
       <span className="min-w-0"><span className="block truncate font-medium">{media.fileName}</span><span className="text-xs opacity-70">{formatSize(media.size)}</span></span>
     </a>
+  );
+}
+
+const transcribeOn = new Map<string, Promise<boolean>>();
+
+/** A transcrição está ligada na empresa? (só para mostrar o botão "Transcrever"; a API confere de novo). */
+function useTranscriptionOn() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let p = transcribeOn.get('t');
+    if (!p) { p = api.get<{ enabled: boolean; copilot: boolean; transcription?: boolean }>('/ai/status').then((v) => !!v.transcription).catch(() => false); transcribeOn.set('t', p); }
+    let alive = true;
+    void p.then((v) => alive && setOn(v));
+    return () => { alive = false; };
+  }, []);
+  return on;
+}
+
+/** Texto do áudio (transcrição automática) ou botão para transcrever. */
+function Transcript({ media, light, convId, onMedia }: { media: MediaOf; light: boolean; convId: string; onMedia(m: MediaOf): void }) {
+  const t = media.transcript;
+  const on = useTranscriptionOn();
+  const [err, setErr] = useState('');
+  async function go() {
+    setErr('');
+    try {
+      await api.post(`/conversations/${convId}/media/${media.id}/transcribe`);
+      onMedia({ ...media, transcript: { status: 'pending', text: null, error: null } });
+    } catch (e) { setErr((e as Error).message); }
+  }
+  const btn = cx('text-[11px] font-medium underline-offset-2 hover:underline', light ? 'text-on-brand' : 'text-brand-600');
+  if (t?.status === 'done' && t.text) {
+    return (
+      <div className={cx('mt-1 rounded-lg px-2.5 py-1.5 text-xs', light ? 'bg-on-brand/15' : 'bg-slate-100 text-slate-700')}>
+        <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide opacity-70">📝 Transcrição automática</div>
+        <div className="whitespace-pre-wrap break-words">{t.text}</div>
+      </div>
+    );
+  }
+  if (t?.status === 'pending') return <div className="mt-1 animate-pulse text-[11px] opacity-75">📝 Transcrevendo o áudio...</div>;
+  if (t?.status === 'failed') {
+    return (
+      <div className="mt-1 text-[11px]">
+        <span className="opacity-75">Não foi possível transcrever{t.error ? `: ${t.error}` : ''}. </span>
+        {on && <button className={btn} onClick={go}>Tentar de novo</button>}
+        {err && <span className="block text-red-500">{err}</span>}
+      </div>
+    );
+  }
+  if (!on) return null;
+  return (
+    <div className="mt-1 text-[11px]">
+      <button className={btn} onClick={go}>📝 Transcrever</button>
+      {err && <span className="block text-red-500">{err}</span>}
+    </div>
   );
 }
 
@@ -718,6 +850,7 @@ function ContactPanel({ conv, onSaved }: { conv: ConversationView; onSaved(c: Co
         <Button variant="secondary" className="w-full" onClick={save}>{saved ? 'Salvo ✓' : 'Salvar contato'}</Button>
       </div>
       <InsightsPanel conv={conv} onSaved={onSaved} />
+      <ReviewPanel conv={conv} />
       <div className="space-y-1 text-xs text-slate-500">
         <div>Aberto em: {dateTime(conv.createdAt)}</div>
         {conv.assignedAt && <div>Atribuído em: {dateTime(conv.assignedAt)}</div>}
@@ -927,6 +1060,58 @@ function InsightsPanel({ conv, onSaved }: { conv: ConversationView; onSaved(c: C
           <Button variant="secondary" className="flex-1 px-2 py-1 text-xs" disabled={!!busy} onClick={() => run('classify')}>{busy === 'classify' ? 'Analisando...' : 'Classificar'}</Button>
           <Button variant="secondary" className="flex-1 px-2 py-1 text-xs" disabled={!!busy} onClick={() => run('summary')}>{busy === 'summary' ? 'Resumindo...' : ins?.summary ? 'Atualizar resumo' : 'Gerar resumo'}</Button>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Avaliação do atendente pela IA (supervisor vê todas; o atendente vê as próprias, se liberado). */
+function ReviewPanel({ conv }: { conv: ConversationView }) {
+  const { user } = useAuth();
+  const sup = isSupervisor(user?.role);
+  const enabled = useAiEnabled(conv.channel.id);
+  const [review, setReview] = useState<ConversationReview | null>(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  // Atendimento finalizado: a avaliação automática chega depois (com a atualização da conversa), então recarrega a cada aviso.
+  const reloadKey = conv.status === 'closed' ? conv : conv.id;
+  useEffect(() => {
+    let alive = true;
+    api.get<ConversationReview | null>(`/conversations/${conv.id}/review`).then((r) => alive && setReview(r || null)).catch(() => {});
+    return () => { alive = false; };
+  }, [conv.id, reloadKey]);
+  useEffect(() => { setReview(null); setOpen(false); }, [conv.id]);
+  const canRun = sup && enabled && !!conv.assignedUser;
+  if (!review && !canRun) return null;
+
+  async function run() {
+    setBusy(true);
+    setError('');
+    try { setReview(await api.post<ConversationReview>(`/conversations/${conv.id}/ai/review`)); setOpen(true); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-sky-200 bg-sky-50/50 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-sky-800">🎯 Avaliação do atendimento</h3>
+        {review && <Badge color={scoreColor(review.score)}>{review.score}/100</Badge>}
+      </div>
+      {review ? (
+        <>
+          {review.details?.summary && !open && <p className="line-clamp-3 text-xs text-slate-700">{review.details.summary}</p>}
+          {!!review.details?.alerts?.length && !open && <p className="text-xs font-medium text-red-700">⚠️ {review.details.alerts.length} alerta(s)</p>}
+          {open && <ReviewDetails r={review} />}
+          <button className="text-xs font-medium text-sky-700 hover:underline" onClick={() => setOpen((v) => !v)}>{open ? 'Ver menos' : 'Ver detalhes'}</button>
+        </>
+      ) : <p className="text-xs text-slate-500">{conv.status === 'closed' ? 'Ainda não avaliado.' : 'A avaliação fica pronta ao finalizar (se ativada).'}</p>}
+      <ErrorText>{error}</ErrorText>
+      {canRun && (
+        <Button variant="secondary" className="w-full px-2 py-1 text-xs" disabled={busy} onClick={run}>
+          {busy ? 'Avaliando...' : review ? 'Avaliar de novo' : 'Avaliar atendimento'}
+        </Button>
       )}
     </div>
   );

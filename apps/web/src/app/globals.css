@@ -83,6 +83,15 @@ html.dark {
   --color-sky-100: color-mix(in oklab, #0ea5e9 22%, var(--dk-surface));
   --color-sky-800: #bae6fd;
   --color-sky-900: #e0f2fe;
+  --color-sky-200: color-mix(in oklab, #0ea5e9 34%, var(--dk-surface));
+  --color-sky-700: #7dd3fc;
+
+  --color-fuchsia-50: color-mix(in oklab, #d946ef 12%, var(--dk-surface));
+  --color-fuchsia-200: color-mix(in oklab, #d946ef 34%, var(--dk-surface));
+  --color-fuchsia-400: #e879f9;
+  --color-fuchsia-700: #f0abfc;
+  --color-fuchsia-800: #f5d0fe;
+  --color-fuchsia-900: #fae8ff;
 
   --color-violet-100: color-mix(in oklab, #8b5cf6 22%, var(--dk-surface));
   --color-violet-800: #ddd6fe;

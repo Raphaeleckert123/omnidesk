@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import {
   IconBook, IconBuilding, IconChart, IconChevronLeft, IconChevronRight, IconClock, IconDatabase, IconFlow, IconIdCard, IconInbox, IconLogout, IconMegaphone, IconMonitor,
-  IconMoon, IconPhone, IconPlug, IconReply, IconShield, IconSparkles, IconStar, IconSun, IconSwitchboard, IconTag, IconUsers,
+  IconMoon, IconPhone, IconPlug, IconReply, IconShield, IconSparkles, IconStar, IconSun, IconTarget, IconSwitchboard, IconTag, IconUsers,
 } from '@/components/icons';
 import { PhoneDock, PhoneStatusButton } from '@/components/PhoneWidget';
 import { SoundAlerts } from '@/components/sound-alerts';
@@ -26,6 +26,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     { href: '/customers', label: 'Clientes', icon: IconIdCard },
     { href: '/dashboard', label: 'Painel', icon: IconChart, roles: ['admin', 'supervisor'] },
     { href: '/voice', label: 'Telefone', icon: IconPhone },
+    { href: '/quality', label: 'Qualidade', icon: IconTarget },
     { href: '/campaigns', label: 'Campanhas', icon: IconMegaphone, roles: ['admin', 'supervisor'] },
   ] },
   { section: 'Configurações', items: [
