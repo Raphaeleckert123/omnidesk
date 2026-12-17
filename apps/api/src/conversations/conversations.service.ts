@@ -5,7 +5,8 @@ import { AuditService } from '../audit/audit.service.js';
 import { isSupervisor, type AuthUser } from '../common/types.js';
 import { AiService } from '../ai/ai.service.js';
 import { isOpen } from '../common/business-hours.js';
-import { Channel, Contact, Conversation, Department, Message, Tenant, User } from '../entities/index.js';
+import { Channel, Contact, Conversation, ConversationEvent, Department, Message, Tenant, User } from '../entities/index.js';
+import type { ConversationEventType } from '../entities/conversation-event.entity.js';
 import { TranscriptionService } from '../ai/transcription.service.js';
 import { ASSISTANT_FLOW_ID, assistantGraph, FlowEngine } from '../flows/flow-engine.service.js';
 import type { FlowGraph } from '../entities/flow.entity.js';
@@ -35,6 +36,8 @@ export interface InboundMessage {
 
 const WHATSAPP_WINDOW_MS = 24 * 3600_000;
 
+export const PRIORITY_LABEL = ['normal', 'alta', 'urgente'];
+
 @Injectable()
 export class ConversationsService {
   private readonly logger = new Logger(ConversationsService.name);
@@ -54,6 +57,7 @@ export class ConversationsService {
     private readonly campaigns: CampaignsService,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
+    @InjectRepository(ConversationEvent) private readonly events: Repository<ConversationEvent>,
     @InjectRepository(Department) private readonly departments: Repository<Department>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(User) private readonly users: Repository<User>,
@@ -311,10 +315,26 @@ export class ConversationsService {
     }
     if (q.search) {
       const term = `%${q.search.replace(/[%_\\]/g, '\\$&')}%`;
-      qb.andWhere(new Brackets((w) => w.where('ct.name ILIKE :term', { term }).orWhere('ct.email ILIKE :term').orWhere('ct.phone ILIKE :term').orWhere('cu.name ILIKE :term')));
+      const digits = q.search.replace(/\D/g, '');
+      const byProtocol = /^\d{6,14}$/.test(q.search.trim()) ? Number(digits.slice(-6)) : null;
+      qb.andWhere(new Brackets((w) => (byProtocol ? w.where('c.number = :num', { num: byProtocol }).orWhere('ct.phone ILIKE :term', { term }) : w.where('ct.name ILIKE :term', { term })).orWhere('ct.email ILIKE :term').orWhere('ct.phone ILIKE :term').orWhere('cu.name ILIKE :term')));
     }
     if (q.tagId) qb.andWhere('(:tag = ANY(c.tagIds) OR :tag = ANY(cu.tagIds))', { tag: q.tagId });
-    qb.orderBy(q.view === 'queue' ? 'c.queuedAt' : 'c.lastMessageAt', q.view === 'queue' ? 'ASC' : 'DESC').limit(q.view === 'closed' ? 50 : 200);
+    if (q.priority !== undefined) qb.andWhere('c.priority >= :prio', { prio: q.priority });
+    if (q.channelId) qb.andWhere('c.channelId = :chid', { chid: q.channelId });
+    if (q.departmentId) qb.andWhere('c.departmentId = :did', { did: q.departmentId });
+    if (q.from) qb.andWhere('c.createdAt >= :from', { from: new Date(q.from) });
+    if (q.to) qb.andWhere('c.createdAt <= :to', { to: new Date(q.to) });
+    if (q.flag === 'unanswered') qb.andWhere("c.firstResponseAt IS NULL AND c.status IN ('queued','open')");
+    if (q.flag === 'stalled') qb.andWhere("c.status = 'open' AND c.lastInboundAt IS NOT NULL AND c.lastInboundAt = c.lastMessageAt AND c.lastInboundAt < now() - coalesce(d.stalledMin, 15) * interval '1 minute'");
+    if (q.flag === 'breached') {
+      qb.andWhere("c.status <> 'closed'").andWhere(new Brackets((w) => w
+        .where("d.slaFirstResponseMin IS NOT NULL AND c.firstResponseAt IS NULL AND c.status <> 'bot' AND c.createdAt + d.slaFirstResponseMin * interval '1 minute' < now()")
+        .orWhere("d.slaResolutionMin IS NOT NULL AND c.createdAt + d.slaResolutionMin * interval '1 minute' < now()")));
+    }
+    if (q.view === 'queue') qb.orderBy('c.priority', 'DESC').addOrderBy('c.queuedAt', 'ASC');
+    else qb.orderBy('c.lastMessageAt', 'DESC');
+    qb.limit(q.view === 'closed' ? 50 : 200);
     return (await qb.getRawMany()).map(toView);
   }
 
@@ -493,6 +513,7 @@ export class ConversationsService {
     for (const m of msgs) await this.messaging.publish(conv, m, previous ? [previous] : []);
     await this.messaging.emitConversation(id, previous ? [previous] : []);
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'conversation.accept', entity: 'conversation', entityId: id });
+    await this.event(conv, user, 'accepted', previous ? { from: previous } : null);
     if (previous) await this.freeSlot(user.tenantId, previous);
     return this.messaging.view(id);
   }
@@ -548,6 +569,7 @@ export class ConversationsService {
       tenantId: user.tenantId, userId: user.id, action: 'conversation.transfer', entity: 'conversation', entityId: id,
       meta: { from: previous, toUser: target?.id, toDepartment: dept?.id },
     });
+    await this.event(conv, user, 'transferred', { from: previous, toUser: target?.id ?? null, toUserName: target?.name ?? null, toDepartment: dept?.id ?? null, toDepartmentName: deptName ?? null, note: dto.note ?? null });
     if (!target && dept) await this.routing.routeDepartment(user.tenantId, dept.id);
     if (previous && previous !== target?.id) await this.freeSlot(user.tenantId, previous);
     return this.messaging.view(id);
@@ -572,9 +594,69 @@ export class ConversationsService {
     await this.messaging.emitConversation(id);
     if (conv.channelId) this.realtime.toVisitor(conv.contactId, 'conversation_closed', { id });
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'conversation.close', entity: 'conversation', entityId: id });
+    await this.event(conv, user, 'closed', null);
     this.ai.analyzeInBackground(id, 'summary');
     if (conv.assignedUserId) await this.freeSlot(user.tenantId, conv.assignedUserId);
     return this.messaging.view(id);
+  }
+
+  /** Altera a prioridade (0 normal, 1 alta, 2 urgente). Na fila, urgentes passam na frente. */
+  async setPriority(user: AuthUser, id: string, priority: number) {
+    const conv = await this.findAccessible(user, id);
+    if (conv.status === 'closed') throw new BadRequestException('Atendimento já finalizado');
+    if (conv.priority === priority) return this.messaging.view(id);
+    const from = conv.priority;
+    await this.conversations.update({ id, tenantId: user.tenantId }, { priority });
+    conv.priority = priority;
+    const m = await this.messaging.save(conv, { senderType: 'system', internal: true, body: `${user.name} mudou a prioridade para ${PRIORITY_LABEL[priority]}` });
+    await this.messaging.publish(conv, m);
+    await this.messaging.emitConversation(id);
+    await this.event(conv, user, 'priority', { from, to: priority });
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'conversation.priority', entity: 'conversation', entityId: id, meta: { from, to: priority } });
+    if (conv.status === 'queued' && conv.departmentId) await this.routing.routeDepartment(user.tenantId, conv.departmentId);
+    return this.messaging.view(id);
+  }
+
+  /** Reabre um atendimento finalizado, mantendo o protocolo. Volta para quem atendeu (se ainda ativo) ou para a fila do setor. */
+  async reopen(user: AuthUser, id: string) {
+    const conv = await this.findAccessible(user, id);
+    if (conv.status !== 'closed') throw new BadRequestException('Só atendimentos finalizados podem ser reabertos');
+    if (await this.isVoice(conv)) throw new BadRequestException('Chamadas não podem ser reabertas');
+    if (conv.purgedAt) throw new BadRequestException('Este atendimento foi anonimizado e não pode ser reaberto');
+    const busy = await this.conversations.findOne({ where: { tenantId: user.tenantId, contactId: conv.contactId, channelId: conv.channelId, status: Not('closed') as any } });
+    if (busy) throw new ConflictException('O cliente já tem outro atendimento em andamento neste canal');
+    const prev = conv.assignedUserId ? await this.users.findOneBy({ id: conv.assignedUserId, tenantId: user.tenantId, active: true }) : null;
+    const now = new Date();
+    const patch: Partial<Conversation> = prev
+      ? { status: 'open', closedAt: null, assignedAt: now, reopenCount: conv.reopenCount + 1, stalledAlertedAt: null, slaAlertedAt: null }
+      : { status: 'queued', closedAt: null, assignedUserId: null, assignedAt: null, queuedAt: now, reopenCount: conv.reopenCount + 1, stalledAlertedAt: null, slaAlertedAt: null };
+    const msg = await this.ds.transaction(async (em) => {
+      await this.lockConversation(em, user.tenantId, id);
+      await em.update(Conversation, id, patch);
+      Object.assign(conv, patch);
+      return this.messaging.save(conv, { senderType: 'system', internal: true, body: `${user.name} reabriu o atendimento` }, em);
+    });
+    await this.messaging.publish(conv, msg);
+    await this.messaging.emitConversation(id);
+    await this.event(conv, user, 'reopened', { to: prev?.id ?? null });
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'conversation.reopen', entity: 'conversation', entityId: id });
+    if (!prev && conv.departmentId) await this.routing.routeDepartment(user.tenantId, conv.departmentId);
+    return this.messaging.view(id);
+  }
+
+  /** Histórico de movimentações do atendimento. */
+  async listEvents(user: AuthUser, id: string) {
+    const conv = await this.findAccessible(user, id);
+    return this.events.find({ where: { conversationId: conv.id, tenantId: user.tenantId }, order: { createdAt: 'ASC' }, take: 500 });
+  }
+
+  /** Registra uma movimentação (nunca derruba a ação principal). */
+  async event(conv: Conversation, user: AuthUser | null, type: ConversationEventType, detail: Record<string, unknown> | null) {
+    try {
+      await this.events.save(this.events.create({ tenantId: conv.tenantId, conversationId: conv.id, type, userId: user?.id ?? null, userName: user?.name ?? null, detail }));
+    } catch (err) {
+      this.logger.warn(`Histórico do atendimento ${conv.id}: ${(err as Error).message}`);
+    }
   }
 
   async updateContact(user: AuthUser, conversationId: string, dto: UpdateContactDto) {

@@ -9,7 +9,7 @@ DB="${DATABASE_URL##*/}"; ADMIN_URL="${DATABASE_URL%/*}/postgres"
 export DB_SYNC=false ALLOW_SIGNUP=true FLOW_HTTP_ALLOWED_HOSTS=localhost AI_ALLOWED_PRIVATE_HOSTS=localhost \
   WHATSAPP_GRAPH_URL=http://localhost:4010 ANTHROPIC_BASE_URL=http://localhost:4010 CAMPAIGN_TICK_MS=500 \
   WEBHOOK_TICK_MS=300 WEBHOOK_RETRY_MS=300,300,300,300,300 TELEGRAM_API_URL=http://localhost:4010 EMAIL_POLL_MS=1000 \
-  BACKUP_UPLOAD_TICK_MS=300 BACKUP_UPLOAD_RETRY_MS=300,300,300 BACKUP_UPLOAD_PART_BYTES=4096
+  SLA_TICK_MS=500 BACKUP_UPLOAD_TICK_MS=300 BACKUP_UPLOAD_RETRY_MS=300,300,300 BACKUP_UPLOAD_PART_BYTES=4096
 export MEDIA_DIR="${MEDIA_DIR:-$(mktemp -d)}"
 # Logs da API em arquivo e pasta de backups (o teste de backup confere os dois)
 export LOG_DIR="${LOG_DIR:-$(mktemp -d)}" BACKUP_DIR="${BACKUP_DIR:-$(mktemp -d)}"
@@ -57,6 +57,9 @@ node api-webhooks.test.mjs
 # Canais Telegram, Messenger, Instagram e e-mail (servidores IMAP e SMTP falsos)
 fresh
 node canais.test.mjs
+# Prioridade, SLA, alertas, reabrir, histórico e filtros
+fresh
+node atendimento.test.mjs
 # Painel restrito à rede da empresa / VPN
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
 fresh

@@ -22,6 +22,7 @@ import { JwtAuthGuard, RolesGuard, TokenVerifier } from './common/guards.js';
 import { ChannelDispatcher } from './conversations/channel-dispatcher.service.js';
 import { ConversationsController } from './conversations/conversations.controller.js';
 import { ConversationsService } from './conversations/conversations.service.js';
+import { SlaService } from './conversations/sla.service.js';
 import { MessagingService } from './conversations/messaging.service.js';
 import { RoutingService } from './conversations/routing.service.js';
 import { DashboardController } from './dashboard/dashboard.controller.js';
@@ -84,7 +85,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     RedisService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
-    MessagingService, RoutingService, ConversationsService, ChannelDispatcher, WhatsAppClient, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
+    MessagingService, RoutingService, ConversationsService, SlaService, ChannelDispatcher, WhatsAppClient, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, AiService, TranscriptionService, KnowledgeService, BackupsService, BackupCloudService,
     AriClient, AcdStore, AsteriskConfigService, VoiceService, InternalCallsService, CustomersService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],

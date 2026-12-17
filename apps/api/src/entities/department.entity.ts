@@ -10,6 +10,10 @@ export class Department {
   @Column({ type: 'varchar', length: 300, nullable: true }) description: string | null;
   @Column({ type: 'varchar', length: 20, default: 'least_busy' }) distribution: Distribution;
   @Column({ type: 'int', default: 0 }) position: number;
+  /** Metas em minutos (nulo = sem meta): primeira resposta, resolução e atendimento parado. */
+  @Column({ type: 'int', nullable: true }) slaFirstResponseMin: number | null;
+  @Column({ type: 'int', nullable: true }) slaResolutionMin: number | null;
+  @Column({ type: 'int', nullable: true }) stalledMin: number | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
 }
 

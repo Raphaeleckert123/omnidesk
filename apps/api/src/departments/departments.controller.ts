@@ -1,7 +1,7 @@
 import { Body, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { In, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
@@ -18,6 +18,9 @@ class CreateDepartmentDto {
   @IsOptional() @Transform(trim) @IsString() @MaxLength(300) description?: string;
   @IsOptional() @IsIn(DISTRIBUTIONS) distribution?: Distribution;
   @IsOptional() @IsInt() @Min(0) position?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(100000) slaFirstResponseMin?: number | null;
+  @IsOptional() @IsInt() @Min(1) @Max(100000) slaResolutionMin?: number | null;
+  @IsOptional() @IsInt() @Min(1) @Max(100000) stalledMin?: number | null;
 }
 
 class UpdateDepartmentDto {
@@ -25,6 +28,9 @@ class UpdateDepartmentDto {
   @IsOptional() @Transform(trim) @IsString() @MaxLength(300) description?: string;
   @IsOptional() @IsIn(DISTRIBUTIONS) distribution?: Distribution;
   @IsOptional() @IsInt() @Min(0) position?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(100000) slaFirstResponseMin?: number | null;
+  @IsOptional() @IsInt() @Min(1) @Max(100000) slaResolutionMin?: number | null;
+  @IsOptional() @IsInt() @Min(1) @Max(100000) stalledMin?: number | null;
 }
 
 @Controller('departments')

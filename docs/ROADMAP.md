@@ -4,12 +4,13 @@ Itens já entregues foram descartados desta lista (ver README). Referência de s
 Regras de cada entrega: analisar o código existente, pequenas entregas, testes automatizados, documentação e nada de "seguro" sem evidência.
 
 ## 1. Atendimento (prioridade alta)
-- [ ] Prioridade do atendimento (normal/alta/urgente) com ordenação na fila
-- [ ] SLA por setor: tempo de primeira resposta e de resolução, indicador e escalonamento
-- [ ] Alerta de atendimento parado (sem resposta há X min) para o atendente e o supervisor
-- [ ] Reabrir protocolo encerrado (mantendo o número) e histórico de movimentações (quem fez o quê)
-- [ ] Pesquisa global por protocolo e conteúdo das mensagens (hoje só nome, telefone e e-mail) — exige índice sobre texto cifrado
-- [ ] Filtros avançados: canal, etiqueta, período, SLA, prioridade, sem resposta
+- [x] Prioridade do atendimento (normal/alta/urgente) com ordenação na fila
+- [x] SLA por setor: primeira resposta e resolução, indicador e alerta (escalonamento automático fica na etapa de automação)
+- [x] Alerta de atendimento parado (sem resposta há X min) para o atendente e o supervisor
+- [x] Reabrir protocolo encerrado (mantendo o número) e histórico de movimentações (quem fez o quê)
+- [x] Pesquisa por protocolo, nome, telefone e e-mail
+- [ ] Pesquisa pelo conteúdo das mensagens — exige índice sobre texto cifrado
+- [x] Filtros avançados: canal, etiqueta, período, SLA, prioridade, sem resposta
 - [ ] Agendamento de mensagens
 - [ ] Menções (@) em notas internas, com aviso ao mencionado
 - [ ] Indicador de digitação e presença (verificar o que já existe)

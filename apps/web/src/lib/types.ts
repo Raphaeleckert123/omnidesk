@@ -26,6 +26,17 @@ export interface ConversationView {
   customer: { id: string; name: string; document: string | null; tagIds: string[] } | null;
   /** Etiquetas do atendimento. */
   tagIds: string[];
+  /** 0 normal, 1 alta, 2 urgente. */
+  priority: number;
+  reopenCount: number;
+  sla: { firstResponseDueAt: string | null; resolutionDueAt: string | null; breached: boolean } | null;
+}
+
+export const PRIORITY_LABEL = ['Normal', 'Alta', 'Urgente'];
+
+export interface ConversationEventRow {
+  id: string; type: 'accepted' | 'transferred' | 'closed' | 'reopened' | 'priority' | 'sla_breached' | 'stalled';
+  userName: string | null; detail: Record<string, any> | null; createdAt: string;
 }
 
 export interface AiInsights {
@@ -63,6 +74,7 @@ export interface Message {
 export interface Department {
   id: string; name: string; description: string | null; distribution: 'round_robin' | 'least_busy' | 'manual';
   position: number; memberIds: string[];
+  slaFirstResponseMin: number | null; slaResolutionMin: number | null; stalledMin: number | null;
   /** Habilidade de cada membro na fila de telefone (1 a 10). */
   voiceSkills?: Record<string, number>;
 }

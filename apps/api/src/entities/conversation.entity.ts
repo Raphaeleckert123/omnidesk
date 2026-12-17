@@ -58,6 +58,12 @@ export class Conversation {
   @Column({ type: 'timestamptz', nullable: true }) csatAskedAt: Date | null;
   @Column({ type: 'timestamptz', nullable: true }) csatAnsweredAt: Date | null;
   /** Conteúdo apagado (LGPD: anonimização ou prazo de guarda); a conversa fica só com os números para relatórios. */
+  /** 0 normal, 1 alta, 2 urgente: urgentes furam a fila. */
+  @Column({ type: 'smallint', default: 0 }) priority: number;
+  @Column({ type: 'int', default: 0 }) reopenCount: number;
+  /** Controle dos alertas (um por situação, para não repetir). */
+  @Column({ type: 'timestamptz', nullable: true }) stalledAlertedAt: Date | null;
+  @Column({ type: 'timestamptz', nullable: true }) slaAlertedAt: Date | null;
   @Column({ type: 'timestamptz', nullable: true }) purgedAt: Date | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updatedAt: Date;

@@ -367,6 +367,8 @@ versão anterior se a API não subir. Detalhes em [deploy/README.md](deploy/READ
 
 Para colocar no ar em um servidor próprio, com HTTPS automático (IPv4, IPv6 e HTTP/3), painel restrito à rede da empresa ou VPN, backup e monitoramento, siga **[deploy/README.md](deploy/README.md)**.
 
+**Prioridade e SLA:** cada setor pode ter meta de primeira resposta, de resolução e limite de atendimento parado; o painel avisa atendente e supervisor (uma vez por situação), mostra "SLA estourado", ordena a fila por prioridade (normal/alta/urgente), permite reabrir protocolos finalizados, tem histórico de movimentações por atendimento e filtros (situação, prioridade, canal, setor, período) e pesquisa por protocolo.
+
 **Backup do que não dá para reconstruir:** o banco (com as chaves de API e tokens dos canais, cifrados), o `.env` com a
 chave de criptografia (só em backup cifrado) e, se quiser, anexos e logs. A aplicação não entra: volta do GitHub. Todo dia
 e quando pedido no painel (*Administração → Backups*), cifrado com `age`, **enviado para a nuvem** (S3, Backblaze B2,
