@@ -3,7 +3,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { MAX_MEDIA_BYTES } from '../media/media.service.js';
 import { CurrentUser } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
-import { AttachmentDto, ListConversationsQuery, OutboundDto, SendMessageDto, TemplateDto, TransferDto, UpdateContactDto } from './conversations.dto.js';
+import { AttachmentDto, ListConversationsQuery, OutboundDto, PriorityDto, SendMessageDto, TemplateDto, TransferDto, UpdateContactDto } from './conversations.dto.js';
 import { ConversationsService } from './conversations.service.js';
 
 @Controller('conversations')
@@ -66,6 +66,21 @@ export class ConversationsController {
   @Post(':id/transfer')
   transfer(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: TransferDto) {
     return this.svc.transfer(user, id, dto);
+  }
+
+  @Patch(':id/priority')
+  priority(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PriorityDto) {
+    return this.svc.setPriority(user, id, dto.priority);
+  }
+
+  @Post(':id/reopen')
+  reopen(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.reopen(user, id);
+  }
+
+  @Get(':id/events')
+  events(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.listEvents(user, id);
   }
 
   @Post(':id/close')

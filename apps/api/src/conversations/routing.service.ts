@@ -65,7 +65,7 @@ export class RoutingService {
           .where('c.tenantId = :tenantId AND c.departmentId = :departmentId AND c.status = :s', { tenantId, departmentId, s: 'queued' })
           // Chamadas de voz têm distribuição própria (PABX): ficam fora da fila de mensagens.
           .andWhere(`c.channelId NOT IN (SELECT ch.id FROM channels ch WHERE ch."tenantId" = :tenantId AND ch.type = 'voice')`)
-          .orderBy('c.queuedAt', 'ASC')
+          .orderBy('c.priority', 'DESC').addOrderBy('c.queuedAt', 'ASC')
           .limit(50)
           .setLock('pessimistic_write')
           .setOnLocked('skip_locked')

@@ -1,6 +1,6 @@
 import { Transform } from 'class-transformer';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, Max, Min, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -9,6 +9,17 @@ export class ListConversationsQuery {
   @IsOptional() @IsString() @MaxLength(100) search?: string;
   /** Etiqueta do atendimento ou do cliente. */
   @IsOptional() @IsUUID() tagId?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(2) priority?: number;
+  @IsOptional() @IsUUID() channelId?: string;
+  @IsOptional() @IsUUID() departmentId?: string;
+  @IsOptional() @IsDateString() from?: string;
+  @IsOptional() @IsDateString() to?: string;
+  /** breached = SLA estourado; stalled = cliente esperando resposta além do limite do setor (padrão 15 min); unanswered = sem primeira resposta. */
+  @IsOptional() @IsIn(['breached', 'stalled', 'unanswered']) flag?: 'breached' | 'stalled' | 'unanswered';
+}
+
+export class PriorityDto {
+  @Type(() => Number) @IsInt() @Min(0) @Max(2) priority: number;
 }
 
 export class SendMessageDto {

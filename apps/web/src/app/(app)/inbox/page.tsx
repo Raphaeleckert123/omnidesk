@@ -11,7 +11,8 @@ import { useAuth } from '@/lib/auth';
 import { clock, dateTime, duration, timeAgo } from '@/lib/format';
 import { OPEN_EVENT, OPEN_KEY, usePhone } from '@/lib/phone';
 import { useSocketEvent } from '@/lib/socket';
-import { CHANNEL_LABEL, INTERNAL_CALL_LABEL, isSupervisor, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationReview, type ConversationView, type Customer, type Department, type InternalCallRow, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
+import { playSound } from '@/lib/sounds';
+import { CHANNEL_LABEL, INTERNAL_CALL_LABEL, isSupervisor, PRIORITY_LABEL, STATUS_LABEL, templateBody, templateVarCount, WHATSAPP_WINDOW_MS, type AiInsights, type ConversationEventRow, type ConversationReview, type ConversationView, type Customer, type Department, type InternalCallRow, type Message, type QuickReply, type UserRow, type WaTemplate } from '@/lib/types';
 
 type View = 'mine' | 'queue' | 'all' | 'closed';
 const VIEWS: { id: View; label: string; supervisorOnly?: boolean }[] = [
@@ -27,12 +28,46 @@ const STATUS_COLOR = { bot: 'purple', queued: 'yellow', open: 'green', closed: '
 type ListItem = { at: string; conv: ConversationView; call?: undefined } | { at: string; call: InternalCallRow; conv?: undefined };
 const matchesCall = (c: InternalCallRow, q: string) => [c.fromName, c.toName, c.fromExt, c.toExt].some((v) => v.toLowerCase().includes(q));
 
+interface AlertRow { kind: 'stalled' | 'sla'; conversationId: string; protocol: string; contactName: string; minutes: number | null; firstResponse: boolean | null }
+
+const EVENT_LABEL: Record<ConversationEventRow['type'], (d: Record<string, any> | null) => string> = {
+  accepted: () => 'assumiu o atendimento',
+  transferred: (d) => `transferiu para ${d?.toUserName ?? (d?.toDepartmentName ? `o setor ${d.toDepartmentName}` : '—')}${d?.note ? ` (${d.note})` : ''}`,
+  closed: () => 'finalizou o atendimento',
+  reopened: () => 'reabriu o atendimento',
+  priority: (d) => `mudou a prioridade para ${PRIORITY_LABEL[Number(d?.to ?? 0)]}`,
+  sla_breached: (d) => (d?.firstResponse ? 'SLA estourado: primeira resposta' : 'SLA estourado: tempo de resolução'),
+  stalled: (d) => `cliente aguardando resposta há mais de ${d?.minutes ?? '?'} min`,
+};
+
+function EventsModal({ convId, onClose }: { convId: string; onClose(): void }) {
+  const [rows, setRows] = useState<ConversationEventRow[] | null>(null);
+  useEffect(() => { api.get<ConversationEventRow[]>(`/conversations/${convId}/events`).then(setRows).catch(() => setRows([])); }, [convId]);
+  return (
+    <Modal open title="Histórico de movimentações" onClose={onClose} footer={<Button variant="secondary" onClick={onClose}>Fechar</Button>}>
+      {rows === null && <p className="text-sm text-slate-400">Carregando...</p>}
+      {rows?.length === 0 && <p className="text-sm text-slate-400">Nenhuma movimentação registrada.</p>}
+      <ul className="space-y-2 text-sm">
+        {rows?.map((e) => (
+          <li key={e.id} className="flex gap-3">
+            <span className="w-32 shrink-0 text-xs text-slate-400">{dateTime(e.createdAt)}</span>
+            <span><strong>{e.userName ?? 'Sistema'}</strong> {EVENT_LABEL[e.type](e.detail)}</span>
+          </li>
+        ))}
+      </ul>
+    </Modal>
+  );
+}
+
 export default function InboxPage() {
   const { user } = useAuth();
   const sup = isSupervisor(user?.role);
   const [view, setView] = useState<View>('mine');
   const [search, setSearch] = useState('');
   const [tagFilter, setTagFilter] = useState('');
+  const [flagFilter, setFlagFilter] = useState('');
+  const [prioFilter, setPrioFilter] = useState('');
+  const [alerts, setAlerts] = useState<AlertRow[]>([]);
   const { all: allTags } = useTags();
   const [lists, setLists] = useState<Record<View, ConversationView[]>>({ mine: [], queue: [], all: [], closed: [] });
   const [calls, setCalls] = useState<InternalCallRow[]>([]);
@@ -43,14 +78,14 @@ export default function InboxPage() {
 
   const load = useCallback(async () => {
     const views: View[] = ['mine', 'queue', ...(sup ? (['all'] as View[]) : []), 'closed'];
-    const q = (search.trim() ? `&search=${encodeURIComponent(search.trim())}` : '') + (tagFilter ? `&tagId=${tagFilter}` : '');
+    const q = (search.trim() ? `&search=${encodeURIComponent(search.trim())}` : '') + (tagFilter ? `&tagId=${tagFilter}` : '') + (flagFilter ? `&flag=${flagFilter}` : '') + (prioFilter ? `&priority=${prioFilter}` : '');
     api.get<InternalCallRow[]>('/voice/internal-calls?limit=100').then((r) => setCalls(r.filter((c) => c.endedAt))).catch(() => {});
     const results = await Promise.all(views.map((v) => api.get<ConversationView[]>(`/conversations?view=${v}${q}`).catch(() => [])));
     const next = { mine: [], queue: [], all: [], closed: [] } as Record<View, ConversationView[]>;
     views.forEach((v, i) => { next[v] = results[i]!; });
 
     setLists(next);
-  }, [search, tagFilter, sup]);
+  }, [search, tagFilter, flagFilter, prioFilter, sup]);
 
   const scheduleReload = useCallback(() => {
     if (reloadTimer.current) clearTimeout(reloadTimer.current);
@@ -73,6 +108,7 @@ export default function InboxPage() {
   useSocketEvent('conversation', scheduleReload);
   useSocketEvent('message', scheduleReload);
   useSocketEvent('connect', scheduleReload);
+  useSocketEvent<AlertRow>('alert', useCallback((a) => { setAlerts((prev) => [a, ...prev.filter((x) => x.conversationId !== a.conversationId || x.kind !== a.kind)].slice(0, 5)); playSound('message'); }, []));
   // Ligação entre ramais terminou: a gravação chega logo depois.
   useSocketEvent<{ status: string }>('voice_internal', useCallback((e) => {
     if (e.status === 'ended') for (const ms of [1500, 5000]) setTimeout(scheduleReload, ms);
@@ -96,6 +132,18 @@ export default function InboxPage() {
           {hasWhatsApp && (
             <Button variant="secondary" className="w-full" onClick={() => setOutboundOpen(true)}>+ Nova conversa (WhatsApp)</Button>
           )}
+          {alerts.length > 0 && (
+            <div className="space-y-1" role="alert">
+              {alerts.map((a) => (
+                <div key={a.kind + a.conversationId} className="flex items-start justify-between gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800">
+                  <button type="button" className="text-left" onClick={() => { setSelectedId(a.conversationId); setAlerts((p) => p.filter((x) => x !== a)); }}>
+                    <strong>{a.contactName}</strong> ({a.protocol}): {a.kind === 'sla' ? (a.firstResponse ? 'SLA da primeira resposta estourado' : 'SLA de resolução estourado') : `cliente esperando há mais de ${a.minutes} min`}
+                  </button>
+                  <button type="button" aria-label="Dispensar" onClick={() => setAlerts((p) => p.filter((x) => x !== a))}>✕</button>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
             {VIEWS.filter((v) => !v.supervisorOnly || sup).map((v) => (
               <button key={v.id} onClick={() => { setView(v.id); if (v.id === 'closed') scheduleReload(); }}
@@ -108,9 +156,18 @@ export default function InboxPage() {
             ))}
           </div>
           <div className="flex gap-1.5">
-            <div className="min-w-0 flex-1"><Input placeholder="Buscar por nome, e-mail ou telefone" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+            <div className="min-w-0 flex-1"><Input placeholder="Nome, telefone ou protocolo" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+
+          </div>
+          <div className="flex gap-1.5">
+            <div className="min-w-0 flex-1"><Select className="text-xs" value={flagFilter} onChange={(e) => setFlagFilter(e.target.value)} aria-label="Filtrar por situação" title="Filtrar por situação">
+              <option value="">Situação</option><option value="breached">SLA estourado</option><option value="stalled">Parados</option><option value="unanswered">Sem resposta</option>
+            </Select></div>
+            <div className="min-w-0 flex-1"><Select className="text-xs" value={prioFilter} onChange={(e) => setPrioFilter(e.target.value)} aria-label="Filtrar por prioridade" title="Filtrar por prioridade">
+              <option value="">Prioridade</option><option value="1">Alta ou +</option><option value="2">Urgente</option>
+            </Select></div>
             {allTags.length > 0 && (
-              <div className="w-24 shrink-0"><Select className="text-xs" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)} aria-label="Filtrar por etiqueta" title="Filtrar por etiqueta">
+              <div className="min-w-0 flex-1"><Select className="text-xs" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)} aria-label="Filtrar por etiqueta" title="Filtrar por etiqueta">
                 <option value="">Etiqueta</option>
                 {allTags.map((t) => <option key={t.id} value={t.id}>{t.scope === 'customer' ? '● ' : ''}{t.name}</option>)}
               </Select></div>
@@ -153,7 +210,9 @@ export default function InboxPage() {
                   <div className="mt-1 flex flex-wrap items-center gap-1">
                     <Badge color="blue">{CHANNEL_LABEL[c.channel.type] ?? 'Webchat'}</Badge>
                     {c.department && <Badge>{c.department.name}</Badge>}
-                    {c.status !== 'closed' && c.aiInsights?.urgency === 'alta' && <Badge color="red">Urgente</Badge>}
+                    {c.priority > 0 && c.status !== 'closed' && <Badge color={c.priority === 2 ? 'red' : 'yellow'}>{PRIORITY_LABEL[c.priority]}</Badge>}
+                    {c.sla?.breached && <Badge color="red">SLA estourado</Badge>}
+                    {c.status !== 'closed' && c.aiInsights?.urgency === 'alta' && c.priority === 0 && <Badge color="red">Urgente (IA)</Badge>}
                     {c.status !== 'closed' && c.aiInsights?.sentiment === 'negativo' && <Badge color="red">🙁</Badge>}
                     {c.csat?.score != null && <CsatBadge score={c.csat.score} />}
                     {(view === 'all' || view === 'closed') && c.assignedUser && <Badge color="green">{c.assignedUser.name.split(' ')[0]}</Badge>}
@@ -218,6 +277,7 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
   const [messages, setMessages] = useState<Message[]>([]);
   const [error, setError] = useState('');
   const [transferOpen, setTransferOpen] = useState(false);
+  const [eventsOpen, setEventsOpen] = useState(false);
   const phone = usePhone();
   const [calling, setCalling] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -301,6 +361,16 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
               </Button>
             )}
             {canAccept && <Button onClick={() => act(() => api.post(`/conversations/${id}/accept`))}>{conv.status === 'open' ? 'Assumir' : 'Atender'}</Button>}
+            {canManage && (
+              <Select className="w-28 text-sm" value={conv.priority} aria-label="Prioridade" title="Prioridade do atendimento"
+                onChange={(e) => act(() => api.patch(`/conversations/${id}/priority`, { priority: Number(e.target.value) }))}>
+                {PRIORITY_LABEL.map((l, i) => <option key={l} value={i}>{l}</option>)}
+              </Select>
+            )}
+            {conv.status === 'closed' && !isVoice && (mine || sup) && (
+              <Button variant="secondary" onClick={() => act(() => api.post(`/conversations/${id}/reopen`))}>Reabrir</Button>
+            )}
+            <Button variant="ghost" onClick={() => setEventsOpen(true)} title="Histórico de movimentações">Histórico</Button>
             {canManage && <Button variant="secondary" onClick={() => setTransferOpen(true)}>Transferir</Button>}
             {canManage && (
               <Button variant="secondary" onClick={() => confirm('Finalizar este atendimento?') && act(() => api.post(`/conversations/${id}/close`))}>
@@ -325,6 +395,7 @@ function ConversationPanel({ id, onChanged, onGone }: { id: string; onChanged():
 
       <ContactPanel conv={conv} onSaved={setConv} />
 
+      {eventsOpen && <EventsModal convId={id} onClose={() => setEventsOpen(false)} />}
       {transferOpen && (
         <TransferModal conv={conv} onClose={() => setTransferOpen(false)}
           onDone={() => { setTransferOpen(false); void reload(); onChanged(); }} />
