@@ -14,9 +14,12 @@ function sipOrigin(): string {
   }
 }
 
-function wsOrigins(): string {
+function wsOrigins(host: string | null): string {
   try {
     const u = new URL(WS_URL);
+    // Painel aberto por IP/nome da rede (ex.: http://192.168.0.10:3000) com a API em "localhost": o tempo real vai
+    // para a mesma máquina do painel (lib/origin.ts faz a mesma troca no navegador).
+    if (host && /^(localhost|127\.0\.0\.1)$/.test(u.hostname)) u.hostname = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
     const ws = `${u.protocol === 'https:' ? 'wss' : 'ws'}://${u.host}`;
     return `${u.origin} ${ws}`;
   } catch {
@@ -31,6 +34,7 @@ function wsOrigins(): string {
 export function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
   const isDev = process.env.NODE_ENV === 'development';
+  const isHttps = (request.headers.get('x-forwarded-proto') ?? request.nextUrl.protocol.replace(':', '')).split(',')[0]!.trim() === 'https';
   const csp = [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ''}`,
@@ -39,12 +43,13 @@ export function proxy(request: NextRequest) {
     "img-src 'self' blob: data:",
     "media-src 'self' blob:",
     "font-src 'self' data:",
-    `connect-src 'self' ${wsOrigins()}${sipOrigin()}${isDev ? ' ws://localhost:* http://localhost:*' : ''}`,
+    `connect-src 'self' ${wsOrigins(request.headers.get('host'))}${sipOrigin()}${isDev ? ' ws://localhost:* http://localhost:*' : ''}`,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
     "frame-ancestors 'none'",
-    ...(isDev ? [] : ['upgrade-insecure-requests']),
+    // Só quando a página veio por HTTPS: por http:// (IP da rede interna) o navegador trocaria os arquivos do painel por https e a tela ficaria carregando.
+    ...(isDev || !isHttps ? [] : ['upgrade-insecure-requests']),
   ].join('; ');
 
   const requestHeaders = new Headers(request.headers);

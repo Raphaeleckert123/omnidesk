@@ -37,6 +37,10 @@ check(/'https:\/\/'\) \+ v/.test(www) && /isPrivate/.test(www), 'Tela de conexã
 check(/type="text"/.test(www) && /id="u"[^>]*type="text"/.test(www) || /<input id="u" type="text"/.test(www), 'Tela de conexão aceita IP:porta (campo de texto, não type=url)');
 check(/isPrivate\(h\) \? 'http:\/\/'/.test(www), 'IP da rede interna sem protocolo usa http');
 
+const px = read('apps/web/src/proxy.ts');
+check(/!isHttps \? \[\] : \['upgrade-insecure-requests'\]/.test(px), 'CSP: upgrade-insecure-requests só quando a página veio por https (painel por http://IP carrega)');
+check(/hostname = host/.test(px) && /location\.hostname/.test(read('apps/web/src/lib/origin.ts')), 'Tempo real acompanha o endereço pelo qual o painel foi aberto');
+
 // Nada sensível versionado
 const ig = read('.gitignore') + read('apps/mobile/android/.gitignore');
 check(/\.apk/.test(ig) && /local\.properties/.test(ig), 'APK e local.properties fora do git');

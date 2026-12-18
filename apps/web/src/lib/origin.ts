@@ -5,7 +5,14 @@ const API_URL = process.env.NEXT_PUBLIC_WS_URL ?? 'http://localhost:3001';
  * http:// (acesso pela rede local, deploy/Caddyfile.lan): o navegador recusaria, então usa o próprio domínio.
  */
 export function apiOrigin(): string {
-  return typeof window !== 'undefined' && location.protocol === 'https:' && API_URL.startsWith('http://') ? location.origin : API_URL;
+  if (typeof window === 'undefined') return API_URL;
+  if (location.protocol === 'https:' && API_URL.startsWith('http://')) return location.origin;
+  try {
+    // API configurada como "localhost" mas o painel aberto pelo IP/nome da rede (celular, outro PC): usa o mesmo endereço do painel.
+    const u = new URL(API_URL);
+    if (/^(localhost|127\.0\.0\.1)$/.test(u.hostname) && u.hostname !== location.hostname) { u.hostname = location.hostname; return u.origin; }
+  } catch { /* usa o valor configurado */ }
+  return API_URL;
 }
 
 /** Endereço do WebSocket SIP, pela mesma regra. */
