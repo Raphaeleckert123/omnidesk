@@ -64,9 +64,16 @@
     if (!tunnel) { location.replace(url); return; }
     var u = new URL(url), port = Number(u.port || 80);
     var ports = [port, 3001, 8088].filter(function (p, i, a) { return a.indexOf(p) === i; });
-    window.Capacitor.Plugins.Tunnel.start({ host: u.hostname, ports: ports }).then(function () {
-      location.replace('http://127.0.0.1:' + port + '/');
-    }).catch(function (e) { err.textContent = 'Túnel: ' + (e && e.message || e); });
+    err.style.color = '#334155'; err.textContent = 'Abrindo o túnel local...';
+    var done = false, to = setTimeout(function () { if (!done) { err.style.color = '#b91c1c'; err.textContent = 'O túnel não respondeu (plugin nativo sem retorno). Desmarque o modo teste ou reinstale o app.'; } }, 6000);
+    function fail(m) { done = true; clearTimeout(to); err.style.color = '#b91c1c'; err.textContent = 'Túnel: ' + m; }
+    try {
+      var T = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Tunnel;
+      if (!T || typeof T.start !== 'function') { fail('plugin nativo indisponível'); return; }
+      Promise.resolve(T.start({ host: u.hostname, ports: ports })).then(function () {
+        done = true; clearTimeout(to); location.replace('http://127.0.0.1:' + port + '/');
+      }, function (e) { fail((e && (e.message || e.errorMessage)) || JSON.stringify(e)); });
+    } catch (e) { fail(e && e.message || String(e)); }
   }
   var change = location.hash === '#trocar';
   var saved = null, savedTunnel = false; try { saved = localStorage.getItem(KEY); savedTunnel = localStorage.getItem(TKEY) === '1'; } catch (e) {}
