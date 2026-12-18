@@ -1,5 +1,6 @@
 'use client';
 
+import { keyTonesEnabled, playDtmf, setKeyTonesEnabled } from '@/lib/sounds';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Button, cx, ErrorText, Field, Input, Modal, Select } from '@/components/ui';
@@ -135,6 +136,7 @@ export function PhoneDock() {
     if (ok) setNumber('');
   }
   function key(k: string) {
+    playDtmf(k);
     if (inCall) { phone!.sendDtmf(k); setDtmf((d) => (d + k).slice(-24)); } else setNumber((n) => (n + k).slice(0, 20));
   }
   const hangupAny = () => (internal ? phone.hangupInternal() : void phone.hangup());
@@ -245,7 +247,7 @@ export function PhoneDock() {
         {tab === 'phone' && !inCall && !ringing && (
           <div className="space-y-2">
             <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); void dial(number); }}>
-              <Input inputMode="tel" placeholder="Ramal ou número" value={number} onChange={(e) => setNumber(e.target.value)} className="py-1.5" />
+              <Input inputMode="tel" placeholder="Ramal ou número" value={number} onChange={(e) => setNumber(e.target.value)} onKeyDown={(e) => { if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) playDtmf(e.key); }} className="py-1.5" />
               <Button type="submit" className="px-3" disabled={dialing || !number.trim()} title="Ligar"><IconPhone size={15} /></Button>
             </form>
             {colleagues.length > 0 && (
@@ -344,6 +346,8 @@ function AudioSettings() {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [level, setLevel] = useState(0);
   const [testing, setTesting] = useState(false);
+  const [tones, setTones] = useState(true);
+  useEffect(() => { setTones(keyTonesEnabled()); }, []);
 
   const list = useCallback(() => { void navigator.mediaDevices?.enumerateDevices().then(setDevices).catch(() => undefined); }, []);
   useEffect(() => {
@@ -436,6 +440,10 @@ function AudioSettings() {
           </label>
         ))}
       </div>
+      <label className="flex cursor-pointer items-center gap-2">
+        <input type="checkbox" checked={tones} onChange={(e) => { setTones(e.target.checked); setKeyTonesEnabled(e.target.checked); if (e.target.checked) playDtmf('5'); }} className="accent-brand-600" />
+        Som das teclas do telefone
+      </label>
       <Button variant="secondary" className="w-full py-1.5 text-xs" disabled={testing} onClick={test}><IconVolume size={14} /> {testing ? 'Tocando...' : 'Testar som'}</Button>
       <p className="text-[11px] leading-snug text-slate-500">Dica: fone de ouvido com microfone evita eco e deixa a voz mais clara para o cliente.</p>
     </div>
