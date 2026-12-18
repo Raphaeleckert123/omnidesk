@@ -216,6 +216,11 @@ await http('PUT', '/api/settings/ai', { ...local, model: 'modelo-sem-schema' }, 
 const ts = await http('POST', '/api/ai/test', { question: 'Qual o prazo de entrega?' }, T);
 check(ts.status === 200 && ts.data.reply.includes('5 dias úteis') && !lastCall().body.response_format, 'modelo sem JSON Schema: pede JSON no texto e valida a resposta');
 
+// Erro temporário do provedor (503): tenta de novo e responde
+await http('PUT', '/api/settings/ai', { ...local, model: 'modelo-instavel' }, T);
+const ti = await http('POST', '/api/ai/test', { question: 'Qual o prazo de entrega?' }, T);
+check(ti.status === 200 && ti.data.reply.includes('5 dias úteis') && aiCalls.filter((c) => c.body.model === 'modelo-instavel').length === 3, 'provedor com 503: tenta de novo e responde sem erro');
+
 // SSRF: só hosts liberados pelo dono do servidor (AI_ALLOWED_PRIVATE_HOSTS=localhost)
 await http('PUT', '/api/settings/ai', { ...local, baseUrl: 'http://127.0.0.1:4010/openai/v1' }, T);
 const ssrf = await http('POST', '/api/ai/test', { question: 'oi' }, T);

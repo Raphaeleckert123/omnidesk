@@ -65,6 +65,8 @@ export const tgCalls = [];
 
 const json = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
 
+const instavel = new Map();
+
 export function startMock(port = 4010) {
   const server = createServer(async (req, res) => {
     const chunks = [];
@@ -94,6 +96,12 @@ export function startMock(port = 4010) {
       const b = JSON.parse(body.toString('utf8'));
       aiCalls.push({ provider: 'openai', headers: req.headers, body: b });
       if (auth !== 'Bearer sk-openai-teste') return json(res, 401, { error: { message: 'Incorrect API key' } });
+      // Modelo instável: responde 503 nas duas primeiras tentativas de cada pergunta (a API deve tentar de novo).
+      if (b.model === 'modelo-instavel') {
+        const k = JSON.stringify(b.messages);
+        instavel.set(k, (instavel.get(k) ?? 0) + 1);
+        if (instavel.get(k) <= 2) return json(res, 503, { error: { message: 'high demand' } });
+      }
       // Modelo que não aceita JSON Schema: a API deve tentar de novo pedindo o JSON no texto.
       if (b.model === 'modelo-sem-schema' && b.response_format) return json(res, 400, { error: { message: 'response_format not supported' } });
       const system = b.messages.find((x) => x.role === 'system')?.content ?? '';

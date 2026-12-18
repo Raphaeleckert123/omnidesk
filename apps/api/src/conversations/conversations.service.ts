@@ -159,11 +159,9 @@ export class ConversationsService {
           }
           await em.update(Conversation, conv.id, { botState: result.state });
           decision = result;
-          // O assistente passou para um humano: vai ao setor que a IA identificou; se não ficou claro e o menu está ligado, o cliente escolhe.
-          if (assistant && result.outcome === 'transfer' && result.departmentId) decision = { ...result, announce: true };
-          if (assistant && result.outcome === 'transfer' && !result.departmentId && channel.settings?.departmentMenu) {
-            decision = await this.simpleMenu(em, conv, channel, true, '', say, { skipGreeting: true });
-          }
+          // O assistente passou para um humano: vai à fila do setor que a IA identificou. Se não ficou claro, ou se a IA falhou,
+          // vai à do setor padrão do canal (ou ao primeiro setor). Nunca cai no menu: o cliente sempre acaba com um atendente.
+          if (assistant && result.outcome === 'transfer') decision = { ...result, announce: true };
         } else {
           decision = await this.simpleMenu(em, conv, channel, isNew, input.body, say);
         }

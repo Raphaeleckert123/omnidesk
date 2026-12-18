@@ -111,7 +111,14 @@ const hDep = (await http('GET', '/api/public/webchat/messages', null, sDep.token
 check(!hDep.some((m) => m.body?.includes('Digite o número do setor')), 'assistente do canal: não repete o menu quando o setor está claro');
 const sAmb = (await http('POST', `/api/public/webchat/${loja.publicKey}/session`, { name: 'Ivo Menu', email: 'ivo@example.com' })).data;
 await http('POST', '/api/public/webchat/messages', { body: 'Quero falar com uma pessoa' }, sAmb.token);
-check(!!(await until(async () => (await http('GET', '/api/public/webchat/messages', null, sAmb.token)).data.messages.some((m) => m.body?.includes('Digite o número do setor')))), 'assistente do canal: setor não ficou claro, o menu pergunta');
+const cAmb = await until(async () => (await db.query(`SELECT c.* FROM conversations c JOIN contacts ct ON ct.id = c."contactId" WHERE ct.email = 'ivo@example.com'`)).rows.find((c) => c.status === 'queued'));
+check(cAmb?.departmentId === comercial.id, 'assistente do canal: setor não ficou claro, vai para o setor padrão e não para o menu');
+check(!(await http('GET', '/api/public/webchat/messages', null, sAmb.token)).data.messages.some((m) => m.body?.includes('Digite o número do setor')), 'assistente do canal: o menu de setores não aparece');
+const sRec = (await http('POST', `/api/public/webchat/${loja.publicKey}/session`, { name: 'Rita Falha', email: 'rita@example.com' })).data;
+await http('POST', '/api/public/webchat/messages', { body: 'RECUSE_TESTE preciso de ajuda' }, sRec.token);
+const cRec = await until(async () => (await db.query(`SELECT c.* FROM conversations c JOIN contacts ct ON ct.id = c."contactId" WHERE ct.email = 'rita@example.com'`)).rows.find((c) => c.status === 'queued'));
+check(cRec?.departmentId === comercial.id, 'IA falhou: o cliente vai para a fila de um atendente, não para o menu');
+check(!(await http('GET', '/api/public/webchat/messages', null, sRec.token)).data.messages.some((m) => m.body?.includes('Digite o número do setor')), 'IA falhou: nenhum menu de setores');
 await http('PATCH', `/api/channels/${loja.id}`, { settings: { departmentMenu: false } }, T);
 
 // Copiloto desligado neste canal
