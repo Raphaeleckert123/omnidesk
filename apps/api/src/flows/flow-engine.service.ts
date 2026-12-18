@@ -37,6 +37,8 @@ interface Ctx {
   /** 1ª mensagem do cliente (início do fluxo): o bloco de IA responde a ela se nenhum bloco a consumiu. */
   trigger: string | null;
   identified: BotResult['identified'];
+  /** Setor que a IA escolheu ao passar para um humano. */
+  aiDepartmentId?: string | null;
 }
 
 const MAX_STEPS = 60;
@@ -178,6 +180,8 @@ export class FlowEngine {
         ctx.trigger = null;
         const handle = await this.aiTurn(ctx, node);
         if (handle === 'resolved' && !this.edge(ctx, node, handle)) return this.done(ctx, 'close'); // resolvido sem próximo passo: encerra
+        // Sem próximo passo no fluxo: vai direto para o setor que a IA identificou na conversa.
+        if (handle === 'handoff' && !this.edge(ctx, node, handle)) return this.done(ctx, 'transfer', ctx.aiDepartmentId ?? null);
         if (handle) { this.go(ctx, node, handle); continue; }
         return this.wait(ctx);
       }
@@ -217,7 +221,7 @@ export class FlowEngine {
       const out = await this.ai.botTurn(ctx.em, ctx.conv, String(node.data.instructions ?? ''));
       ctx.state.retries++;
       if (out.reply) ctx.messages.push({ text: out.reply, meta: { ai: true, action: out.action, sources: out.sources, reason: out.reason } });
-      if (out.action === 'handoff') return 'handoff';
+      if (out.action === 'handoff') { ctx.aiDepartmentId = out.departmentId; return 'handoff'; }
       if (out.action === 'resolved') return 'resolved';
       if (ctx.state.retries >= maxTurns) {
         ctx.messages.push(this.interp(ctx, node.data.limitText || 'Vou chamar um atendente para continuar te ajudando. Só um instante!'));
