@@ -56,9 +56,15 @@ export class WhatsAppController implements BeforeApplicationShutdown {
 
     // Confere a assinatura HMAC da Meta: garante que a requisição veio mesmo do WhatsApp.
     const signature = req.headers['x-hub-signature-256'];
-    if (!secrets.appSecret || typeof signature !== 'string' || !req.rawBody) throw new ForbiddenException();
+    if (!secrets.appSecret || typeof signature !== 'string' || !req.rawBody) {
+      this.logger.warn(`Webhook recusado no canal "${channel.name}": sem assinatura ou canal sem App Secret`);
+      throw new ForbiddenException();
+    }
     const expected = 'sha256=' + createHmac('sha256', secrets.appSecret).update(req.rawBody).digest('hex');
-    if (!safeEqual(signature, expected)) throw new ForbiddenException();
+    if (!safeEqual(signature, expected)) {
+      this.logger.warn(`Webhook recusado no canal "${channel.name}": a assinatura não confere com o App Secret`);
+      throw new ForbiddenException();
+    }
 
     // Responde 200 já e processa depois: baixar mídia demora, e a Meta reenvia o que não é confirmado logo.
     const body = req.body as WebhookBody;
@@ -66,7 +72,10 @@ export class WhatsAppController implements BeforeApplicationShutdown {
       for (const change of entry.changes ?? []) {
         const value = change.value;
         if (!value) continue;
-        if (channel.settings?.phoneNumberId && value.metadata?.phone_number_id !== channel.settings.phoneNumberId) continue;
+        if (channel.settings?.phoneNumberId && value.metadata?.phone_number_id !== channel.settings.phoneNumberId) {
+          this.logger.log(`Webhook ignorado no canal "${channel.name}": evento de outro número ou sem número`);
+          continue;
+        }
 
         for (const m of value.messages ?? []) {
           // Sem telefone nem texto no log (dados pessoais): o conteúdo fica só no banco, cifrado.
