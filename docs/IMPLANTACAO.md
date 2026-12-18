@@ -118,7 +118,7 @@ Siga a seção 9 do [`deploy/README.md`](../deploy/README.md). Resumo do caminho
 3. Firewall: sinalização **só dos IPs da operadora**; faixa RTP UDP liberada; a porta de controle do Asterisk só na rede interna do Docker.
 4. No painel, em **Telefonia (PABX)** (menu Configurações): cadastre o tronco da operadora, a URA, as filas por setor, os ramais e a gravação.
 5. **Testes, nesta ordem:**
-   1. Ramal ↔ ramal entre dois atendentes (já validado em ambiente real).
+   1. Ramal ↔ ramal entre dois atendentes (já validado em ambiente de teste).
    2. Ligar do celular de alguém para o número fixo: ouve a URA, escolhe o setor, cai na fila, o atendente atende no navegador.
    3. Ligar do painel para um celular externo (saída).
    4. A gravação aparece no atendimento e toca.

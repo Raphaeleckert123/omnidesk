@@ -38,7 +38,7 @@ O PABX é um Asterisk que só cuida do áudio; a API decide URA, filas e transfe
 
 | Item | Nível | Observação |
 |---|---|---|
-| Ramal ↔ ramal pelo softphone do painel, com áudio nos dois sentidos | **A** | Usado pelo desenvolvedor em ambiente real (Asterisk em Docker, perfil `voz`). Ramais 1001–1006 de teste. |
+| Ramal ↔ ramal pelo softphone do painel, com áudio nos dois sentidos | **A** | Usado em ambiente de teste real (Asterisk em Docker, perfil `voz`). |
 | Gravação de ligação interna, arquivada e ouvível no histórico | **A** | Havia um defeito (a ligação interna não gravava); corrigido e revalidado. |
 | Qualidade de áudio (eco, ruído, ganho, escolha de microfone/saída, indicador de qualidade) | **A** | Opus entre navegador e Asterisk. Melhorias de filtragem estão pendentes (seção 5). |
 | Softphone flutuante, minimizável, fora da barra lateral; tom das teclas (DTMF) | **A** | Tom das teclas é novo e ainda não foi confirmado pelo usuário. |
@@ -74,7 +74,7 @@ O PABX é um Asterisk que só cuida do áudio; a API decide URA, filas e transfe
 ## 5. Pendências e próximos passos
 
 **Para entrar em produção de verdade (ordem sugerida):**
-1. Número fixo real (operadora): tronco SIP no Asterisk e teste de ligação de fora para dentro e de dentro para fora. → [`IMPLANTACAO.md`](IMPLANTACAO.md), seção do PABX.
+1. Número fixo real, contratado numa operadora: tronco SIP no Asterisk e teste de ligação de fora para dentro e de dentro para fora. → [`IMPLANTACAO.md`](IMPLANTACAO.md), seção do PABX.
 2. Canal oficial do WhatsApp com esse número (ou outro) e validação da Calling API contra a Meta real. → [`CANAL-OFICIAL-WHATSAPP.md`](CANAL-OFICIAL-WHATSAPP.md).
 3. Servidor com domínio e `https` (necessário para microfone no celular e no navegador fora do `localhost`).
 4. Restaurar um backup numa máquina limpa e cronometrar.
