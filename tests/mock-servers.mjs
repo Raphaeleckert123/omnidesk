@@ -21,6 +21,8 @@ export function aiBrain(system, prompt) {
   const firstSentence = (t) => t.split(/(?<=[.!?])\s/)[0];
   if (system.includes('assistente virtual')) {
     const last = lastCustomerLine(prompt);
+    if (/PROMETE_TESTE/.test(last)) return { action: 'answer', reply: 'Perfeito! Vou encaminhar seus dados para um atendente humano.', sources: [], reason: 'teste', department: '' };
+    if (/OFERECE_TESTE/.test(last)) return { action: 'answer', reply: 'Se preferir, posso chamar um atendente.', sources: [], reason: 'teste', department: '' };
     if (/humano|atendente|pessoa/i.test(last)) return { action: 'handoff', reply: 'Claro! Vou chamar um atendente para você.', sources: [], reason: 'cliente pediu humano', department: /financeiro/i.test(last) && system.includes('"Financeiro"') ? 'Financeiro' : '' };
     if (/obrigad/i.test(last)) return { action: 'resolved', reply: 'Por nada! Qualquer coisa, é só chamar.', sources: [], reason: 'cliente satisfeito' };
     if (arts.length) return { action: 'answer', reply: `${firstSentence(arts[0].content)} Posso ajudar em algo mais?`, sources: [arts[0].title, 'Artigo inventado'], reason: 'respondido pela base' };

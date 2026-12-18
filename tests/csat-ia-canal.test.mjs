@@ -121,6 +121,31 @@ check(cRec?.departmentId === comercial.id, 'IA falhou: o cliente vai para a fila
 check(!(await http('GET', '/api/public/webchat/messages', null, sRec.token)).data.messages.some((m) => m.body?.includes('Digite o número do setor')), 'IA falhou: nenhum menu de setores');
 await http('PATCH', `/api/channels/${loja.id}`, { settings: { departmentMenu: false } }, T);
 
+check(lastSystem().includes('Agora é horário de atendimento') && lastSystem().includes('NA MESMA RESPOSTA'), 'assistente do canal: em horário de atendimento, orientado a ir direto para a fila');
+
+// Sem mensagens repetidas: um "oi" recebe só a boas-vindas; o encaminhamento tem um único aviso
+const sOi = (await http('POST', `/api/public/webchat/${loja.publicKey}/session`, { name: 'Otto Oi', email: 'otto@example.com' })).data;
+const callsOi = aiCalls.length;
+await http('POST', '/api/public/webchat/messages', { body: 'Oi' }, sOi.token);
+await sleep(1000);
+const botsOi = (await http('GET', '/api/public/webchat/messages', null, sOi.token)).data.messages.filter((m) => m.senderType === 'bot' || m.direction === 'out');
+check(botsOi.length === 1 && aiCalls.length === callsOi, 'sem repetição: um "oi" recebe só a boas-vindas, sem 2ª saudação da IA');
+await http('POST', '/api/public/webchat/messages', { body: 'Quero falar com um atendente' }, sOi.token);
+await until(async () => (await db.query(`SELECT c.* FROM conversations c JOIN contacts ct ON ct.id = c."contactId" WHERE ct.email = 'otto@example.com'`)).rows.find((c) => c.status !== 'bot'));
+const hOi = (await http('GET', '/api/public/webchat/messages', null, sOi.token)).data.messages.map((m) => m.body ?? '');
+check(hOi.filter((t) => /encaminhamos|vou chamar|vou transferir/i.test(t)).length === 1, 'sem repetição: o encaminhamento tem um único aviso ao cliente');
+
+// A IA diz que vai chamar um atendente mas marca "answer": vale o que ela disse ao cliente
+const sPro = (await http('POST', `/api/public/webchat/${loja.publicKey}/session`, { name: 'Paulo Promessa', email: 'paulo@example.com' })).data;
+await http('POST', '/api/public/webchat/messages', { body: 'PROMETE_TESTE agendar visita' }, sPro.token);
+const cPro = await until(async () => (await db.query(`SELECT c.* FROM conversations c JOIN contacts ct ON ct.id = c."contactId" WHERE ct.email = 'paulo@example.com'`)).rows.find((c) => c.status === 'queued'));
+check(!!cPro, 'IA prometeu chamar um atendente: a conversa vai para a fila mesmo assim');
+const sOf = (await http('POST', `/api/public/webchat/${loja.publicKey}/session`, { name: 'Olga Oferta', email: 'olga@example.com' })).data;
+await http('POST', '/api/public/webchat/messages', { body: 'OFERECE_TESTE dúvida' }, sOf.token);
+await sleep(1200);
+const cOf = (await db.query(`SELECT c.* FROM conversations c JOIN contacts ct ON ct.id = c."contactId" WHERE ct.email = 'olga@example.com'`)).rows[0];
+check(cOf?.status === 'bot', 'IA só ofereceu um atendente: a conversa continua com ela');
+
 // Copiloto desligado neste canal
 await http('POST', `/api/conversations/${conv.id}/accept`, null, ANA);
 const sug = await http('POST', `/api/conversations/${conv.id}/ai/suggest`, null, ANA);

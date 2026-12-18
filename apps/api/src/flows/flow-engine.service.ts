@@ -5,7 +5,7 @@ import { cleanDocument, validCnpj, validCpf } from '../common/documents.js';
 import { normalizePhone, phoneKey } from '../common/phone.js';
 import { documentHash } from '../customers/customers.service.js';
 import { safeFetch } from '../common/safe-fetch.js';
-import { AiService } from '../ai/ai.service.js';
+import { AiService, PROMISES_HANDOFF } from '../ai/ai.service.js';
 import { AiError } from '../ai/providers.js';
 import { Contact, Customer, Flow, Tenant } from '../entities/index.js';
 import type { BotState, Conversation } from '../entities/conversation.entity.js';
@@ -47,6 +47,8 @@ const MAX_STEPS = 60;
 export const ASSISTANT_FLOW_ID = 'assistente-ia';
 
 /** Monta o fluxo do assistente do canal: responde com a IA; "precisa de humano" ou limite → fila; resolvido → encerra. */
+const PURE_GREETING = /^(oi+|ol[aá]|bom dia|boa tarde|boa noite|e a[ií]|opa|hello|hi|oie?|salve)[\s!.,?]*$/i;
+
 export function assistantGraph(welcome: string, maxTurns: number): FlowGraph {
   return {
     nodes: [
@@ -173,7 +175,9 @@ export class FlowEngine {
         if (!ctx.state.waiting) {
           if (node.data.text) ctx.messages.push(this.interp(ctx, node.data.text));
           ctx.state.waiting = true;
-          if (pendingInput === null && ctx.trigger !== null) pendingInput = ctx.trigger; // responde a 1ª mensagem do cliente
+          // Cliente só disse "oi" e a boas-vindas já foi enviada: não precisa de uma 2ª saudação da IA.
+          const greetingOnly = !!node.data.text && ctx.trigger !== null && PURE_GREETING.test(ctx.trigger.trim());
+          if (pendingInput === null && ctx.trigger !== null && !greetingOnly) pendingInput = ctx.trigger; // responde a 1ª mensagem do cliente
         }
         if (pendingInput === null) return this.wait(ctx);
         pendingInput = null;
@@ -220,7 +224,9 @@ export class FlowEngine {
     try {
       const out = await this.ai.botTurn(ctx.em, ctx.conv, String(node.data.instructions ?? ''));
       ctx.state.retries++;
-      if (out.reply) ctx.messages.push({ text: out.reply, meta: { ai: true, action: out.action, sources: out.sources, reason: out.reason } });
+      // Ao passar para um humano o cliente já recebe o aviso do setor: o "vou chamar um atendente" da IA seria o mesmo recado em duplicidade.
+      const redundant = ctx.state.flowId === ASSISTANT_FLOW_ID && out.action === 'handoff' && out.reply.length <= 220 && PROMISES_HANDOFF.test(out.reply);
+      if (out.reply && !redundant) ctx.messages.push({ text: out.reply, meta: { ai: true, action: out.action, sources: out.sources, reason: out.reason } });
       if (out.action === 'handoff') { ctx.aiDepartmentId = out.departmentId; return 'handoff'; }
       if (out.action === 'resolved') return 'resolved';
       if (ctx.state.retries >= maxTurns) {
@@ -232,7 +238,8 @@ export class FlowEngine {
       // IA indisponível, sem crédito ou recusou: o cliente nunca fica sem resposta, vai para um humano.
       const reason = err instanceof AiError ? err.message : 'erro inesperado';
       this.logger.warn(`Assistente IA não respondeu (conversa ${ctx.conv.id}): ${(err as Error).message}`);
-      ctx.messages.push({ text: 'Vou chamar um atendente para te ajudar. Só um instante!', meta: { ai: true, action: 'handoff', sources: [], reason: `IA indisponível: ${reason}` } });
+      // No assistente do canal o aviso de encaminhamento ao setor vem logo depois; num fluxo próprio o cliente precisa de um recado aqui.
+      if (ctx.state.flowId !== ASSISTANT_FLOW_ID) ctx.messages.push({ text: 'Vou chamar um atendente para te ajudar. Só um instante!', meta: { ai: true, action: 'handoff', sources: [], reason: `IA indisponível: ${reason}` } });
       return 'handoff';
     }
   }
