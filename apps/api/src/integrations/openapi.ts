@@ -133,7 +133,7 @@ export function openApiDocument() {
         Customer: {
           type: 'object',
           properties: {
-            id: uuid, name: str, document: { ...strN, description: 'CPF/CNPJ formatado (ex.: 529.982.247-25); na entrada vale com ou sem pontuação' }, phone: strN, tagIds: { type: 'array', items: uuid },
+            id: uuid, name: str, document: { ...strN, description: 'Na resposta vem sempre mascarado (ex.: •••.•••.247-25); na entrada vale CPF/CNPJ com ou sem pontuação. A busca por documento completo funciona.' }, phone: strN, tagIds: { type: 'array', items: uuid },
             optOut: { type: 'boolean', description: 'Pediu para não receber campanhas' }, conversations: { type: 'integer' }, lastConversationAt: dateN,
           },
         },
