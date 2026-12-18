@@ -32,7 +32,10 @@ const m = read('apps/mobile/android/app/src/main/AndroidManifest.xml');
 check(/RECORD_AUDIO/.test(m) && /INTERNET/.test(m), 'Android: permissões de internet e microfone');
 check(/allowBackup="false"/.test(m), 'Android: backup do sistema desligado (sessão não vai para a nuvem do Google)');
 const www = read('apps/mobile/www/index.html');
-check(/https:\/\/' \+ v/.test(www) && /isPrivate/.test(www), 'Tela de conexão: https por padrão, http só em rede privada');
+check(/'https:\/\/'\) \+ v/.test(www) && /isPrivate/.test(www), 'Tela de conexão (domínio ou IP): https por padrão, http só em rede privada');
+
+check(/type="text"/.test(www) && /id="u"[^>]*type="text"/.test(www) || /<input id="u" type="text"/.test(www), 'Tela de conexão aceita IP:porta (campo de texto, não type=url)');
+check(/isPrivate\(h\) \? 'http:\/\/'/.test(www), 'IP da rede interna sem protocolo usa http');
 
 // Nada sensível versionado
 const ig = read('.gitignore') + read('apps/mobile/android/.gitignore');

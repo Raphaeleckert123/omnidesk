@@ -22,24 +22,29 @@
   <div class="logo">O</div>
   <h1>OmniDesk</h1>
   <p>Informe o endereço do servidor da sua empresa.</p>
-  <form id="f">
-    <label for="u">Endereço do servidor</label>
-    <input id="u" type="url" inputmode="url" autocapitalize="off" autocomplete="url" placeholder="https://atendimento.suaempresa.com.br" required>
+  <form id="f" novalidate>
+    <label for="u">Domínio ou IP do servidor</label>
+    <input id="u" type="text" inputmode="url" autocapitalize="off" autocomplete="url" placeholder="domínio ou IP:porta" required>
     <div class="err" id="e" role="alert"></div>
     <button type="submit">Conectar</button>
   </form>
-  <div class="hint">O aplicativo é apenas outra tela do seu servidor OmniDesk. Se o servidor só existe na rede interna, conecte a VPN antes. Chamadas de voz exigem https.</div>
+  <div class="hint">Exemplos: <b>atendimento.suaempresa.com.br</b> · <b>192.168.0.10:3000</b> · <b>100.64.1.5:3000</b> (VPN). IP da rede interna usa http; domínio na internet usa https (ou escreva o protocolo na frente).</div>
+  <div class="hint">O aplicativo é apenas outra tela do seu servidor OmniDesk. Se o servidor só existe na rede interna, conecte a VPN antes. Chamadas de voz (microfone) só funcionam com https.</div>
 </main>
 <script>
   var KEY = 'omnidesk:servidor';
   var input = document.getElementById('u'), err = document.getElementById('e');
   function isPrivate(host) {
-    return host === 'localhost' || /\.(local|lan|home|internal)$/.test(host) || /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
+    return host === 'localhost' || /\.(local|lan|home|internal)$/.test(host) || /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host);
   }
   function normalize(raw) {
     var v = raw.trim();
     if (!v) return null;
-    if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
+    if (!/^https?:\/\//i.test(v)) {
+      // Sem protocolo: IP/nome da rede interna (ex.: 192.168.0.10:3000) usa http; domínio público usa https.
+      var h = v.split(/[\/:?#]/)[0].toLowerCase();
+      v = (isPrivate(h) ? 'http://' : 'https://') + v;
+    }
     var u; try { u = new URL(v); } catch (e) { return null; }
     if (u.protocol === 'http:' && !isPrivate(u.hostname)) { return { error: 'Fora da rede interna, use https:// (conexão segura).' }; }
     return { url: u.origin + '/' };
