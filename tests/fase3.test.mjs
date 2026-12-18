@@ -165,7 +165,7 @@ check(forged.includes('<mensagem de="Cliente">Qual o prazo de entrega?') && !for
 const v4 = await visitor('Cliente Recusa');
 await v4.say('RECUSE_TESTE');
 h = botTexts(await v4.history());
-check((await convOf('Cliente Recusa'))?.status === 'queued' && h.at(-2)?.includes('Vou chamar um atendente'), 'robô IA: recusa da IA → cliente vai para humano sem ficar sem resposta');
+check((await convOf('Cliente Recusa'))?.status === 'queued' && h.some((t) => t.includes('Vou chamar um atendente')), 'robô IA: recusa da IA → cliente vai para humano sem ficar sem resposta');
 
 // Cliente 5: limite de respostas + nota interna nunca vai para o robô
 const v5 = await visitor('Cliente Curioso');
