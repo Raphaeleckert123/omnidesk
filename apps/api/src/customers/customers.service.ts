@@ -34,7 +34,8 @@ export class CustomersService {
   ) {}
 
   view(c: Customer, user: AuthUser | null, extra: Record<string, unknown> = {}) {
-    const full = !user || isSupervisor(user);
+    // A API pública (chave de API) nunca devolve o documento completo, mesmo com permissão de escrita.
+    const full = !user || (isSupervisor(user) && !user.apiKey);
     return {
       id: c.id, name: c.name, phone: c.phone, tagIds: c.tagIds ?? [], optOut: c.optOut, customFields: c.customFields ?? {},
       document: full ? formatDocument(c.document) : maskDocument(c.document), hasDocument: !!c.document,

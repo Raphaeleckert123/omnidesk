@@ -22,6 +22,7 @@ WhatsApp Cloud API, editor visual de fluxos (chatbot/URA), mídias e painel em t
 | **Painel de indicadores** | Fila, em atendimento, finalizados hoje, espera média, tempo da 1ª resposta, duração média, situação por setor e por atendente. |
 | **Auditoria** | Logins, falhas, bloqueios, 2FA, alterações de usuários, setores, canais, transferências e finalizações. |
 | **API REST** | Tudo que o painel faz está disponível em `/api/*` (lista abaixo). |
+| **API pública v1 documentada** | Para CRM/ERP/BI, com chave por permissão e IPs permitidos, e webhooks assinados. Guia em [docs/API.md](docs/API.md) e especificação OpenAPI em [docs/openapi.json](docs/openapi.json). Documento do cliente sai sempre mascarado. |
 
 ## Fase 2 — Automação e mídias
 

@@ -164,12 +164,35 @@ check(vconv.firstResponseAt === null, 'mensagem da integração não conta como 
 
 // Clientes
 const cu = await v1('POST', '/customers', { name: 'Fábio Cliente', document: '529.982.247-25', phone: '11966660001' }, FULL);
-check(cu.status === 201 && cu.data.document === '529.982.247-25', 'API: cadastra cliente');
+check(cu.status === 201 && cu.data.document === '•••.•••.247-25' && cu.data.hasDocument === true, 'API: cadastra cliente e devolve o documento mascarado');
 check((await v1('POST', '/customers', { name: 'Outro', document: '52998224725' }, FULL)).status === 409, 'API: documento repetido recusado');
 const found = await v1('GET', '/customers?q=529.982.247-25', null, READ);
 check(found.data.items?.[0]?.id === cu.data.id, 'API: busca cliente pelo documento');
 const up = await v1('PATCH', `/customers/${cu.data.id}`, { optOut: true }, FULL);
 check(up.status === 200 && up.data.optOut === true, 'API: atualiza cliente');
+
+// A documentação publicada no repositório precisa ser a mesma que a API serve (rode scripts/gen-openapi.mjs se falhar)
+{
+  const { readFileSync } = await import('node:fs');
+  const served = (await http('GET', '/api/v1/openapi.json', null, undefined)).data;
+  const file = JSON.parse(readFileSync(new URL('../docs/openapi.json', import.meta.url), 'utf8'));
+  check(JSON.stringify(served) === JSON.stringify(file), 'docs/openapi.json está em dia com a API');
+}
+// Nada sensível sai pela API: percorre as respostas de todas as rotas de leitura procurando campos internos
+const LEAK = /passwordHash|documentHash|totpSecret|totp|keyHash|tokenHash|refreshToken|permissionsExtra|permissionsRevoked|encryptionKey|JWT_|529\.982|52998224725|"document":"\d/;
+const reads = ['/conversations', `/conversations/${convId}`, `/conversations/${convId}/messages`, '/customers', `/customers/${cu.data.id}`, '/departments', '/agents', '/customers?q=529.982.247-25'];
+for (const path of reads) {
+  const r = await v1('GET', path, null, READ);
+  check(r.status === 200 && !LEAK.test(JSON.stringify(r.data)), `API: ${path.split('?')[0].replace(/[0-9a-f-]{36}/g, ':id')} sem campos internos nem documento completo`);
+}
+check(!LEAK.test(JSON.stringify(cu.data)) && !LEAK.test(JSON.stringify(up.data)), 'API: respostas de escrita sem documento completo');
+check(!ok().some((r) => LEAK.test(r.body)), 'webhooks: payloads sem campos internos nem documento completo');
+const noKeyPanel = await http('GET', '/api/customers', null, undefined);
+check(noKeyPanel.status === 401, 'rotas do painel não aceitam chamada sem login');
+const keyOnPanel = await http('GET', '/api/users', null, FULL);
+check(keyOnPanel.status === 401, 'chave de API não abre rotas do painel (usuários)');
+const keyOnAudit = await http('GET', '/api/audit-logs', null, FULL);
+check(keyOnAudit.status === 401, 'chave de API não abre a auditoria');
 
 const closed = await v1('POST', `/conversations/${convId}/close`, null, FULL);
 check(closed.status === 200 && closed.data.status === 'closed', 'API: finaliza atendimento');
