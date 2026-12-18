@@ -58,6 +58,34 @@ export class WhatsAppClient {
     return data;
   }
 
+  /**
+   * Chamadas (Calling API): pre_accept / accept / reject / terminate. `answerSdp` é a resposta SDP do navegador do atendente.
+   * Docs: https://developers.facebook.com/docs/whatsapp/cloud-api/calling
+   */
+  async callAction(channelId: string, callId: string, action: 'pre_accept' | 'accept' | 'reject' | 'terminate', answerSdp?: string) {
+    const { phoneNumberId, token } = await this.creds(channelId);
+    return this.graph<{ success?: boolean }>(token, `${encodeURIComponent(phoneNumberId)}/calls`, {
+      method: 'POST',
+      body: JSON.stringify({
+        messaging_product: 'whatsapp', call_id: callId, action,
+        ...(answerSdp ? { session: { sdp_type: 'answer', sdp: answerSdp } } : {}),
+      }),
+    });
+  }
+
+  /** Liga ou desliga o recebimento de chamadas no número (configuração `calling` do número na Meta). */
+  async setCalling(channelId: string, enabled: boolean) {
+    const { phoneNumberId, token } = await this.creds(channelId);
+    return this.graph<{ success?: boolean }>(token, `${encodeURIComponent(phoneNumberId)}/settings`, {
+      method: 'POST', body: JSON.stringify({ calling: { status: enabled ? 'ENABLED' : 'DISABLED' } }),
+    });
+  }
+
+  async getCalling(channelId: string) {
+    const { phoneNumberId, token } = await this.creds(channelId);
+    return this.graph<{ calling?: { status?: string } }>(token, `${encodeURIComponent(phoneNumberId)}/settings`);
+  }
+
   /** Envia qualquer tipo de mensagem e devolve o ID no WhatsApp (wamid). */
   async send(channelId: string, to: string, message: Record<string, unknown>): Promise<string> {
     const { phoneNumberId, token } = await this.creds(channelId);

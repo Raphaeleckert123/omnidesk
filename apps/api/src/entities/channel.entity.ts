@@ -16,6 +16,10 @@ export interface ChannelSettings {
   flowId?: string | null;
   /** WhatsApp: ID da conta do WhatsApp Business (para listar templates). */
   wabaId?: string;
+  /** WhatsApp: receber ligações (Calling API). Desligado só quando false. */
+  callingEnabled?: boolean;
+  /** WhatsApp: setor que atende as ligações (padrão: o setor padrão do canal). */
+  callingDepartmentId?: string | null;
   /** WhatsApp: ID do número na Cloud API. */
   phoneNumberId?: string;
   /** Messenger: ID da página do Facebook (filtra os eventos recebidos). */

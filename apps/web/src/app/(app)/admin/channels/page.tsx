@@ -164,6 +164,7 @@ export default function ChannelsPage() {
                   {' · '}<b>Senha:</b> {c.hasPassword ? 'configurada ✓' : <span className="text-red-600">não configurada</span>}</div>
               </div>
             )}
+            {c.type === 'whatsapp' && <WhatsAppCalling channelId={c.id} />}
             {isMeta(c.type) && (
               <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
                 <div><b>URL do webhook:</b> <code>{c.webhookUrl}</code></div>
@@ -311,6 +312,34 @@ function EmailFields({ form, setForm }: { form: Form; setForm: (f: Form) => void
         </label>
       </div>
       <p className="text-xs text-slate-500">E-mails não lidos da pasta viram atendimentos (respostas automáticas e “no-reply” são ignoradas) e ficam marcados como lidos. As respostas saem desta caixa, no mesmo assunto.</p>
+    </div>
+  );
+}
+
+/** Ligações do WhatsApp (Calling API): liga/desliga o recebimento no número e mostra o estado na Meta. */
+function WhatsAppCalling({ channelId }: { channelId: string }) {
+  const [st, setSt] = useState<{ enabled: boolean; meta: string | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = useCallback(() => api.get<{ enabled: boolean; meta: string | null }>(`/whatsapp-calls/channels/${channelId}/calling`).then(setSt).catch(() => setSt(null)), [channelId]);
+  useEffect(() => { void load(); }, [load]);
+  async function toggle() {
+    if (!st) return;
+    setBusy(true); setError('');
+    try { await api.put(`/whatsapp-calls/channels/${channelId}/calling`, { enabled: !st.enabled }); await load(); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  if (!st) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+      <div>
+        <b>Ligações pelo WhatsApp:</b> {st.enabled ? 'recebendo' : 'desligado'}
+        {st.meta && <span className="text-slate-500"> · na Meta: {st.meta === 'ENABLED' ? 'ativado' : st.meta === 'DISABLED' ? 'desativado' : st.meta}</span>}
+        <div className="text-slate-500">Exige a opção Calling no número (WhatsApp Manager) e o campo <code>calls</code> assinado no webhook.</div>
+        {error && <div className="text-red-600">{error}</div>}
+      </div>
+      <Button variant="secondary" onClick={toggle} disabled={busy}>{st.enabled ? 'Desligar' : 'Ligar'}</Button>
     </div>
   );
 }

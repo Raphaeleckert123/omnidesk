@@ -327,6 +327,21 @@ Para tirar do ar: `tailscale funnel reset`. O token temporário da Meta vence em
 Observações: a Meta só permite mensagens livres até 24 h após a última mensagem do cliente; depois disso o painel
 oferece apenas templates.
 
+### Ligações pelo WhatsApp (Calling API)
+
+O OmniDesk recebe ligações feitas pelo WhatsApp do cliente para o número da empresa (Calling API da Meta, ligação **recebida**; ela é gratuita
+para a empresa segundo a Meta). A voz vai por WebRTC direto entre o navegador do atendente e a Meta; a API só faz a sinalização.
+
+1. No **WhatsApp Manager → número → Calling**, ative as chamadas no número (precisa estar na Cloud API). Confira na Meta se o seu número e país são elegíveis.
+2. No app da Meta, assine o campo **`calls`** do webhook do WhatsApp (o mesmo URL e a mesma assinatura das mensagens).
+3. Em **Admin → Canais**, no canal do WhatsApp, use **Ligar** em "Ligações pelo WhatsApp". Isso também ativa as chamadas no número pela API.
+4. Quando o cliente liga, o atendimento entra na fila do setor (o padrão do canal ou `callingDepartmentId`) e toca para quem pode atender;
+   quem clicar em **Atender** primeiro fica com a ligação e com o atendimento. Ninguém atendendo em ~28 s, a ligação é recusada e fica registrada como perdida.
+5. Para funcionar fora da rede local, o navegador precisa de um servidor TURN (`VOIP_ICE_SERVERS`, o mesmo do telefone).
+
+Limites atuais: não grava a ligação, não há ligação de saída (só recebida) e a espera não passa pela fila de voz do PABX. A integração é testada com uma Meta
+simulada e com o WebRTC do Chromium (`tests/whatsapp-chamadas.test.mjs`); **valide com o seu número antes de ir para produção**, pois não foi testada contra a Meta real.
+
 ## Configurando os outros canais
 
 Em **Canais → + Novo canal**:

@@ -163,6 +163,16 @@ export function startMock(port = 4010) {
     if (req.method === 'GET' && url.searchParams.get('fields')?.includes('name') && /^\/v[\d.]+\/(psid|igsid)-/.test(url.pathname)) {
       return json(res, 200, url.pathname.includes('igsid') ? { name: 'Bia Insta', username: 'bia.insta' } : { first_name: 'Marcos', last_name: 'Messenger' });
     }
+    // Calling API: pre_accept / accept / reject / terminate e configuração de chamadas do número.
+    if (req.method === 'POST' && /^\/v[\d.]+\/[^/]+\/calls$/.test(url.pathname)) {
+      const b = JSON.parse(body.toString('utf8') || '{}');
+      if (String(b.call_id).includes('falha-meta')) return json(res, 400, { error: { message: '(#138000) Call is no longer active' } });
+      return json(res, 200, { messaging_product: 'whatsapp', success: true });
+    }
+    if (/^\/v[\d.]+\/[^/]+\/settings$/.test(url.pathname)) {
+      if (req.method === 'POST') return json(res, 200, { success: true });
+      return json(res, 200, { calling: { status: 'ENABLED' } });
+    }
     if (req.method === 'POST' && (m = url.pathname.match(/^\/v[\d.]+\/([^/]+)\/messages$/))) {
       // Número de teste que não tem WhatsApp: a Meta recusa o envio.
       if (body.includes('"to":"5511900000000"')) return json(res, 400, { error: { message: 'Recipient phone number not in allowed list' } });
