@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import type { Repository } from 'typeorm';
+import { In, type Repository } from 'typeorm';
 import { decrypt } from '../common/crypto.js';
+import { whatsappVariants } from '../common/phone.js';
 import { sel } from '../common/types.js';
 import { Channel, Contact } from '../entities/index.js';
 import type { ChannelType } from '../entities/channel.entity.js';
@@ -17,6 +18,13 @@ export async function channelWithSecrets<T>(repo: Repository<Channel>, where: Pa
   const channel = await repo.findOne({ where, select: sel<Channel>('id', 'tenantId', 'type', 'name', 'active', 'publicKey', 'settings', 'secrets') });
   if (!channel) return null;
   return { channel, secrets: (channel.secrets ? JSON.parse(decrypt(channel.secrets)) : {}) as T };
+}
+
+/** Contato do WhatsApp pelo número com DDI, com ou sem o nono dígito (o número exato tem preferência). */
+export async function findWhatsAppContact(repo: Repository<Contact>, tenantId: string, phone: string): Promise<Contact | null> {
+  const ids = whatsappVariants(phone);
+  const found = await repo.findBy({ tenantId, channelType: 'whatsapp', externalId: In(ids) });
+  return found.sort((a, b) => ids.indexOf(a.externalId) - ids.indexOf(b.externalId))[0] ?? null;
 }
 
 /** Acha ou cria o contato de um canal (pelo ID dele no canal). */

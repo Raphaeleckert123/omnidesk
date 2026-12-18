@@ -178,6 +178,7 @@ const phone = '5511988887777';
 const img = signed({ entry: [{ changes: [{ value: { metadata: { phone_number_id: '999' }, contacts: [{ wa_id: phone, profile: { name: 'Cliente Foto' } }],
   messages: [{ id: 'wamid.IMG1', from: phone, type: 'image', image: { id: 'MEDIA123', mime_type: 'image/png', caption: 'Segue o comprovante' } }] } }] }] });
 check((await http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, null, img)).status === 200, 'whatsapp: webhook com imagem aceito');
+await sleep(400); // o webhook confirma antes de processar
 await sleep(400);
 const waConv = (await http('GET', '/api/conversations?view=all&search=Cliente%20Foto', null, T)).data[0];
 let msgs = (await http('GET', `/api/conversations/${waConv.id}/messages`, null, T)).data;
@@ -187,6 +188,7 @@ check(imgMsg?.media && imgMsg.body === 'Segue o comprovante', 'whatsapp: imagem 
 const img2 = signed({ entry: [{ changes: [{ value: { metadata: { phone_number_id: '999' }, contacts: [{ wa_id: phone, profile: { name: 'Cliente Foto' } }],
   messages: [{ id: 'wamid.IMG2', from: phone, type: 'image', image: { id: 'MEDIA123', mime_type: 'image/png' } }] } }] }] });
 await http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, null, img2);
+await sleep(400);
 await sleep(400);
 const waConv2 = (await http('GET', `/api/conversations/${waConv.id}`, null, T)).data;
 check(waConv2.lastMessagePreview?.startsWith('📷 Imagem'), 'whatsapp: prévia mostra o tipo de mídia');
@@ -248,6 +250,16 @@ check(outMsgs.some((m) => m.type === 'template' && m.body === 'Olá Carla, aqui 
 const dup = await http('POST', '/api/conversations/outbound', { channelId: wa.id, phone: '5511977776666', template: tpl }, T);
 check(dup.status === 409 && dup.data.conversationId === out.data.id, 'ativo: não duplica conversa em andamento');
 
+// Telefone brasileiro: 55 automático e nono dígito
+const semDdi = await http('POST', '/api/conversations/outbound', { channelId: wa.id, phone: '(51) 98888-7777', name: 'Davi', template: tpl }, T);
+check(semDdi.status === 201 && calls.some((c) => c.path.endsWith('/999/messages') && JSON.parse(c.body).to === '5551988887777'), 'ativo: número sem DDI ganha o 55');
+await http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, null, signed({ entry: [{ changes: [{ value: { metadata: { phone_number_id: '999' }, contacts: [{ wa_id: '555188887777', profile: { name: 'Davi' } }],
+  messages: [{ id: 'wamid.SEM9', from: '555188887777', type: 'text', text: { body: 'Recebi' } }] } }] }] }));
+await sleep(700);
+check((await http('GET', `/api/conversations/${semDdi.data.id}/messages`, null, T)).data.some((m) => m.body === 'Recebi'), 'nono dígito: resposta sem o 9 cai na mesma conversa');
+const eua = await http('POST', '/api/conversations/outbound', { channelId: wa.id, phone: '+1 555 123 4567', template: tpl }, T);
+check(eua.status === 201 && calls.some((c) => c.path.endsWith('/999/messages') && JSON.parse(c.body).to === '15551234567'), 'ativo: com "+", o DDI de outro país é respeitado');
+
 // Janela de 24h
 const free = await http('POST', `/api/conversations/${out.data.id}/messages`, { body: 'Oi Carla' }, T);
 check(free.status === 400 && free.data.message.includes('24h'), 'janela 24h: texto livre bloqueado antes do cliente responder');
@@ -255,6 +267,7 @@ check((await http('POST', `/api/conversations/${out.data.id}/messages`, { body: 
 const reply = signed({ entry: [{ changes: [{ value: { metadata: { phone_number_id: '999' }, contacts: [{ wa_id: '5511977776666', profile: { name: 'Carla' } }],
   messages: [{ id: 'wamid.R1', from: '5511977776666', type: 'text', text: { body: 'Pode sim!' } }] } }] }] });
 await http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, null, reply);
+await sleep(400);
 await sleep(300);
 const after = (await http('GET', `/api/conversations/${out.data.id}/messages`, null, T)).data;
 check(after.some((m) => m.senderType === 'contact' && m.body === 'Pode sim!'), 'janela 24h: resposta do cliente cai na mesma conversa');
@@ -263,6 +276,7 @@ check((await http('POST', `/api/conversations/${out.data.id}/messages`, { body: 
 // Status de entrega
 const status = signed({ entry: [{ changes: [{ value: { metadata: { phone_number_id: '999' }, statuses: [{ id: outMsgs.find((m) => m.type === 'template').externalId, status: 'read' }] } }] }] });
 await http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, null, status);
+await sleep(400);
 const read = (await http('GET', `/api/conversations/${out.data.id}/messages`, null, T)).data.find((m) => m.type === 'template');
 check(read.deliveryStatus === 'read', 'status: template marcado como lido');
 

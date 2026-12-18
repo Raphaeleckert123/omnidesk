@@ -113,6 +113,7 @@ const sig = 'sha256=' + createHmac('sha256', 'segredo-app').update(payload).dige
 const okHook = await http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, { raw: payload, headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig } });
 check(okHook.status === 200, 'webhook com assinatura válida aceito');
 await http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, { raw: payload, headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig } });
+await new Promise((r) => setTimeout(r, 600)); // o webhook confirma antes de processar
 const waConvs = (await http('GET', '/api/conversations?view=all&search=Jo%C3%A3o', undefined, { token: admin.accessToken })).data;
 check(waConvs.length === 1 && waConvs[0].channel.type === 'whatsapp', 'mensagem do WhatsApp virou conversa (e duplicada foi ignorada)');
 const waMsgs = (await http('GET', `/api/conversations/${waConvs[0].id}/messages`, undefined, { token: admin.accessToken })).data;

@@ -5,6 +5,8 @@ import { AuditService } from '../audit/audit.service.js';
 import { isSupervisor, type AuthUser } from '../common/types.js';
 import { AiService } from '../ai/ai.service.js';
 import { isOpen } from '../common/business-hours.js';
+import { digitsOnly, normalizePhone } from '../common/phone.js';
+import { findWhatsAppContact } from '../channels/channel-common.js';
 import { Channel, Contact, Conversation, ConversationEvent, Department, Message, Tenant, User } from '../entities/index.js';
 import type { ConversationEventType } from '../entities/conversation-event.entity.js';
 import { TranscriptionService } from '../ai/transcription.service.js';
@@ -396,7 +398,8 @@ export class ConversationsService {
   async startOutbound(user: AuthUser, dto: { channelId: string; phone: string; name?: string; departmentId?: string; template: { name: string; language: string; variables: string[] } }) {
     const channel = await this.channels.findOneBy({ id: dto.channelId, tenantId: user.tenantId, active: true });
     if (!channel || channel.type !== 'whatsapp') throw new NotFoundException('Canal WhatsApp não encontrado');
-    const phone = dto.phone.replace(/\D/g, '');
+    // Com "+", o DDI já veio escrito; sem ele, DDD + número ganha o 55.
+    const phone = dto.phone.trim().startsWith('+') ? digitsOnly(dto.phone) : normalizePhone(dto.phone) ?? '';
     if (phone.length < 10 || phone.length > 15) throw new BadRequestException('Telefone inválido. Use DDI + DDD + número, ex.: 5511999998888');
 
     let departmentId = dto.departmentId ?? null;
@@ -409,7 +412,7 @@ export class ConversationsService {
     const { body, meta } = await this.prepareTemplate(channel.id, dto.template);
 
     const conv = await this.ds.transaction(async (em) => {
-      let contact = await em.findOneBy(Contact, { tenantId: user.tenantId, channelType: 'whatsapp', externalId: phone });
+      let contact = await findWhatsAppContact(em.getRepository(Contact), user.tenantId, phone);
       if (!contact) {
         contact = await em.save(Contact, em.create(Contact, {
           tenantId: user.tenantId, channelType: 'whatsapp', externalId: phone, phone, name: dto.name?.trim().slice(0, 120) || phone,

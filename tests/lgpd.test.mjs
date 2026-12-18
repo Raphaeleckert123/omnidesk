@@ -53,7 +53,7 @@ const signed = (obj) => {
 };
 let wn = 0;
 const hook = (from, name, message) => http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, null, signed({ entry: [{ changes: [{ value: {
-  metadata: { phone_number_id: '998' }, contacts: [{ wa_id: from, profile: { name } }], messages: [{ id: `wamid.lgpd.${++wn}`, from, ...message }] } }] }] }));
+  metadata: { phone_number_id: '998' }, contacts: [{ wa_id: from, profile: { name } }], messages: [{ id: `wamid.lgpd.${++wn}`, from, ...message }] } }] }] })).then(async (r) => { await sleep(400); return r; }); // confirma antes de processar
 const text = (from, name, body) => hook(from, name, { type: 'text', text: { body } });
 const voiceNote = (from, name, words) => hook(from, name, { type: 'audio', audio: { id: `audio-${words.replace(/ /g, '-')}`, mime_type: 'audio/ogg; codecs=opus' } });
 const convOf = async (phone) => (await db.query(`SELECT c.* FROM conversations c JOIN contacts ct ON ct.id = c."contactId" WHERE ct."externalId" = $1 ORDER BY c."createdAt" DESC`, [phone])).rows[0];

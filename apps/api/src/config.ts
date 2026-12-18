@@ -53,6 +53,8 @@ export const config = {
   publicApiUrl: process.env.PUBLIC_API_URL ?? 'http://localhost:3001',
   /** Chave do canal de webchat aberto pelo endereço curto /chat. Vazio = desligado. */
   chatPageChannel: process.env.CHAT_PAGE_CHANNEL?.trim() || null,
+  /** Nome e contato mostrados na política de privacidade pública. Sem os dois, a página fica desligada. */
+  privacyPage: { name: process.env.PRIVACY_NAME?.trim() ?? '', contact: process.env.PRIVACY_CONTACT?.trim() ?? '' },
   databaseUrl: required('DATABASE_URL'),
   redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
   dbSync: process.env.DB_SYNC === 'true',

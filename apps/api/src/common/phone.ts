@@ -17,6 +17,16 @@ export function normalizePhone(v: string | null | undefined): string | null {
 }
 
 /**
+ * O mesmo celular brasileiro com e sem o nono dígito, começando pelo informado. O WhatsApp identifica números antigos
+ * sem o 9, então quem recebe de "55 11 9888-7777" pode ter enviado para "55 11 99888-7777". Espera o número com DDI.
+ */
+export function whatsappVariants(d: string): string[] {
+  if (/^55\d{2}9\d{8}$/.test(d)) return [d, d.slice(0, 4) + d.slice(5)];
+  if (/^55\d{2}[6-9]\d{7}$/.test(d)) return [d, `${d.slice(0, 4)}9${d.slice(4)}`];
+  return [d];
+}
+
+/**
  * Chave de comparação: no Brasil, DDD + últimos 8 dígitos (o WhatsApp às vezes entrega o celular sem o 9).
  * Outros países: o número inteiro.
  */

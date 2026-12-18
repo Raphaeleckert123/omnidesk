@@ -1,10 +1,11 @@
-import { Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Param, Post, Query, Req } from '@nestjs/common';
+import { type BeforeApplicationShutdown, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Param, Post, Query, Req } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Repository } from 'typeorm';
+import { findWhatsAppContact } from '../channels/channel-common.js';
 import { Public } from '../common/decorators.js';
 import { CampaignsService } from '../campaigns/campaigns.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
@@ -23,8 +24,10 @@ function safeEqual(a: string, b: string) {
 @Public()
 @SkipThrottle()
 @Controller('webhooks/whatsapp')
-export class WhatsAppController {
+export class WhatsAppController implements BeforeApplicationShutdown {
   private readonly logger = new Logger(WhatsAppController.name);
+  /** Eventos já confirmados à Meta e ainda em processamento, em fila por cliente (mantém a ordem das mensagens). */
+  private readonly pending = new Map<string, Promise<void>>();
 
   constructor(
     private readonly client: WhatsAppClient,
@@ -57,6 +60,7 @@ export class WhatsAppController {
     const expected = 'sha256=' + createHmac('sha256', secrets.appSecret).update(req.rawBody).digest('hex');
     if (!safeEqual(signature, expected)) throw new ForbiddenException();
 
+    // Responde 200 já e processa depois: baixar mídia demora, e a Meta reenvia o que não é confirmado logo.
     const body = req.body as WebhookBody;
     for (const entry of body.entry ?? []) {
       for (const change of entry.changes ?? []) {
@@ -65,16 +69,26 @@ export class WhatsAppController {
         if (channel.settings?.phoneNumberId && value.metadata?.phone_number_id !== channel.settings.phoneNumberId) continue;
 
         for (const m of value.messages ?? []) {
-          try {
-            await this.handleMessage(channel, m, value.contacts ?? []);
-          } catch (err) {
-            this.logger.error(`Erro ao processar mensagem WhatsApp ${m.id}: ${(err as Error).message}`);
-          }
+          // Sem telefone nem texto no log (dados pessoais): o conteúdo fica só no banco, cifrado.
+          this.logger.log(`Mensagem recebida no canal "${channel.name}": ${m.type} ${m.id}`);
+          this.enqueue(`${channel.id}:${m.from}`, `mensagem WhatsApp ${m.id}`, () => this.handleMessage(channel, m, value.contacts ?? []));
         }
-        for (const s of value.statuses ?? []) await this.handleStatus(channel, s);
+        for (const s of value.statuses ?? []) this.enqueue(`${channel.id}:status:${s.id}`, `status WhatsApp ${s.id}`, () => this.handleStatus(channel, s));
       }
     }
     return 'ok';
+  }
+
+  private enqueue(key: string, label: string, job: () => Promise<void>) {
+    const run = (this.pending.get(key) ?? Promise.resolve()).then(job)
+      .catch((err: Error) => this.logger.error(`Erro ao processar ${label}: ${err.message}`))
+      .finally(() => { if (this.pending.get(key) === run) this.pending.delete(key); });
+    this.pending.set(key, run);
+  }
+
+  /** Reinício ou atualização: termina o que já foi confirmado à Meta, que não vai reenviar. */
+  async beforeApplicationShutdown() {
+    await Promise.all(this.pending.values());
   }
 
   private async handleMessage(channel: Channel, m: WaMessage, waContacts: WaContact[]) {
@@ -82,7 +96,7 @@ export class WhatsAppController {
     if (await this.messages.existsBy({ tenantId: channel.tenantId, externalId: m.id })) return;
 
     const profileName = waContacts.find((c) => c.wa_id === m.from)?.profile?.name ?? m.from;
-    let contact = await this.contacts.findOneBy({ tenantId: channel.tenantId, channelType: 'whatsapp', externalId: m.from });
+    let contact = await findWhatsAppContact(this.contacts, channel.tenantId, m.from);
     if (!contact) {
       contact = await this.contacts.save(this.contacts.create({
         tenantId: channel.tenantId, channelType: 'whatsapp', externalId: m.from, name: profileName.slice(0, 120), phone: m.from,
@@ -116,6 +130,10 @@ export class WhatsAppController {
     const map: Record<string, DeliveryStatus> = { sent: 'sent', delivered: 'delivered', read: 'read', failed: 'failed' };
     const status = map[s.status];
     if (!status) return;
+    // O motivo da Meta (ex.: conta sem forma de pagamento) só vem aqui: o envio em si foi aceito.
+    const reason = s.errors?.map((e) => `(#${e.code}) ${e.title ?? e.message ?? ''}`).join('; ');
+    if (status === 'failed') this.logger.warn(`A Meta não entregou a mensagem ${s.id}: ${reason || 'sem motivo informado'}`);
+    else this.logger.log(`Entrega ${s.id}: ${status}`);
     const msg = await this.messages.findOneBy({ tenantId: channel.tenantId, externalId: s.id });
     if (!msg) {
       // Não é mensagem de um atendimento: pode ser um envio de campanha.

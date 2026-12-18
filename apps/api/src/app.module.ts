@@ -64,6 +64,7 @@ import { CustomersService } from './customers/customers.service.js';
 import { CampaignsController } from './campaigns/campaigns.controller.js';
 import { CampaignsService } from './campaigns/campaigns.service.js';
 import { PrivacyController } from './privacy/privacy.controller.js';
+import { PrivacyPageController } from './privacy/privacy-page.controller.js';
 import { IntegrationsController } from './integrations/integrations.controller.js';
 import { PublicApiController } from './integrations/public-api.controller.js';
 import { ApiKeysService } from './integrations/api-keys.service.js';
@@ -81,7 +82,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, SuppliersController, ReportsController, DashboardController, AuditController, WebchatController, WhatsAppController, TelegramController, MetaMessagingController,
     FlowsController, SettingsController, MediaController, AiController, AiToolsController, VoiceController, IntercomController, BackupsController,
-    CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController, IntegrationsController, PublicApiController,
+    CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController, PrivacyPageController, IntegrationsController, PublicApiController,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ClientThrottlerGuard },

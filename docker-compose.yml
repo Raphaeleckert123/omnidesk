@@ -48,6 +48,9 @@ services:
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:3001}
       # Canal aberto pelo endereço curto http://IP-DO-COMPUTADOR:3001/chat (opcional).
       CHAT_PAGE_CHANNEL: ${CHAT_PAGE_CHANNEL:-}
+      # Política de privacidade pública em /api/public/privacidade. Vazio = página desligada.
+      PRIVACY_NAME: ${PRIVACY_NAME:-}
+      PRIVACY_CONTACT: ${PRIVACY_CONTACT:-}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?defina JWT_ACCESS_SECRET no .env}
       WEBCHAT_JWT_SECRET: ${WEBCHAT_JWT_SECRET:?defina WEBCHAT_JWT_SECRET no .env}
       DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?defina DATA_ENCRYPTION_KEY no .env}

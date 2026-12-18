@@ -111,7 +111,7 @@ const inbound = async (from, name, text) => {
   await sleep(300);
 };
 const statusHook = (id, status, errors) => http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, null, signed({ entry: [{ changes: [{ value: {
-  metadata: { phone_number_id: '999' }, statuses: [{ id, status, ...(errors ? { errors } : {}) }] } }] }] }));
+  metadata: { phone_number_id: '999' }, statuses: [{ id, status, ...(errors ? { errors } : {}) }] } }] }] })).then(async (r) => { await sleep(400); return r; }); // confirma antes de processar
 const convOf = async (phone) => (await http('GET', '/api/conversations?view=all', null, T)).data.find((c) => c.channel.id === wa.id && c.contact.phone === phone && c.status !== 'closed');
 const msgs = async (id) => (await http('GET', `/api/conversations/${id}/messages`, null, T)).data;
 

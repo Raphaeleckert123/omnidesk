@@ -875,7 +875,7 @@ function OutboundModal({ channels, onClose, onOpen }: { channels: { id: string; 
         </Field>
       )}
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Telefone (com DDI e DDD)"><Input placeholder="5511999998888" value={phone} onChange={(e) => setPhone(e.target.value)} /></Field>
+        <Field label="Telefone com DDD" hint="Outro país: comece com + e o código do país."><Input placeholder="5511999998888" value={phone} onChange={(e) => setPhone(e.target.value)} /></Field>
         <Field label="Nome (opcional)"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
       </div>
       <Field label="Setor">

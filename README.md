@@ -287,6 +287,43 @@ requisições da API (esperam quando recebem 429).
    Os templates são criados e aprovados no Gerenciador do WhatsApp da Meta; o OmniDesk lista os aprovados.
 5. Opcional: escolha um **fluxo publicado** no canal (senão é usado o menu simples de setores).
 
+### Testar no próprio computador, sem domínio (Tailscale Funnel)
+
+O Funnel dá um endereço HTTPS público ao webhook. Publique **só o caminho do webhook**: `tailscale funnel 3001`
+colocaria a API inteira na internet.
+
+1. Instale o [Tailscale](https://tailscale.com/download), entre na sua conta e rode (na primeira vez ele mostra um link
+   para você autorizar o Funnel):
+
+   ```
+   tailscale funnel --bg --set-path=/api/webhooks/whatsapp http://127.0.0.1:3001/api/webhooks/whatsapp
+   tailscale funnel status
+   ```
+
+2. Cadastre o canal em **Canais → + WhatsApp** (passo 2 acima).
+3. Na Meta, em **WhatsApp → Configuração → Webhook**, preencha:
+   - *URL de callback*: `https://SEU-COMPUTADOR.SUA-REDE.ts.net/api/webhooks/whatsapp/CHAVE`. A CHAVE é o final da URL
+     mostrada no canal; troque só o começo (`http://localhost:3001`) pelo endereço do Funnel.
+   - *Token de verificação*: o mostrado no canal.
+   - Clique em **Verificar e salvar** e assine o campo **`messages`**.
+4. Cadastre o seu celular como destinatário de teste na Meta e envie o template `hello_world`:
+
+   ```
+   docker compose exec api node dist/whatsapp-test.js 5511999998888
+   ```
+
+5. Responda pelo celular: a conversa aparece em **Atendimentos**, e a janela de 24 h para texto livre se abre.
+
+Se a Meta pedir uma *URL da Política de Privacidade* para publicar o app, use a da sua empresa. Sem uma, preencha
+`PRIVACY_NAME` e `PRIVACY_CONTACT` no `.env`, recrie a API e publique também a página (`https://.../privacidade`):
+
+```
+docker compose up -d api
+tailscale funnel --bg --set-path=/privacidade http://127.0.0.1:3001/api/public/privacidade
+```
+
+Para tirar do ar: `tailscale funnel reset`. O token temporário da Meta vence em cerca de 24 h; depois, atualize-o no canal.
+
 Observações: a Meta só permite mensagens livres até 24 h após a última mensagem do cliente; depois disso o painel
 oferece apenas templates.
 

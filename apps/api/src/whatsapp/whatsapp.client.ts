@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { decrypt } from '../common/crypto.js';
+import { whatsappVariants } from '../common/phone.js';
 import { sel } from '../common/types.js';
 import { Channel } from '../entities/index.js';
 
@@ -60,9 +61,15 @@ export class WhatsAppClient {
   /** Envia qualquer tipo de mensagem e devolve o ID no WhatsApp (wamid). */
   async send(channelId: string, to: string, message: Record<string, unknown>): Promise<string> {
     const { phoneNumberId, token } = await this.creds(channelId);
-    const data = await this.graph<{ messages?: { id: string }[] }>(token, `${encodeURIComponent(phoneNumberId)}/messages`, {
+    const post = (number: string) => this.graph<{ messages?: { id: string }[] }>(token, `${encodeURIComponent(phoneNumberId)}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, ...message }),
+      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: number, ...message }),
+    });
+    // Número de teste da Meta: a lista de destinatários guarda o celular com o 9, mas as mensagens chegam sem ele.
+    const other = whatsappVariants(to)[1];
+    const data = await post(to).catch((err: Error) => {
+      if (other && err.message.includes('#131030')) return post(other);
+      throw err;
     });
     const id = data.messages?.[0]?.id;
     if (!id) throw new Error('Resposta da Meta sem ID da mensagem');
