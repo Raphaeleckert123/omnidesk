@@ -127,7 +127,7 @@ export default function InboxPage() {
   return (
     <div className="flex h-full">
       {/* Lista de conversas */}
-      <section className="flex w-80 shrink-0 flex-col border-r border-slate-200 bg-white">
+      <section className={cx('w-full shrink-0 flex-col border-r border-slate-200 bg-white md:flex md:w-80', (selectedId || selectedCall) ? 'hidden' : 'flex')}>
         <div className="space-y-3 border-b border-slate-200 p-3">
           {hasWhatsApp && (
             <Button variant="secondary" className="w-full" onClick={() => setOutboundOpen(true)}>+ Nova conversa (WhatsApp)</Button>
@@ -231,12 +231,19 @@ export default function InboxPage() {
           onOpen={(id) => { setOutboundOpen(false); setView('mine'); setSelectedId(id); scheduleReload(); }} />
       )}
 
-      {selectedCall ? (
-        <InternalCallPanel key={selectedCall.id} call={selectedCall} />
-      ) : selectedId ? (
-        <ConversationPanel key={selectedId} id={selectedId} onChanged={scheduleReload} onGone={onGone} />
+      {selectedCall || selectedId ? (
+        <div className="flex min-w-0 flex-1 flex-col">
+          <button type="button" onClick={() => setSelectedId(null)} className="shrink-0 border-b border-slate-200 bg-white px-3 py-2 text-left text-sm font-medium text-brand-700 md:hidden">← Conversas</button>
+          <div className="flex min-h-0 min-w-0 flex-1">
+            {selectedCall ? (
+              <InternalCallPanel key={selectedCall.id} call={selectedCall} />
+            ) : (
+              <ConversationPanel key={selectedId!} id={selectedId!} onChanged={scheduleReload} onGone={onGone} />
+            )}
+          </div>
+        </div>
       ) : (
-        <div className="flex flex-1 items-center justify-center text-sm text-slate-400">Selecione uma conversa</div>
+        <div className="hidden flex-1 items-center justify-center text-sm text-slate-400 md:flex">Selecione uma conversa</div>
       )}
     </div>
   );
@@ -428,7 +435,7 @@ function Bubble({ m, convId, onMedia }: { m: Message; convId: string; onMedia(me
   return (
     <div className={cx('flex', fromContact ? 'justify-start' : 'justify-end')}>
       <div className={cx(
-        'max-w-[70%] rounded-2xl px-3.5 py-2 text-sm shadow-sm',
+        'max-w-[85%] md:max-w-[70%] rounded-2xl px-3.5 py-2 text-sm shadow-sm',
         fromContact && 'rounded-bl-sm bg-white text-slate-900',
         !fromContact && !note && m.senderType === 'agent' && 'rounded-br-sm bg-brand-600 text-on-brand',
         m.senderType === 'bot' && 'rounded-br-sm bg-violet-100 text-violet-950',

@@ -374,6 +374,21 @@ Instagram e Messenger: a Meta permite responder até 24 h depois da última mens
 - IA: a busca na base é por palavras (busca textual do Postgres), sem embeddings; escreva artigos com as palavras que
   os clientes usam. A resposta do robô é gerada durante o processamento da mensagem (até ~45 s em provedores lentos).
 
+## Aplicativo Android
+
+O app é só **outra tela do mesmo servidor OmniDesk** (mesma API e mesmo tempo real): nada roda no celular além do painel. Na primeira abertura ele pede o endereço do
+servidor (`https://atendimento.suaempresa.com.br`; `http://` só em rede privada) e guarda. Se o servidor só existe na rede interna, conecte a VPN antes. Na tela de
+login há **Trocar servidor**.
+
+- **Painel no celular:** o menu vira uma gaveta (☰) e a caixa de entrada mostra a lista e a conversa em telas separadas. Isso vale também no navegador do celular.
+- **Instalar sem APK (PWA):** no Chrome do celular, menu ⋮ → *Instalar app*.
+- **APK:** o workflow `.github/workflows/android.yml` compila (Actions → *Android APK* → *Run workflow* → artefato `omnidesk-debug-apk`). Para compilar na sua máquina
+  (precisa de JDK 21 e Android SDK): `cd apps/mobile && npm ci && npm run apk`; o arquivo sai em `android/app/build/outputs/apk/debug/`.
+  Instale no celular permitindo "fontes desconhecidas". É um APK de teste (debug); para publicar na Play Store é preciso assinar com a sua chave (não versionada).
+- **Ligações (WhatsApp e ramal):** usam o microfone; o app pede a permissão na primeira ligação. Exigem `https` no servidor.
+- **Limite atual:** não há notificação com o app fechado (isso exige push do Firebase, ver `docs/ROADMAP.md`). Com o app aberto, os avisos sonoros e as
+  ligações funcionam como no painel.
+
 ## Endpoints principais
 
 | Método | Rota | Uso |

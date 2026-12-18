@@ -10,6 +10,9 @@ import { useAuth } from '@/lib/auth';
 export default function LoginPage() {
   const { user, loading, login, verifyMfa } = useAuth();
   const router = useRouter();
+  // No aplicativo Android (user-agent "OmniDeskApp") dá para voltar à tela de escolha do servidor.
+  const [inApp, setInApp] = useState(false);
+  useEffect(() => { setInApp(navigator.userAgent.includes('OmniDeskApp')); }, []);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -71,6 +74,9 @@ export default function LoginPage() {
           <Button type="submit" className="shine w-full" disabled={busy}>{busy ? 'Entrando...' : mfaToken ? 'Verificar' : 'Entrar'}</Button>
           {mfaToken && <Button type="button" variant="ghost" className="w-full" onClick={() => { setMfaToken(null); setCode(''); }}>Voltar</Button>}
         </form>
+        {inApp && !mfaToken && (
+          <p className="mt-4 text-center text-sm text-slate-500"><a href="https://localhost/index.html#trocar" className="font-medium text-brand-600 hover:underline">Trocar servidor</a></p>
+        )}
         {allowSignup && !mfaToken && (
           <p className="mt-4 animate-fade-up text-center text-sm text-slate-500" style={{ animationDelay: '180ms' }}>
             Nova empresa? <Link href="/signup" className="font-medium text-brand-600 hover:underline">Criar conta</Link>

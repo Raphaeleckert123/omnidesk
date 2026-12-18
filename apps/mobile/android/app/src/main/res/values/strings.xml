@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">OmniDesk</string>
+    <string name="title_activity_main">OmniDesk</string>
+    <string name="package_name">br.omnidesk.app</string>
+    <string name="custom_url_scheme">br.omnidesk.app</string>
+</resources>
