@@ -101,6 +101,26 @@ await http('POST', '/api/public/webchat/messages', { body: 'Quero falar com um a
 conv = await until(async () => (await db.query('SELECT * FROM conversations WHERE id = $1', [conv.id])).rows.find((c) => c.status === 'queued'));
 check(conv?.departmentId === comercial.id, 'assistente do canal: passou para humano no setor padrão');
 
+// Já disse com quem quer falar: vai direto para esse setor, sem o menu perguntar de novo
+await http('PATCH', `/api/channels/${loja.id}`, { settings: { departmentMenu: true } }, T);
+const sDep = (await http('POST', `/api/public/webchat/${loja.publicKey}/session`, { name: 'Nina Setor', email: 'nina@example.com' })).data;
+await http('POST', '/api/public/webchat/messages', { body: 'Quero falar com uma pessoa do financeiro' }, sDep.token);
+const cDep = await until(async () => (await db.query(`SELECT c.*, d.name AS dep FROM conversations c JOIN contacts ct ON ct.id = c."contactId" LEFT JOIN departments d ON d.id = c."departmentId" WHERE ct.email = 'nina@example.com'`)).rows.find((c) => c.status !== 'bot'));
+check(cDep?.dep === 'Financeiro', 'assistente do canal: passou direto para o setor pedido pelo cliente');
+const hDep = (await http('GET', '/api/public/webchat/messages', null, sDep.token)).data.messages;
+check(!hDep.some((m) => m.body?.includes('Digite o número do setor')), 'assistente do canal: não repete o menu quando o setor está claro');
+const sAmb = (await http('POST', `/api/public/webchat/${loja.publicKey}/session`, { name: 'Ivo Menu', email: 'ivo@example.com' })).data;
+await http('POST', '/api/public/webchat/messages', { body: 'Quero falar com uma pessoa' }, sAmb.token);
+const cAmb = await until(async () => (await db.query(`SELECT c.* FROM conversations c JOIN contacts ct ON ct.id = c."contactId" WHERE ct.email = 'ivo@example.com'`)).rows.find((c) => c.status === 'queued'));
+check(cAmb?.departmentId === comercial.id, 'assistente do canal: setor não ficou claro, vai para o setor padrão e não para o menu');
+check(!(await http('GET', '/api/public/webchat/messages', null, sAmb.token)).data.messages.some((m) => m.body?.includes('Digite o número do setor')), 'assistente do canal: o menu de setores não aparece');
+const sRec = (await http('POST', `/api/public/webchat/${loja.publicKey}/session`, { name: 'Rita Falha', email: 'rita@example.com' })).data;
+await http('POST', '/api/public/webchat/messages', { body: 'RECUSE_TESTE preciso de ajuda' }, sRec.token);
+const cRec = await until(async () => (await db.query(`SELECT c.* FROM conversations c JOIN contacts ct ON ct.id = c."contactId" WHERE ct.email = 'rita@example.com'`)).rows.find((c) => c.status === 'queued'));
+check(cRec?.departmentId === comercial.id, 'IA falhou: o cliente vai para a fila de um atendente, não para o menu');
+check(!(await http('GET', '/api/public/webchat/messages', null, sRec.token)).data.messages.some((m) => m.body?.includes('Digite o número do setor')), 'IA falhou: nenhum menu de setores');
+await http('PATCH', `/api/channels/${loja.id}`, { settings: { departmentMenu: false } }, T);
+
 // Copiloto desligado neste canal
 await http('POST', `/api/conversations/${conv.id}/accept`, null, ANA);
 const sug = await http('POST', `/api/conversations/${conv.id}/ai/suggest`, null, ANA);

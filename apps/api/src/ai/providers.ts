@@ -102,9 +102,16 @@ async function openaiCompatible<S extends z.ZodType>(cfg: ProviderConfig, req: G
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
   if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
   // Endereços internos (modelo local) só passam se o dono do servidor liberou o host em AI_ALLOWED_PRIVATE_HOSTS.
-  const call = (body: unknown) => safeFetch(url, {
-    method: 'POST', headers, body: JSON.stringify(body), timeoutMs: req.timeoutMs, maxBytes: 2_000_000, allowEnv: 'AI_ALLOWED_PRIVATE_HOSTS',
-  });
+  // Planos grátis e horários de pico devolvem 429/503 por alguns segundos: tenta de novo antes de desistir.
+  const call = async (body: unknown) => {
+    for (let attempt = 0; ; attempt++) {
+      const r = await safeFetch(url, {
+        method: 'POST', headers, body: JSON.stringify(body), timeoutMs: req.timeoutMs, maxBytes: 2_000_000, allowEnv: 'AI_ALLOWED_PRIVATE_HOSTS',
+      });
+      if (![429, 500, 502, 503, 504].includes(r.status) || attempt >= 2) return r;
+      await new Promise((ok) => setTimeout(ok, 1000 * (attempt + 1)));
+    }
+  };
 
   const base = { model: cfg.model, max_tokens: req.maxTokens };
   let res;

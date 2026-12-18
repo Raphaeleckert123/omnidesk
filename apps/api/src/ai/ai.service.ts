@@ -5,11 +5,11 @@ import { In, Repository } from 'typeorm';
 import { z } from 'zod';
 import { decrypt } from '../common/crypto.js';
 import { MessagingService } from '../conversations/messaging.service.js';
-import { AiUsage, Channel, Conversation, ConversationReview, Media, Message, Tenant, User } from '../entities/index.js';
+import { AiUsage, Channel, Conversation, ConversationReview, Department, Media, Message, Tenant, User } from '../entities/index.js';
 import { REVIEW_CRITERIA, type ReviewCriterion } from '../entities/conversation-review.entity.js';
 import type { AiInsights } from '../entities/conversation.entity.js';
 import type { AiSettings } from '../entities/tenant.entity.js';
-import { aiSettingsOf, maskSensitive, PROVIDERS, type AiProviderId } from './ai-config.js';
+import { normalizeSearch, aiSettingsOf, maskSensitive, PROVIDERS, type AiProviderId } from './ai-config.js';
 import { KnowledgeService, type KnowledgeHit } from './knowledge.service.js';
 import { AiError, generate, type GenerateRequest, type ProviderConfig } from './providers.js';
 
@@ -20,6 +20,8 @@ export const BotReplySchema = z.object({
   reply: z.string(),
   sources: z.array(z.string()),
   reason: z.string(),
+  /** Setor escolhido ao passar para um humano (nome exato); vazio = não ficou claro. */
+  department: z.string().default(''),
 });
 export type BotReply = z.infer<typeof BotReplySchema>;
 
@@ -207,7 +209,7 @@ export class AiService {
 
   // ================= Robô (bloco "Assistente IA" do fluxo) =================
 
-  private botSystem(tenant: Tenant, ai: EffectiveAi) {
+  private botSystem(tenant: Tenant, ai: EffectiveAi, departments: string[] = []) {
     return `Você é "${ai.assistantName}", assistente virtual de atendimento da empresa "${tenant.name}". Você conversa com clientes por chat (WhatsApp ou chat do site).
 
 Como responder:
@@ -221,22 +223,25 @@ Escolha a ação:
 - "answer": você respondeu e a conversa continua com você.
 - "handoff": o cliente pediu um humano; o assunto é reclamação, cancelamento, cobrança contestada, dado pessoal sensível ou algo que exige decisão da empresa; o cliente está irritado; ou a base não tem a informação. Em "reply", avise que vai chamar um atendente.
 - "resolved": o cliente indicou que a dúvida foi resolvida e não precisa de mais nada. Em "reply", despeça-se.
-Em "sources", liste os títulos dos artigos que você usou (vazio se nenhum). Em "reason", explique a decisão em poucas palavras para a equipe.${this.companyRules(tenant, ai)}`;
+Em "sources", liste os títulos dos artigos que você usou (vazio se nenhum). Em "reason", explique a decisão em poucas palavras para a equipe. Em "department", só no "handoff", copie o nome exato do setor que cuida do assunto${departments.length ? `, um destes: ${departments.map((d) => `"${safe(d)}"`).join(', ')}` : ''}. Deixe vazio se não estiver claro qual é o setor ou se a ação for outra.${this.companyRules(tenant, ai)}`;
   }
 
   /** Responde a última mensagem do cliente. Chamado pelo motor de fluxos, dentro da transação da conversa. */
-  async botTurn(em: EntityManager, conv: Conversation, stepInstructions: string): Promise<BotReply> {
+  async botTurn(em: EntityManager, conv: Conversation, stepInstructions: string): Promise<BotReply & { departmentId: string | null }> {
     const { tenant, ai } = await this.settingsOf(conv.tenantId, conv.channelId, em);
     const t = await this.transcript(conv, ai, { internal: false, em });
+    const departments = await em.find(Department, { where: { tenantId: conv.tenantId }, order: { position: 'ASC', name: 'ASC' } });
     const hits = await this.knowledge.search(conv.tenantId, t.customerTexts.slice(-3).join(' '));
     const step = stepInstructions.trim() ? `\n\nOrientações para esta etapa do atendimento:\n${stepInstructions.trim()}` : '';
     const out = await this.run(conv.tenantId, ai, {
-      system: this.botSystem(tenant, ai),
+      system: this.botSystem(tenant, ai, departments.map((d) => d.name)),
       prompt: `${this.knowledgeBlock(hits)}\n\n<conversa>\n${t.text}\n</conversa>${step}\n\nResponda à última mensagem do cliente.`,
       schema: BotReplySchema, schemaName: 'resposta_robo', maxTokens: 4096, effort: 'low', timeoutMs: 45_000,
     });
     const titles = new Set(hits.map((h) => h.title));
-    return { ...out, reply: clip(out.reply.trim(), 3000), sources: out.sources.filter((s) => titles.has(s)).slice(0, 5) };
+    const wanted = normalizeSearch(out.department).trim();
+    const departmentId = out.action === 'handoff' && wanted ? departments.find((d) => normalizeSearch(d.name).trim() === wanted)?.id ?? null : null;
+    return { ...out, departmentId, reply: clip(out.reply.trim(), 3000), sources: out.sources.filter((s) => titles.has(s)).slice(0, 5) };
   }
 
   /** Testa o robô com uma pergunta avulsa (tela de configuração), sem gravar conversa. */
