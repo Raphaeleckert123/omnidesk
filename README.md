@@ -5,6 +5,14 @@ WhatsApp Cloud API, editor visual de fluxos (chatbot/URA), mídias e painel em t
 
 ![Painel de atendimento](docs/screenshots/painel-atendimento.png)
 
+## Documentação
+
+- [`docs/STATUS.md`](docs/STATUS.md): o que foi validado (em uso real, só em simulação ou ainda não testado) e o que está pendente
+- [`docs/IMPLANTACAO.md`](docs/IMPLANTACAO.md): implantação do zero, com checklist de ida ao ar
+- [`docs/CANAL-OFICIAL-WHATSAPP.md`](docs/CANAL-OFICIAL-WHATSAPP.md): canal oficial do WhatsApp com número fixo real e ligações
+- [`deploy/README.md`](deploy/README.md): detalhes técnicos de produção (HTTPS, backup, PABX, monitoramento)
+- [`docs/API.md`](docs/API.md) e [`docs/ROADMAP.md`](docs/ROADMAP.md)
+
 ## Fase 1 — Base do atendimento
 
 | Área | Recursos |
