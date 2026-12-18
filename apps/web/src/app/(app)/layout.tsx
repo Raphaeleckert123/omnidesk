@@ -75,8 +75,19 @@ function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsedPref, setCollapsed] = useState(false);
   useEffect(() => { setCollapsed(localStorage.getItem(MENU_KEY) === '1'); }, []);
+  // Celular: o menu vira gaveta (sempre expandida) aberta pelo botão da barra do topo.
+  const [mobile, setMobile] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const on = () => setMobile(mq.matches);
+    on(); mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  useEffect(() => { setDrawer(false); }, [pathname]);
+  const collapsed = collapsedPref && !mobile;
   function toggleMenu() {
     setCollapsed((c) => {
       try { localStorage.setItem(MENU_KEY, c ? '0' : '1'); } catch { /* sem armazenamento */ }
@@ -106,8 +117,17 @@ function Shell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="flex h-full">
-      <aside className={cx('flex shrink-0 flex-col border-r border-slate-200 bg-white transition-[width] duration-200', collapsed ? 'w-14' : 'w-56')}>
+    <div className="flex h-full flex-col md:flex-row">
+      <header className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-3 py-2 md:hidden">
+        <button type="button" onClick={() => setDrawer(true)} aria-label="Abrir menu" className="rounded-md p-1.5 text-xl leading-none text-slate-700 hover:bg-slate-100">☰</button>
+        <div className="rgb-flow flex h-6 w-6 items-center justify-center rounded-md text-xs font-bold text-on-brand">O</div>
+        <span className="text-sm font-semibold text-slate-900">OmniDesk</span>
+        <span className={cx('ml-auto h-2 w-2 rounded-full', available ? 'bg-emerald-500' : 'bg-amber-500')} title={available ? 'Disponível' : 'Em pausa'} />
+      </header>
+      {drawer && <div className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setDrawer(false)} aria-hidden />}
+      <aside className={cx('flex shrink-0 flex-col border-r border-slate-200 bg-white transition-[width,transform] duration-200',
+        'max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:w-64 max-md:shadow-xl', drawer ? 'max-md:translate-x-0' : 'max-md:-translate-x-full',
+        collapsed ? 'w-14' : 'w-56')}>
         <div className="rgb-line h-0.5" />
         <div className={cx('flex items-center gap-2 py-2.5', collapsed ? 'justify-center px-2' : 'px-4')}>
           <div className="rgb-flow flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sm font-bold text-on-brand shadow-sm">O</div>
@@ -186,7 +206,7 @@ function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </aside>
-      <main className={cx('min-w-0 flex-1', pathname.startsWith('/inbox') || /^\/admin\/flows\/[^/]+/.test(pathname) ? 'overflow-hidden' : 'overflow-y-auto p-8')}>
+      <main className={cx('min-w-0 flex-1', pathname.startsWith('/inbox') || /^\/admin\/flows\/[^/]+/.test(pathname) ? 'overflow-hidden' : 'overflow-y-auto p-4 md:p-8')}>
         {children}
       </main>
       <PhoneDock />

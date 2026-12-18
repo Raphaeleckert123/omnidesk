@@ -1,0 +1,15 @@
+{
+  "appId": "br.omnidesk.app",
+  "appName": "OmniDesk",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https",
+    "allowNavigation": [
+      "*"
+    ]
+  },
+  "appendUserAgent": "OmniDeskApp"
+}

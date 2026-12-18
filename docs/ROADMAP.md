@@ -42,6 +42,11 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [ ] Construtor visual de URA de voz com DTMF e fluxos condicionais (hoje a URA é por texto)
 - [ ] Mensagens de espera personalizadas e TTS/reconhecimento de voz
 
+## 5b. Aplicativo Android
+- [x] PWA instalável, painel responsivo no celular e app Android (Capacitor) com escolha do servidor; APK gerado pelo GitHub Actions
+- [ ] Notificação com o app fechado (push FCM: tabela de dispositivos na API + chave do Firebase fornecida por você, nunca versionada)
+- [ ] Toque de ligação em tela cheia com o app em segundo plano; APK assinado para a Play Store
+
 ## 6. Inteligência artificial
 - [ ] RAG com busca semântica (embeddings) na base de conhecimento
 - [ ] Classificação automática de intenção e de prioridade

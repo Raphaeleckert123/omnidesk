@@ -1,0 +1,42 @@
+// App Android: confere os arquivos do PWA e do projeto Capacitor (estático, sem API nem SDK Android).
+import { readFileSync, existsSync, statSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const R = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+let fails = 0;
+const check = (ok, msg) => { console.log(`${ok ? 'OK  ' : 'FALHA'} ${msg}`); if (!ok) fails++; };
+const read = (p) => readFileSync(resolve(R, p), 'utf8');
+
+// PWA
+const manifest = read('apps/web/src/app/manifest.ts');
+check(/display: 'standalone'/.test(manifest), 'PWA: manifesto em modo standalone');
+for (const f of ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) {
+  const p = resolve(R, 'apps/web/public', f);
+  const png = existsSync(p) && readFileSync(p).subarray(1, 4).toString() === 'PNG';
+  check(png && manifest.includes(`/${f}`), `PWA: ${f} existe e está no manifesto`);
+}
+check(/themeColor/.test(read('apps/web/src/app/layout.tsx')), 'PWA: viewport com themeColor');
+
+// Painel responsivo
+const shell = read('apps/web/src/app/(app)/layout.tsx');
+check(/md:hidden/.test(shell) && /Abrir menu/.test(shell), 'Painel: menu vira gaveta no celular');
+check(/md:hidden/.test(read('apps/web/src/app/(app)/inbox/page.tsx')), 'Painel: lista e conversa em telas separadas no celular');
+
+// Capacitor
+const cfg = JSON.parse(read('apps/mobile/capacitor.config.json'));
+check(cfg.appId === 'br.omnidesk.app' && cfg.webDir === 'www', 'Capacitor: appId e webDir');
+check(cfg.server?.androidScheme === 'https', 'Capacitor: esquema https (contexto seguro para o microfone)');
+check(cfg.appendUserAgent === 'OmniDeskApp', 'Capacitor: user-agent identifica o app');
+check(read('apps/web/src/app/login/page.tsx').includes('OmniDeskApp'), 'Login: "Trocar servidor" só no app');
+const m = read('apps/mobile/android/app/src/main/AndroidManifest.xml');
+check(/RECORD_AUDIO/.test(m) && /INTERNET/.test(m), 'Android: permissões de internet e microfone');
+check(/allowBackup="false"/.test(m), 'Android: backup do sistema desligado (sessão não vai para a nuvem do Google)');
+const www = read('apps/mobile/www/index.html');
+check(/https:\/\/' \+ v/.test(www) && /isPrivate/.test(www), 'Tela de conexão: https por padrão, http só em rede privada');
+
+// Nada sensível versionado
+const ig = read('.gitignore') + read('apps/mobile/android/.gitignore');
+check(/\.apk/.test(ig) && /local\.properties/.test(ig), 'APK e local.properties fora do git');
+check(existsSync(resolve(R, '.github/workflows/android.yml')) && /assembleDebug/.test(read('.github/workflows/android.yml')), 'Workflow que gera o APK');
+
+process.exit(fails ? 1 : 0);

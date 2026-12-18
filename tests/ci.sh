@@ -72,6 +72,8 @@ node whatsapp-chamadas.test.mjs
 # CRM: campos personalizados, duplicados, mesclagem, linha do tempo, exportação
 fresh
 node crm.test.mjs
+# App Android e PWA (estático)
+node app-android.test.mjs
 # Painel restrito à rede da empresa / VPN
 export PANEL_ALLOWED_NETWORKS="10.99.0.0/16 fd99::/16"
 fresh
