@@ -386,6 +386,7 @@ login há **Trocar servidor**.
   (precisa de JDK 21 e Android SDK): `cd apps/mobile && npm ci && npm run apk`; o arquivo sai em `android/app/build/outputs/apk/debug/`.
   Instale no celular permitindo "fontes desconhecidas". É um APK de teste (debug); para publicar na Play Store é preciso assinar com a sua chave (não versionada).
 - **Servidor por IP na rede (`http://192.168.0.10:3000`):** o painel carrega e o tempo real usa o mesmo IP na porta 3001. Para o tempo real ser aceito, inclua o endereço em `CORS_ORIGINS` no `.env` (ex.: `CORS_ORIGINS=http://localhost:3000,http://192.168.0.10:3000`) e reinicie. Liberar a porta 3000 e 3001 no firewall do computador.
+- **Teste local da telefonia sem https:** na tela de conexão, com IP da rede interna, marque **Modo teste local (túnel)**. O app encaminha `127.0.0.1` (que o Android trata como origem segura) para o servidor nas portas do painel, 3001 e 8088, e o microfone funciona. Inclua `http://127.0.0.1:3000` em `CORS_ORIGINS`; o WebSocket dos ramais (8088) precisa estar acessível pela rede (por padrão o Docker o prende ao próprio servidor). É só para teste; em produção use https.
 - **Ligações (WhatsApp e ramal):** usam o microfone; o app pede a permissão na primeira ligação. Exigem `https` no servidor.
 - **Limite atual:** não há notificação com o app fechado (isso exige push do Firebase, ver `docs/ROADMAP.md`). Com o app aberto, os avisos sonoros e as
   ligações funcionam como no painel.

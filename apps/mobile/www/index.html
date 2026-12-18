@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#2563eb">
 <title>OmniDesk</title>
 <style>
-  *{box-sizing:border-box}
+  *{box-sizing:border-box} [hidden]{display:none!important}
   body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,Roboto,sans-serif;background:linear-gradient(160deg,#1e3a8a,#2563eb 55%,#7c3aed);color:#0f172a}
   main{width:100%;max-width:380px;background:#fff;border-radius:16px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.3)}
   .logo{width:48px;height:48px;border-radius:12px;background:linear-gradient(135deg,#2563eb,#7c3aed);color:#fff;font-weight:700;font-size:24px;display:flex;align-items:center;justify-content:center;margin-bottom:12px}
@@ -14,6 +14,7 @@
   label{display:block;font-size:13px;font-weight:600;margin-bottom:6px}
   input{width:100%;padding:12px;font-size:16px;border:1px solid #cbd5e1;border-radius:10px}
   button{width:100%;margin-top:12px;padding:12px;font-size:16px;font-weight:600;border:0;border-radius:10px;background:#2563eb;color:#fff}
+  .chk{display:flex;gap:8px;align-items:flex-start;font-weight:400;font-size:13px;margin-top:12px;color:#334155} .chk input{width:auto;margin-top:2px}
   .err{color:#b91c1c;font-size:13px;margin-top:8px;min-height:18px} .hint{font-size:12px;color:#64748b;margin-top:12px}
 </style>
 </head>
@@ -25,6 +26,7 @@
   <form id="f" novalidate>
     <label for="u">Domínio ou IP do servidor</label>
     <input id="u" type="text" inputmode="url" autocapitalize="off" autocomplete="url" placeholder="domínio ou IP:porta" required>
+    <label class="chk" id="tl" hidden><input id="t" type="checkbox"> Modo teste local (túnel): libera o microfone sem https, só para IP da rede interna</label>
     <div class="err" id="e" role="alert"></div>
     <button type="submit">Conectar</button>
   </form>
@@ -49,17 +51,34 @@
     if (u.protocol === 'http:' && !isPrivate(u.hostname)) { return { error: 'Fora da rede interna, use https:// (conexão segura).' }; }
     return { url: u.origin + '/' };
   }
+  var TKEY = 'omnidesk:tunel';
+  var tun = document.getElementById('t'), tl = document.getElementById('tl');
+  function refreshTunnel() {
+    var r = normalize(input.value);
+    var ok = !!(r && r.url && /^http:/.test(r.url) && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Tunnel);
+    tl.hidden = !ok; if (!ok) tun.checked = false;
+  }
+  input.addEventListener('input', refreshTunnel);
+  // Abre o túnel local (127.0.0.1 é origem segura) e vai para o servidor por ele.
+  function go(url, tunnel) {
+    if (!tunnel) { location.replace(url); return; }
+    var u = new URL(url), port = Number(u.port || 80);
+    var ports = [port, 3001, 8088].filter(function (p, i, a) { return a.indexOf(p) === i; });
+    window.Capacitor.Plugins.Tunnel.start({ host: u.hostname, ports: ports }).then(function () {
+      location.replace('http://127.0.0.1:' + port + '/');
+    }).catch(function (e) { err.textContent = 'Túnel: ' + (e && e.message || e); });
+  }
   var change = location.hash === '#trocar';
-  var saved = null; try { saved = localStorage.getItem(KEY); } catch (e) {}
-  if (saved && !change) { location.replace(saved); }
-  else if (saved) { input.value = saved; }
+  var saved = null, savedTunnel = false; try { saved = localStorage.getItem(KEY); savedTunnel = localStorage.getItem(TKEY) === '1'; } catch (e) {}
+  if (saved && !change) { go(saved, savedTunnel); }
+  else if (saved) { input.value = saved; tun.checked = savedTunnel; refreshTunnel(); }
   document.getElementById('f').addEventListener('submit', function (ev) {
     ev.preventDefault(); err.textContent = '';
     var r = normalize(input.value);
     if (!r) { err.textContent = 'Endereço inválido.'; return; }
     if (r.error) { err.textContent = r.error; return; }
-    try { localStorage.setItem(KEY, r.url); } catch (e) {}
-    location.replace(r.url);
+    try { localStorage.setItem(KEY, r.url); localStorage.setItem(TKEY, tun.checked ? '1' : '0'); } catch (e) {}
+    go(r.url, tun.checked);
   });
 </script>
 </body>

@@ -41,6 +41,10 @@ const px = read('apps/web/src/proxy.ts');
 check(/!isHttps \? \[\] : \['upgrade-insecure-requests'\]/.test(px), 'CSP: upgrade-insecure-requests só quando a página veio por https (painel por http://IP carrega)');
 check(/hostname = host/.test(px) && /location\.hostname/.test(read('apps/web/src/lib/origin.ts')), 'Tempo real acompanha o endereço pelo qual o painel foi aberto');
 
+const tun = read('apps/mobile/android/app/src/main/java/br/omnidesk/app/TunnelPlugin.java');
+check(/getByName\("127\.0\.0\.1"\)/.test(tun) && /isPrivate\(host\)/.test(tun), 'Túnel de teste: escuta só em 127.0.0.1 e só aceita destino de rede privada');
+check(/registerPlugin\(TunnelPlugin/.test(read('apps/mobile/android/app/src/main/java/br/omnidesk/app/MainActivity.java')) && /Modo teste local/.test(www), 'Túnel de teste ligado ao app e à tela de conexão');
+
 // Nada sensível versionado
 const ig = read('.gitignore') + read('apps/mobile/android/.gitignore');
 check(/\.apk/.test(ig) && /local\.properties/.test(ig), 'APK e local.properties fora do git');
