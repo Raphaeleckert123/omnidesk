@@ -37,6 +37,8 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [ ] Limite ao puxar da fila: hoje o atendente que puxa na mão passa do `maxConcurrent` (medido: 8 com limite 3); tornar o limite configurável (rígido/aviso)
 
 ## 5. Telefonia
+- [x] Ligações recebidas pelo WhatsApp (Calling API): toque, atender no navegador via WebRTC, perdida/recusada, histórico (falta validar com a Meta real)
+- [ ] Ligações do WhatsApp: gravação, ligação de saída (com permissão do cliente) e passagem pela fila de voz
 - [ ] Construtor visual de URA de voz com DTMF e fluxos condicionais (hoje a URA é por texto)
 - [ ] Mensagens de espera personalizadas e TTS/reconhecimento de voz
 

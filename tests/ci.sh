@@ -9,7 +9,7 @@ DB="${DATABASE_URL##*/}"; ADMIN_URL="${DATABASE_URL%/*}/postgres"
 export DB_SYNC=false ALLOW_SIGNUP=true FLOW_HTTP_ALLOWED_HOSTS=localhost AI_ALLOWED_PRIVATE_HOSTS=localhost \
   WHATSAPP_GRAPH_URL=http://localhost:4010 ANTHROPIC_BASE_URL=http://localhost:4010 CAMPAIGN_TICK_MS=500 \
   WEBHOOK_TICK_MS=300 WEBHOOK_RETRY_MS=300,300,300,300,300 TELEGRAM_API_URL=http://localhost:4010 EMAIL_POLL_MS=1000 \
-  SLA_TICK_MS=500 BACKUP_UPLOAD_TICK_MS=300 BACKUP_UPLOAD_RETRY_MS=300,300,300 BACKUP_UPLOAD_PART_BYTES=4096
+  SLA_TICK_MS=500 WA_CALL_RING_MS=1500 WA_CALL_TICK_MS=300 BACKUP_UPLOAD_TICK_MS=300 BACKUP_UPLOAD_RETRY_MS=300,300,300 BACKUP_UPLOAD_PART_BYTES=4096
 export MEDIA_DIR="${MEDIA_DIR:-$(mktemp -d)}"
 # Logs da API em arquivo e pasta de backups (o teste de backup confere os dois)
 export LOG_DIR="${LOG_DIR:-$(mktemp -d)}" BACKUP_DIR="${BACKUP_DIR:-$(mktemp -d)}"
@@ -66,6 +66,9 @@ node fornecedores.test.mjs
 # Relatórios e permissões granulares
 fresh
 node relatorios.test.mjs
+# Ligações do WhatsApp (Calling API)
+fresh
+node whatsapp-chamadas.test.mjs
 # CRM: campos personalizados, duplicados, mesclagem, linha do tempo, exportação
 fresh
 node crm.test.mjs

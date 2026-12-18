@@ -13,6 +13,7 @@ import { Channel, Contact, Message } from '../entities/index.js';
 import type { DeliveryStatus } from '../entities/message.entity.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { WhatsAppClient } from './whatsapp.client.js';
+import { WhatsAppCallsService, type WaCallEvent } from './whatsapp-calls.service.js';
 
 function safeEqual(a: string, b: string) {
   const ab = Buffer.from(a);
@@ -34,6 +35,7 @@ export class WhatsAppController implements BeforeApplicationShutdown {
     private readonly conversations: ConversationsService,
     private readonly campaigns: CampaignsService,
     private readonly realtime: RealtimeService,
+    private readonly waCalls: WhatsAppCallsService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
@@ -72,6 +74,11 @@ export class WhatsAppController implements BeforeApplicationShutdown {
           // Sem telefone nem texto no log (dados pessoais): o conteúdo fica só no banco, cifrado.
           this.logger.log(`Mensagem recebida no canal "${channel.name}": ${m.type} ${m.id}`);
           this.enqueue(`${channel.id}:${m.from}`, `mensagem WhatsApp ${m.id}`, () => this.handleMessage(channel, m, value.contacts ?? []));
+        }
+        // Ligações (Calling API): connect = cliente ligando; terminate = chamada encerrada.
+        for (const c of value.calls ?? []) {
+          this.logger.log(`Ligação no canal "${channel.name}": ${c.event} ${c.id}`);
+          this.enqueue(`${channel.id}:call:${c.id}`, `ligação WhatsApp ${c.id}`, () => this.waCalls.handleEvent(channel, c, value.contacts ?? []));
         }
         for (const s of value.statuses ?? []) this.enqueue(`${channel.id}:status:${s.id}`, `status WhatsApp ${s.id}`, () => this.handleStatus(channel, s));
       }
@@ -164,5 +171,5 @@ interface WaMessage {
 }
 interface WaStatus { id: string; status: string; errors?: { code?: number; title?: string; message?: string }[] }
 interface WebhookBody {
-  entry?: { changes?: { value?: { metadata?: { phone_number_id?: string }; contacts?: WaContact[]; messages?: WaMessage[]; statuses?: WaStatus[] } }[] }[];
+  entry?: { changes?: { value?: { metadata?: { phone_number_id?: string }; contacts?: WaContact[]; messages?: WaMessage[]; statuses?: WaStatus[]; calls?: WaCallEvent[] } }[] }[];
 }

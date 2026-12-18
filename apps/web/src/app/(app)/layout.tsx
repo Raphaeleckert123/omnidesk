@@ -8,6 +8,7 @@ import {
   IconMoon, IconPhone, IconPlug, IconReply, IconShield, IconSparkles, IconStar, IconSun, IconTarget, IconSwitchboard, IconTag, IconUsers,
 } from '@/components/icons';
 import { PhoneDock, PhoneStatusButton } from '@/components/PhoneWidget';
+import { WaCallDock } from '@/components/WaCallDock';
 import { SoundAlerts } from '@/components/sound-alerts';
 import { Avatar, cx } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -189,6 +190,7 @@ function Shell({ children }: { children: ReactNode }) {
         {children}
       </main>
       <PhoneDock />
+      <WaCallDock />
     </div>
   );
 }
