@@ -33,6 +33,8 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [ ] Gatilhos por evento fora do chat (conversa encerrada, SLA estourado, nova tag) com condições e ações
 - [ ] Execução agendada e histórico de execuções com repetição automática em falha
 - [ ] Escalonamento automático por SLA
+- [ ] Modo incidente: com a fila acima de N (ou por botão do supervisor), a URA/chat avisa sozinha da falha em massa (ex.: rompimento de fibra), com previsão e opção de ser avisado na normalização, sem entrar na fila
+- [ ] Limite ao puxar da fila: hoje o atendente que puxa na mão passa do `maxConcurrent` (medido: 8 com limite 3); tornar o limite configurável (rígido/aviso)
 
 ## 5. Telefonia
 - [ ] Construtor visual de URA de voz com DTMF e fluxos condicionais (hoje a URA é por texto)
