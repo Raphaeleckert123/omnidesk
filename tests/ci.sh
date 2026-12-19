@@ -68,6 +68,9 @@ node atendimento.test.mjs
 # Automação por eventos
 fresh
 node automacao.test.mjs
+# Perguntas sem resposta da IA
+fresh
+node perguntas-sem-resposta.test.mjs
 # Limite ao puxar da fila e aviso de alta demanda
 fresh
 node fila-limite.test.mjs

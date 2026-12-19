@@ -12,6 +12,7 @@ import { Conversation } from './conversation.entity.js';
 import { Department, DepartmentMember } from './department.entity.js';
 import { Flow } from './flow.entity.js';
 import { KnowledgeArticle } from './knowledge-article.entity.js';
+import { UnansweredQuestion } from './unanswered-question.entity.js';
 import { Media } from './media.entity.js';
 import { Message } from './message.entity.js';
 import { QuickReply } from './quick-reply.entity.js';
@@ -26,8 +27,8 @@ import { AutomationRule, AutomationRun } from './automation.entity.js';
 import { Campaign, CampaignListRow, CampaignSend } from './campaign.entity.js';
 import { ApiKey, Webhook, WebhookDelivery } from './integration.entity.js';
 
-export { AiUsage, BackupRun, BackupSettings, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, CustomFieldDef, WhatsAppCall, ApiKey, Webhook, WebhookDelivery };
+export { AiUsage, BackupRun, BackupSettings, KnowledgeArticle, UnansweredQuestion, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, CustomFieldDef, WhatsAppCall, ApiKey, Webhook, WebhookDelivery };
 
 export const ENTITIES = [
-  AiUsage, BackupRun, BackupSettings, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, AutomationRule, AutomationRun, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, CustomFieldDef, WhatsAppCall, ApiKey, Webhook, WebhookDelivery,
+  AiUsage, BackupRun, BackupSettings, KnowledgeArticle, UnansweredQuestion, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, AutomationRule, AutomationRun, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, CustomFieldDef, WhatsAppCall, ApiKey, Webhook, WebhookDelivery,
 ];

@@ -36,6 +36,7 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [x] Disjuntor da IA: em incidente em massa (botão do supervisor ou fila acima de N) ou consumo de tokens acima do teto por hora, a IA para de atender: o cliente recebe um aviso e vai direto para a fila humana; volta sozinha após um período de calma. Também limita as respostas da IA por conversa (corta laços e abuso)
 - [ ] Modo incidente completo: aviso com previsão e opção de ser avisado na normalização, sem entrar na fila
 - [x] Limite ao puxar da fila: respeita o limite de cada atendente (configurável em Usuários), com vagas extras e opção "sem limite" em Setores → Regras da fila; supervisores podem ser isentos. Aviso automático de alta demanda ao cliente (fila acima de N, mensagem com {{fila}})
+- [x] Perguntas sem resposta: o que a IA não achou na base de conhecimento vira uma lista (agrupada e contada, texto cifrado); a equipe responde (vira artigo), ignora, reabre ou exclui
 
 ## 5. Telefonia
 - [x] Ligações recebidas pelo WhatsApp (Calling API): toque, atender no navegador via WebRTC, perdida/recusada, histórico (falta validar com a Meta real)

@@ -10,6 +10,8 @@ import { AiToolsController } from './ai/ai-tools.controller.js';
 import { TranscriptionService } from './ai/transcription.service.js';
 import { AiService } from './ai/ai.service.js';
 import { KnowledgeService } from './ai/knowledge.service.js';
+import { UnansweredController } from './ai/unanswered.controller.js';
+import { UnansweredService } from './ai/unanswered.service.js';
 import { AuditController } from './audit/audit.controller.js';
 import { AuditService } from './audit/audit.service.js';
 import { BackupsController } from './backups/backups.controller.js';
@@ -89,7 +91,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
   controllers: [
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, WhatsAppCallsController, SuppliersController, ReportsController, DashboardController, AuditController, WebchatController, WhatsAppController, TelegramController, MetaMessagingController,
-    FlowsController, SettingsController, MediaController, AiController, AiBreakerController, AiToolsController, VoiceController, IntercomController, BackupsController,
+    FlowsController, SettingsController, MediaController, AiController, UnansweredController, AiBreakerController, AiToolsController, VoiceController, IntercomController, BackupsController,
     AutomationController, CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController, PrivacyPageController, IntegrationsController, PublicApiController,
   ],
   providers: [
@@ -98,7 +100,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     { provide: APP_GUARD, useClass: RolesGuard },
     RedisService, HoneypotService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
-    FlowEngine, MediaService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, BackupsService, BackupCloudService,
+    FlowEngine, MediaService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, UnansweredService, BackupsService, BackupCloudService,
     AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, InternalCallsService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],
 })
