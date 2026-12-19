@@ -316,7 +316,8 @@ export class ChannelsController {
     for (const host of [s.email.imapHost, s.email.smtpHost]) {
       if (allowed.has(host.toLowerCase())) continue;
       let addrs: { address: string }[] = [];
-      try { addrs = await lookup(host, { all: true }); } catch { throw new BadRequestException(`Não foi possível resolver o servidor "${host}"`); }
+      // Nome que não resolve agora não é bloqueado (o servidor de e-mail pode estar fora do ar); só o que resolve para a rede interna.
+      try { addrs = await lookup(host, { all: true }); } catch { continue; }
       if (addrs.some((a) => isBlockedAddress(a.address))) throw new BadRequestException(`O servidor "${host}" aponta para a rede interna e não é permitido. O administrador do servidor pode liberá-lo em EMAIL_ALLOWED_PRIVATE_HOSTS.`);
     }
   }
