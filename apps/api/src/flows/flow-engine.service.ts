@@ -5,6 +5,7 @@ import { cleanDocument, validCnpj, validCpf } from '../common/documents.js';
 import { normalizePhone, phoneKey } from '../common/phone.js';
 import { documentHash } from '../customers/customers.service.js';
 import { safeFetch } from '../common/safe-fetch.js';
+import { breakerOf } from '../ai/ai-breaker.service.js';
 import { AiService, PROMISES_HANDOFF } from '../ai/ai.service.js';
 import { AiError } from '../ai/providers.js';
 import { Contact, Customer, Flow, Tenant } from '../entities/index.js';
@@ -239,6 +240,12 @@ export class FlowEngine {
       const reason = err instanceof AiError ? err.message : 'erro inesperado';
       this.logger.warn(`Assistente IA não respondeu (conversa ${ctx.conv.id}): ${(err as Error).message}`);
       // No assistente do canal o aviso de encaminhamento ao setor vem logo depois; num fluxo próprio o cliente precisa de um recado aqui.
+      const breaker = err instanceof AiError && err.code === 'paused' ? breakerOf((await ctx.em.findOneBy(Tenant, { id: ctx.conv.tenantId }))?.settings) : null;
+      if (breaker?.state?.active) {
+        // Incidente: avisa o cliente (no assistente do canal o aviso do setor vem em seguida) e segue para a fila humana.
+        if (ctx.state.retries === 0 || ctx.state.flowId !== ASSISTANT_FLOW_ID) ctx.messages.push({ text: breaker.message, meta: { ai: true, action: 'handoff', sources: [], reason: 'IA desligada pelo disjuntor' } });
+        return 'handoff';
+      }
       if (ctx.state.flowId !== ASSISTANT_FLOW_ID) ctx.messages.push({ text: 'Vou chamar um atendente para te ajudar. Só um instante!', meta: { ai: true, action: 'handoff', sources: [], reason: `IA indisponível: ${reason}` } });
       return 'handoff';
     }

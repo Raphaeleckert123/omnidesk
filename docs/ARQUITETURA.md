@@ -48,7 +48,7 @@ Cada pasta é um **módulo de negócio**. O padrão é sempre o mesmo: `*.contro
 | `whatsapp/` | WhatsApp Cloud API: webhook de mensagens, envio, templates e **ligações recebidas** (`whatsapp-calls`). |
 | `webchat/` | Chat do site: visitante anônimo com token próprio. |
 | `flows/` | Editor/execução de fluxos (chatbot e URA por texto). |
-| `ai/` | IA: assistente por canal, base de conhecimento, transcrição de áudio, resumo e avaliação. Provedores em `providers.ts`. |
+| `ai/` | IA: assistente por canal, base de conhecimento, transcrição de áudio, resumo e avaliação. Provedores em `providers.ts`. Disjuntor em `ai-breaker.service.ts` (incidente e teto de tokens). |
 | `voice/` | **PABX:** `voice.service` (URA, fila, distribuição, ligações), `ari.client` (fala com o Asterisk), `asterisk-config` (gera a configuração), `voice-reports.service` (relatórios e CSV), `internal-calls` (ramal↔ramal), `acd.store` (estado da fila no Redis). |
 | `media/` | Anexos (cifrados), disco local ou S3: gravação, link assinado e `upload-safety.ts` (tipo real, bombas de pixel/zip, remoção de GPS/EXIF). |
 | `security/` | **Iscas (honeypots):** `honeypot.service` bloqueia IP que toca em caminho de scanner, login de demonstração antigo ou chave de API falsa. |

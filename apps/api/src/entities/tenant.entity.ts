@@ -82,7 +82,30 @@ export interface PrivacySettings {
   anonymizeContacts: boolean;
 }
 
+/**
+ * Disjuntor da IA: desliga o atendimento automático da IA (e só ele) em incidente em massa ou quando o consumo de tokens dispara.
+ * Os clientes passam a ir direto para a fila humana com um aviso. Volta ao normal sozinho (automático) ou por botão (manual).
+ */
+export interface AiBreakerSettings {
+  /** Liga os gatilhos automáticos abaixo (o botão manual funciona sempre). */
+  auto: boolean;
+  /** Fila (aguardando atendente) com este tanto ou mais desliga a IA. 0 = não usar. */
+  queueAbove: number;
+  /** Fila com este tanto ou menos, por `cooldownMin` minutos, religa a IA. */
+  recoverBelow: number;
+  /** Tokens por hora (janela móvel) acima disso desliga a IA. 0 = não usar. */
+  tokensPerHour: number;
+  /** Respostas da IA por conversa em 10 minutos (corta laço e abuso). 0 = sem limite. */
+  turnsPer10Min: number;
+  /** Minutos de calma antes de religar sozinho. */
+  cooldownMin: number;
+  /** Aviso enviado ao cliente enquanto a IA está desligada. */
+  message: string;
+  state?: { active: boolean; source: 'manual' | 'queue' | 'tokens'; since: string; by?: string | null; calmSince?: string | null };
+}
+
 export interface TenantSettings {
+  aiBreaker?: AiBreakerSettings;
   privacy?: PrivacySettings;
   businessHours?: BusinessHours;
   csat?: CsatSettings;

@@ -9,7 +9,7 @@ DB="${DATABASE_URL##*/}"; ADMIN_URL="${DATABASE_URL%/*}/postgres"
 export DB_SYNC=false ALLOW_SIGNUP=true FLOW_HTTP_ALLOWED_HOSTS=localhost AI_ALLOWED_PRIVATE_HOSTS=localhost \
   WHATSAPP_GRAPH_URL=http://localhost:4010 ANTHROPIC_BASE_URL=http://localhost:4010 CAMPAIGN_TICK_MS=500 \
   WEBHOOK_TICK_MS=300 WEBHOOK_RETRY_MS=300,300,300,300,300 TELEGRAM_API_URL=http://localhost:4010 EMAIL_POLL_MS=1000 \
-  SLA_TICK_MS=500 AUTOMATION_TICK_MS=300 WA_CALL_RING_MS=1500 WA_CALL_TICK_MS=300 BACKUP_UPLOAD_TICK_MS=300 BACKUP_UPLOAD_RETRY_MS=300,300,300 BACKUP_UPLOAD_PART_BYTES=4096
+  SLA_TICK_MS=500 AI_BREAKER_TICK_MS=300 AUTOMATION_TICK_MS=300 WA_CALL_RING_MS=1500 WA_CALL_TICK_MS=300 BACKUP_UPLOAD_TICK_MS=300 BACKUP_UPLOAD_RETRY_MS=300,300,300 BACKUP_UPLOAD_PART_BYTES=4096
 # Seed só para testes: senha aleatória a cada execução (não existe senha de demonstração no código) e código do primeiro acesso
 export ALLOW_DEMO_SEED=true SEED_PASSWORD="Ci-$(openssl rand -hex 10)-Aa1" SETUP_CODE="ci-setup-$(openssl rand -hex 8)"
 export MEDIA_DIR="${MEDIA_DIR:-$(mktemp -d)}"
@@ -68,6 +68,9 @@ node atendimento.test.mjs
 # Automação por eventos
 fresh
 node automacao.test.mjs
+# Disjuntor da IA (incidente em massa e teto de tokens)
+fresh
+node disjuntor-ia.test.mjs
 # Iscas (honeypots)
 fresh
 node iscas.test.mjs

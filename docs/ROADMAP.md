@@ -33,7 +33,8 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [x] Gatilhos por evento (SLA estourado, atendimento parado, encerrado, reaberto) com condições (setor, prioridade) e ações (prioridade, transferir, avisar, nota, mensagem ao cliente). Falta o gatilho "nova tag"
 - [x] Histórico de execuções com repetição automática em falha (3 tentativas). Execução agendada por horário ainda não
 - [x] Escalonamento automático por SLA (regra "SLA estourar → prioridade urgente / transferir / avisar")
-- [ ] Modo incidente: com a fila acima de N (ou por botão do supervisor), a URA/chat avisa sozinha da falha em massa (ex.: rompimento de fibra), com previsão e opção de ser avisado na normalização, sem entrar na fila
+- [x] Disjuntor da IA: em incidente em massa (botão do supervisor ou fila acima de N) ou consumo de tokens acima do teto por hora, a IA para de atender: o cliente recebe um aviso e vai direto para a fila humana; volta sozinha após um período de calma. Também limita as respostas da IA por conversa (corta laços e abuso)
+- [ ] Modo incidente completo: aviso com previsão e opção de ser avisado na normalização, sem entrar na fila
 - [ ] Limite ao puxar da fila: hoje o atendente que puxa na mão passa do `maxConcurrent` (medido: 8 com limite 3); tornar o limite configurável (rígido/aviso)
 
 ## 5. Telefonia

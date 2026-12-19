@@ -14,6 +14,7 @@ import { Avatar, cx } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { PhoneProvider } from '@/lib/phone';
+import { AiBreakerBanner } from '@/components/ai-breaker';
 import { SocketProvider, useSocket, useSocketEvent } from '@/lib/socket';
 import { playSound } from '@/lib/sounds';
 import { useTheme, type ThemeMode } from '@/lib/theme';
@@ -224,6 +225,7 @@ function Shell({ children }: { children: ReactNode }) {
       <main className={cx('min-w-0 flex-1', pathname.startsWith('/inbox') || /^\/admin\/flows\/[^/]+/.test(pathname) ? 'overflow-hidden' : 'overflow-y-auto p-4 md:p-8')}>
         {children}
       </main>
+      <AiBreakerBanner canReset={user.role === 'admin' || user.role === 'supervisor'} />
       <PhoneDock />
       <WaCallDock />
     </div>
