@@ -108,6 +108,13 @@ function Shell({ children }: { children: ReactNode }) {
   const [securityAlert, setSecurityAlert] = useState<{ kind: string; ip: string | null; at: string } | null>(null);
   useSocketEvent<{ kind: string; ip: string | null; at: string }>('security_alert', (a) => { setSecurityAlert(a); playSound('queue'); });
 
+  // Flood de atendimentos: canal em contenção ou cliente silenciado (supervisores e administradores).
+  const [floodAlert, setFloodAlert] = useState<{ kind: string; channel: string; contact?: string; minutes?: number } | null>(null);
+  useSocketEvent<{ kind: string; channel: string; contact?: string; minutes?: number }>('flood_alert', (a) => {
+    if (a.kind === 'released') { setFloodAlert(null); return; }
+    setFloodAlert(a); playSound('queue');
+  });
+
   useSocketEvent<{ status: 'available' | 'paused' }>('agent_status', ({ status }) => user && setUser({ ...user, agentStatus: status }));
 
   if (!user) return null;
@@ -213,6 +220,20 @@ function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </aside>
+      {floodAlert && (
+        <div role="alert" className="fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-3 bg-amber-500 px-4 py-2 text-sm text-black shadow">
+          <span>
+            <strong>Flood de atendimentos:</strong>{' '}
+            {floodAlert.kind === 'containment'
+              ? `o canal “${floodAlert.channel}” recebeu atendimentos novos demais e entrou em contenção por ${floodAlert.minutes} min. Só clientes cadastrados abrem atendimento; os outros recebem um aviso.`
+              : `o cliente “${floodAlert.contact}” (${floodAlert.channel}) enviou mensagens demais e foi silenciado por ${floodAlert.minutes} min.`}
+          </span>
+          <span className="flex gap-2">
+            <a className="rounded bg-black/15 px-2 py-0.5 hover:bg-black/25" href="/admin/channels">Ver / liberar</a>
+            <button className="rounded bg-black/15 px-2 py-0.5 hover:bg-black/25" onClick={() => setFloodAlert(null)}>Dispensar</button>
+          </span>
+        </div>
+      )}
       {securityAlert && (
         <div role="alert" className="fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-3 bg-red-600 px-4 py-2 text-sm text-white shadow">
           <span>

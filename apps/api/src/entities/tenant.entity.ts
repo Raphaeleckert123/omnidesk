@@ -135,7 +135,24 @@ export interface InboundGuardSettings {
   };
 }
 
+/**
+ * Proteção contra flood de atendimentos: um cliente que dispara mensagens sem parar é contido sozinho, e um canal que recebe conversas
+ * novas demais entra em contenção (só clientes já cadastrados abrem atendimento; os demais recebem um aviso e tentam depois).
+ */
+export interface FloodSettings {
+  enabled: boolean;
+  /** Mensagens por minuto de um mesmo cliente; o excesso é descartado (0 = sem limite). */
+  perContactPerMin: number;
+  /** Conversas novas por minuto num canal que acionam a contenção (0 = nunca conter). */
+  newPerMin: number;
+  /** Minutos que a contenção dura (ou até o supervisor liberar). */
+  containMin: number;
+  /** Aviso enviado a quem foi contido. */
+  notice: string;
+}
+
 export interface TenantSettings {
+  flood?: FloodSettings;
   inbound?: InboundGuardSettings;
   queue?: QueueSettings;
   aiBreaker?: AiBreakerSettings;

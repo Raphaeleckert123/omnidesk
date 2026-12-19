@@ -5,6 +5,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { ClientThrottlerGuard } from './common/throttler.guard.js';
 import { AiController } from './ai/ai.controller.js';
 import { AiBreakerController } from './ai/ai-breaker.controller.js';
+import { FloodGuardService } from './security/flood-guard.service.js';
 import { InboundGuardService } from './security/inbound-guard.service.js';
 import { AiBreakerService } from './ai/ai-breaker.service.js';
 import { AiToolsController } from './ai/ai-tools.controller.js';
@@ -101,7 +102,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     { provide: APP_GUARD, useClass: RolesGuard },
     RedisService, HoneypotService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
-    FlowEngine, MediaService, InboundGuardService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, UnansweredService, BackupsService, BackupCloudService,
+    FlowEngine, MediaService, InboundGuardService, FloodGuardService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, UnansweredService, BackupsService, BackupCloudService,
     AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, InternalCallsService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],
 })
