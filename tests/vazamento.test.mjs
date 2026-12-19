@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { startMock, TG_TOKEN } from './mock-servers.mjs';
 
 const require = createRequire(new URL('../apps/api/package.json', import.meta.url));
 const { Client } = require('pg');
@@ -26,6 +27,7 @@ async function http(method, path, body, token) {
 const login = async (email) => (await http('POST', '/api/auth/login', { email, password: process.env.SEED_PASSWORD })).data.accessToken;
 const rnd = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
 
+await startMock(4010); // o Telegram é consultado ao salvar o token (a API roda com TELEGRAM_API_URL apontando para cá)
 const db = new Client({ connectionString: process.env.DATABASE_URL });
 await db.connect();
 const admin = await login('admin@teste.invalid');
@@ -36,7 +38,8 @@ const C = {
   mailPass: 'CNRYmail' + rnd(), sipPass: 'CNRYsip' + rnd(), aiKey: 'CNRYaiKey' + rnd(), trKey: 'CNRYtrKey' + rnd(),
   bkSecret: 'CNRYbkSecret' + rnd(), bkAccess: 'CNRYbkAccess' + rnd(), flowAuth: 'CNRYflowBearer' + rnd(),
 };
-C.tgToken = `123456789:${C.tgTail.padEnd(30, 'x')}`;
+C.tgToken = TG_TOKEN; // o mock do Telegram só aceita este token; ele é a nossa isca nesse canal
+C.tgTail = TG_TOKEN.split(':')[1];
 const planted = [];
 const plant = async (label, p) => { const r = await p; check(r.status >= 200 && r.status < 300, `(preparo) ${label} salvo (${r.status}${r.status >= 300 ? ' ' + r.text.slice(0, 120) : ''})`); return r; };
 
@@ -47,8 +50,10 @@ await plant('canal de voz (senha SIP)', http('POST', '/api/channels', { type: 'v
 const ai = (await http('GET', '/api/settings/ai', undefined, admin)).data;
 await plant('chave da IA', http('PUT', '/api/settings/ai', { enabled: true, provider: ai.provider ?? 'anthropic', model: ai.model ?? 'claude-sonnet-5-5', assistantName: 'Isca', instructions: 'x', autoClassify: false, autoSummary: false, maskSensitive: true, monthlyTokenLimit: 0, apiKey: C.aiKey }, admin));
 const tr = (await http('GET', '/api/settings/transcription', undefined, admin)).data;
-await plant('chave da transcrição', http('PUT', '/api/settings/transcription', { enabled: true, provider: tr.provider ?? 'openai', model: tr.model ?? 'whisper-1', apiKey: C.trKey }, admin));
-await plant('destino do backup', http('PUT', '/api/backups/settings', { destination: { type: 's3', provider: 'custom', endpoint: 'https://s3.example.com', region: 'x', bucket: 'bucket-isca', accessKey: C.bkAccess, pathStyle: true }, destinationSecret: C.bkSecret }, admin));
+await plant('chave da transcrição', http('PUT', '/api/settings/transcription', { enabled: true, provider: tr.provider ?? 'openai', model: tr.model ?? 'whisper-1', language: 'pt', autoAudio: false, autoCalls: false, monthlyMinutes: 0, apiKey: C.trKey }, admin));
+const kp = await plant('chave de criptografia dos backups (mostrada uma vez)', http('POST', '/api/backups/settings/keypair', undefined, admin));
+console.log('  campos devolvidos na criação do par de chaves:', Object.keys(kp.data).join(', '));
+await plant('destino do backup', http('PUT', '/api/backups/settings', { destination: { type: 's3', provider: 'other', endpoint: 'https://s3.example.com', region: 'x', bucket: 'bucket-isca', accessKey: C.bkAccess, pathStyle: true }, destinationSecret: C.bkSecret }, admin));
 const flow = (await http('POST', '/api/flows', { name: 'Fluxo isca' }, admin)).data;
 const draft = flow.draft;
 draft.nodes.push({ id: 'http1', type: 'http', position: { x: 0, y: 0 }, data: { method: 'GET', url: 'https://crm.example.com/api', headers: [{ key: 'Authorization', value: `Bearer ${C.flowAuth}` }] } });
@@ -56,8 +61,12 @@ await plant('cabeçalho de autorização no nó HTTP do fluxo', http('PATCH', `/
 const key = await plant('chave de API', http('POST', '/api/integrations/api-keys', { name: 'chave isca', scopes: ['conversations:read'] }, admin));
 const hook = await plant('webhook', http('POST', '/api/integrations/webhooks', { name: 'hook isca', url: 'https://hooks.example.com/x', events: ['message.received'] }, admin));
 const totp = await plant('2FA (segredo mostrado uma vez)', http('POST', '/api/auth/2fa/setup', undefined, await login('ana@teste.invalid')));
-const once = [key.data.secret ?? key.data.key, hook.data.secret, totp.data.secret].filter(Boolean);
-check(once.length === 3, '(preparo) chave de API, segredo do webhook e segredo do 2FA são mostrados na criação');
+const ageSecret = Object.values(kp.data).find((v) => typeof v === 'string' && v.startsWith('AGE-SECRET-KEY-'));
+const once = [key.data.secret ?? key.data.key, hook.data.secret, totp.data.secret, ageSecret].filter(Boolean);
+check(once.length === 4, '(preparo) chave de API, segredo do webhook, segredo do 2FA e chave privada dos backups são mostrados na criação');
+
+// Atividade para o Redis ter o que guardar: senhas erradas (contadores de bloqueio) e uma sessão de webchat
+for (let i = 0; i < 2; i++) await http('POST', '/api/auth/login', { email: 'ana@teste.invalid', password: 'ERRADA-' + C.sipPass });
 
 // ---- Alvos da varredura: nome → texto/bytes
 const targets = {};
@@ -65,14 +74,21 @@ const dump = execFileSync('pg_dump', ['--no-owner', process.env.DATABASE_URL], {
 targets['banco de dados inteiro (pg_dump)'] = dump;
 const redisOut = [];
 try {
-  const keys = execFileSync('redis-cli', ['--scan'], { encoding: 'utf8' }).split('\n').filter(Boolean);
-  for (const k of keys.slice(0, 5000)) {
-    const t = execFileSync('redis-cli', ['TYPE', k], { encoding: 'utf8' }).trim();
-    const cmd = { string: ['GET', k], hash: ['HGETALL', k], list: ['LRANGE', k, '0', '-1'], set: ['SMEMBERS', k], zset: ['ZRANGE', k, '0', '-1'] }[t];
-    redisOut.push(k, cmd ? execFileSync('redis-cli', cmd, { encoding: 'utf8' }) : '');
+  const Redis = require('ioredis');
+  const redis = new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379', { lazyConnect: false });
+  let cursor = '0';
+  const keys = [];
+  do { const [next, batch] = await redis.scan(cursor, 'COUNT', 500); cursor = next; keys.push(...batch); } while (cursor !== '0' && keys.length < 20000);
+  for (const k of keys) {
+    const t = await redis.type(k);
+    const v = t === 'string' ? await redis.get(k) : t === 'hash' ? JSON.stringify(await redis.hgetall(k)) : t === 'list' ? (await redis.lrange(k, 0, -1)).join('\n') : t === 'set' ? (await redis.smembers(k)).join('\n') : t === 'zset' ? (await redis.zrange(k, 0, -1)).join('\n') : '';
+    redisOut.push(k, v ?? '');
   }
+  await redis.quit();
+  check(keys.length > 0, 'Redis: há chaves para verificar (contadores de login etc.)');
   targets['Redis (chaves e valores)'] = Buffer.from(redisOut.join('\n'));
-} catch (e) { console.log('  (Redis não verificado: ' + e.message.slice(0, 60) + ')'); }
+  console.log(`  (Redis: ${keys.length} chaves verificadas)`);
+} catch (e) { console.log('  (Redis não verificado: ' + e.message.slice(0, 80) + ')'); }
 const walk = (dir, out = []) => { try { for (const f of readdirSync(dir)) { const p = join(dir, f); const s = statSync(p); if (s.isDirectory()) walk(p, out); else if (s.size < 64 * 1024 * 1024) out.push(p); } } catch { /* pasta ausente */ } return out; };
 for (const [label, dir] of [['logs da API', process.env.LOG_DIR], ['arquivos de mídia', process.env.MEDIA_DIR], ['pasta de backups', process.env.BACKUP_DIR]]) {
   if (dir) targets[label] = Buffer.concat(walk(dir).map((f) => readFileSync(f)));
@@ -97,6 +113,10 @@ for (const [name, buf] of Object.entries(targets)) {
   for (const [k, needle] of lookups) {
     // Exceção declarada: o fluxo devolve o cabeçalho ao administrador na própria tela de edição (e só a ele).
     if (k === 'flowAuth' && name.startsWith('respostas da API')) continue;
+    // Exceção declarada: o ID da chave de acesso do bucket é um identificador (como um nome de usuário); o segredo, esse sim, é cifrado e nunca devolvido.
+    if (k === 'bkAccess') continue;
+    // Exceção declarada: o verifyToken da Meta é mostrado ao administrador para colar no painel da Meta (só confirma a assinatura do webhook).
+    if (k === 'waVerify' && name.startsWith('respostas da API')) continue;
     check(!buf.includes(needle), `${name}: sem "${k}" em texto puro`);
   }
   for (const [i, s] of once.entries()) if (s && !name.startsWith('respostas da API')) check(!buf.includes(Buffer.from(String(s))), `${name}: segredo mostrado uma vez (#${i + 1}) não está guardado em claro`);
@@ -122,3 +142,4 @@ check(!hdr.get('x-powered-by') && !/express|nest/i.test(hdr.get('server') ?? '')
 await db.end();
 if (fails) { console.error(`\n${fails} verificação(ões) falharam`); process.exit(1); }
 console.log('\nTodos os testes de vazamento passaram');
+process.exit(0); // o mock do Telegram mantém o processo vivo

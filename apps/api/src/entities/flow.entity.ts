@@ -1,3 +1,4 @@
+import { encryptedJson } from '../common/crypto.js';
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
 export type FlowNodeType = 'start' | 'message' | 'menu' | 'question' | 'condition' | 'http' | 'ai' | 'identify' | 'transfer' | 'end';
@@ -25,8 +26,9 @@ export class Flow {
   @PrimaryGeneratedColumn('uuid') id: string;
   @Index() @Column('uuid') tenantId: string;
   @Column({ length: 80 }) name: string;
-  @Column({ type: 'jsonb' }) draft: FlowGraph;
-  @Column({ type: 'jsonb', nullable: true }) published: FlowGraph | null;
+  /** Cifrado em repouso: os blocos HTTP podem levar cabeçalhos com chaves de acesso (Authorization). */
+  @Column({ type: 'jsonb', transformer: encryptedJson }) draft: FlowGraph;
+  @Column({ type: 'jsonb', nullable: true, transformer: encryptedJson }) published: FlowGraph | null;
   @Column({ type: 'timestamptz', nullable: true }) publishedAt: Date | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updatedAt: Date;
