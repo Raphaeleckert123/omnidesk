@@ -71,6 +71,9 @@ node automacao.test.mjs
 # Iscas (honeypots)
 fresh
 node iscas.test.mjs
+# Segurança de upload (tipo real, bombas de pixel e de zip, GPS/EXIF)
+fresh
+node upload-seguro.test.mjs
 # Cadastro de fornecedores
 fresh
 node fornecedores.test.mjs

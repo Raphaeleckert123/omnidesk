@@ -63,6 +63,7 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [ ] Testes automatizados de isolamento entre empresas em todos os endpoints novos
 - [ ] Rotação da chave mestra de criptografia (hoje manual)
 
+- [x] Segurança de upload (tipo real, bomba de pixels e de zip, GPS/EXIF, extensão). Falta: varredura de vírus (ClamAV) e remover metadados de WebP/áudio/vídeo
 - [x] Iscas (honeypots) com bloqueio de IP e alerta; `SECURITY.md` e Dependabot. Ainda manual no GitHub: ativar secret scanning, alertas do Dependabot e proteção da `main`
 
 ## 9. API e ecossistema
