@@ -153,7 +153,7 @@ export class WhatsAppController implements BeforeApplicationShutdown {
     const msg = await this.messages.findOneBy({ tenantId: channel.tenantId, externalId: s.id });
     if (!msg) {
       // Não é mensagem de um atendimento: pode ser um envio de campanha.
-      await this.campaigns.onStatus(s.id, status as 'sent' | 'delivered' | 'read' | 'failed', s.errors?.[0]?.title ?? s.errors?.[0]?.message);
+      await this.campaigns.onStatus(channel.tenantId, s.id, status as 'sent' | 'delivered' | 'read' | 'failed', s.errors?.[0]?.title ?? s.errors?.[0]?.message);
       return;
     }
     await this.messages.update(msg.id, { deliveryStatus: status });

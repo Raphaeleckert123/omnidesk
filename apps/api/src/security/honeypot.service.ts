@@ -70,9 +70,10 @@ export class HoneypotService {
       if (!first) return;
       this.logger.warn(`ISCA ${kind} ip=${ip ?? '?'} ${internal ? '(rede interna, sem bloqueio) ' : ''}${JSON.stringify(detail)}`);
       await this.audit.log({ action: `honeypot.${kind}`, ip: ip ?? undefined, meta: { ...detail, banned: !internal && BAN_MIN > 0 } });
+      // Só a empresa da plataforma (a primeira) é avisada: o evento é da instalação, não de cada cliente.
       // Scanner de caminho é ruído da internet: só registra. Login de isca e chave falsa são sinais fortes: avisam o administrador.
       if (kind !== 'scanner') {
-        const tenants: { id: string }[] = await this.ds.query('SELECT id FROM tenants LIMIT 500');
+        const tenants: { id: string }[] = await this.ds.query('SELECT id FROM tenants ORDER BY "createdAt" ASC LIMIT 1');
         this.realtime.toAgents(tenants.map((t) => rooms.supervisors(t.id)), 'security_alert', { kind, ip: ip ?? null, at: new Date().toISOString() });
       }
     } catch (err) {

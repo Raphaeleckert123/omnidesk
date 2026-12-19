@@ -19,7 +19,7 @@ import { HoneypotService } from '../security/honeypot.service.js';
 import { LoginGuardService } from './login-guard.service.js';
 import { RedisService } from '../common/redis.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
-import { revokedSessionKey } from '../common/guards.js';
+import { revokedSessionKey, TokenVerifier } from '../common/guards.js';
 
 export interface SessionMeta { ip?: string; userAgent?: string }
 
@@ -50,6 +50,7 @@ export class AuthService implements OnApplicationBootstrap {
     private readonly redis: RedisService,
     private readonly realtime: RealtimeService,
     private readonly honeypot: HoneypotService,
+    private readonly verifier: TokenVerifier,
     @InjectDataSource() private readonly ds: DataSource,
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
@@ -219,7 +220,14 @@ export class AuthService implements OnApplicationBootstrap {
     const user = await this.users.findOneBy({ id: stored.userId, active: true });
     if (!user) throw new UnauthorizedException();
 
-    await this.refreshTokens.update(stored.id, { revokedAt: new Date() });
+    // Troca atômica: se duas requisições chegam juntas com o mesmo token, só uma consome; a outra é reuso.
+    const won = await this.refreshTokens.update({ id: stored.id, revokedAt: IsNull() }, { revokedAt: new Date() });
+    if (!won.affected) {
+      await this.refreshTokens.update({ familyId: stored.familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
+      await this.endSession(stored.familyId);
+      await this.audit.log({ userId: stored.userId, action: 'auth.refresh_reuse_detected', ip: meta.ip });
+      throw new UnauthorizedException();
+    }
     return this.issueSession(user, meta, stored.familyId);
   }
 
@@ -261,6 +269,9 @@ export class AuthService implements OnApplicationBootstrap {
     await this.users.update(u.id, { passwordHash: await AuthService.hashPassword(next) });
     await this.users.increment({ id: u.id }, 'tokenVersion', 1);
     await this.revokeAllSessions(u.id);
+    // A sessão que ainda estiver aberta (inclusive o tempo real) cai na hora, não só quando o token vencer.
+    this.verifier.invalidate(u.id);
+    this.realtime.disconnectUser(u.id);
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.password_changed', ip });
   }
 

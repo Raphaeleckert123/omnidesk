@@ -93,7 +93,7 @@ services:
       # Pastas compartilhadas com o Asterisk: troncos/ramais gerados pela API e áudios da URA.
       - voip_config:/app/voip/config
       - voip_sounds:/app/voip/sounds
-    ports: ["3001:3001"]
+    ports: ["127.0.0.1:3001:3001"]
 
   web:
     build:
@@ -106,7 +106,7 @@ services:
     environment:
       # Libera no painel a conexão do softphone com o Asterisk (Content-Security-Policy).
       VOIP_SIP_WS_URL: ${VOIP_SIP_WS_URL:-}
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
 
   # PABX virtual (Asterisk 22): só sobe com --profile voz. Cuida do áudio; URA e filas ficam na API.
   # Em desenvolvimento roda na rede do Docker com uma faixa pequena de portas de áudio.

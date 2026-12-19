@@ -59,8 +59,18 @@ export function sealText(plain: string): string {
   return TEXT_PREFIX + Buffer.concat([iv, c.getAuthTag(), data]).toString('base64url');
 }
 
+/** O valor já é um texto cifrado nosso? (decifra de verdade: quem só começa com "enc1:" não conta) */
+function validSealed(v: string): boolean {
+  try { openTextStrict(v); return true; } catch { return false; }
+}
+
+/** Leitura tolerante: um valor corrompido (ou texto de cliente que imita o prefixo) nunca derruba a leitura da conversa. */
 export function openText(v: string): string {
   if (!isSealed(v)) return v;
+  try { return openTextStrict(v); } catch { return v; }
+}
+
+function openTextStrict(v: string): string {
   const raw = Buffer.from(v.slice(TEXT_PREFIX.length), 'base64url');
   const d = createDecipheriv('aes-256-gcm', DATA_KEY, raw.subarray(0, 12));
   d.setAuthTag(raw.subarray(12, 28));
@@ -69,13 +79,13 @@ export function openText(v: string): string {
 
 /** Para colunas texto: grava cifrado, lê em claro. */
 export const encryptedText: ValueTransformer = {
-  to: (v: string | null | undefined) => (v == null || isSealed(v) ? v : sealText(v)),
+  to: (v: string | null | undefined) => (v == null || (isSealed(v) && validSealed(v)) ? v : sealText(v)),
   from: (v: string | null) => (v == null ? v : openText(v)),
 };
 
 /** Para colunas jsonb: guarda um texto cifrado dentro do jsonb; lê o objeto original. */
 export const encryptedJson: ValueTransformer = {
-  to: (v: unknown) => (v == null || isSealed(v) ? v : sealText(JSON.stringify(v))),
+  to: (v: unknown) => (v == null || (isSealed(v) && validSealed(v)) ? v : sealText(JSON.stringify(v))),
   from: (v: unknown) => openJson(v),
 };
 export function openJson<T = unknown>(v: unknown): T | null {

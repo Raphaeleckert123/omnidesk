@@ -466,13 +466,13 @@ export class CampaignsService implements OnModuleInit, OnModuleDestroy {
   // ---------------- Retorno ----------------
 
   /** Atualiza o status de entrega (webhook da Meta). Nunca volta atrás (lida não vira entregue). */
-  async onStatus(wamid: string, status: 'sent' | 'delivered' | 'read' | 'failed', error?: string) {
+  async onStatus(tenantId: string, wamid: string, status: 'sent' | 'delivered' | 'read' | 'failed', error?: string) {
     const rank = `CASE status WHEN 'sent' THEN 1 WHEN 'delivered' THEN 2 WHEN 'read' THEN 3 ELSE 0 END`;
     const target = { sent: 1, delivered: 2, read: 3, failed: 0 }[status];
     if (status === 'failed') {
-      await this.sends.query(`UPDATE campaign_sends SET status = 'failed', error = $2 WHERE wamid = $1 AND status IN ('sent','sending')`, [wamid, (error ?? 'falha na entrega').slice(0, 200)]);
+      await this.sends.query(`UPDATE campaign_sends SET status = 'failed', error = $2 WHERE wamid = $1 AND "tenantId" = $3 AND status IN ('sent','sending')`, [wamid, (error ?? 'falha na entrega').slice(0, 200), tenantId]);
     } else {
-      await this.sends.query(`UPDATE campaign_sends SET status = $2 WHERE wamid = $1 AND status IN ('sent','delivered','read') AND ${rank} < $3`, [wamid, status, target]);
+      await this.sends.query(`UPDATE campaign_sends SET status = $2 WHERE wamid = $1 AND "tenantId" = $4 AND status IN ('sent','delivered','read') AND ${rank} < $3`, [wamid, status, target, tenantId]);
     }
   }
 
