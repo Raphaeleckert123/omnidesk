@@ -1,4 +1,5 @@
 import { FloodGuardService } from '../security/flood-guard.service.js';
+import { IncidentService } from '../security/incident.service.js';
 import { InboundGuardService } from '../security/inbound-guard.service.js';
 import { queueOf } from '../settings/queue-settings.js';
 import { breakerOf, breakerPaused } from '../ai/ai-breaker.service.js';
@@ -64,6 +65,7 @@ export class ConversationsService {
     private readonly campaigns: CampaignsService,
     private readonly inboundGuard: InboundGuardService,
     private readonly flood: FloodGuardService,
+    private readonly incident: IncidentService,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
     @InjectRepository(ConversationEvent) private readonly events: Repository<ConversationEvent>,
@@ -80,6 +82,8 @@ export class ConversationsService {
     const { channel, contact } = input;
     // Flood: cliente que dispara mensagens sem parar, ou canal em contenção, não chega a abrir atendimento (null = descartada).
     if (!(await this.flood.admit(channel, contact))) return null;
+    // Incidente em massa: o cliente recebe o aviso com a previsão e não entra na fila (a menos que peça um atendente).
+    if (!(await this.incident.admit(channel, contact, input.body))) return null;
     let openedNew = false;
     // Proteção da entrada: links fora da lista permitida saem do texto; arquivos passam pelos limites da empresa.
     const guard = await this.inboundGuard.settings(channel.tenantId);

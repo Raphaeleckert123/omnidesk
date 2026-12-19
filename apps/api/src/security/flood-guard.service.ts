@@ -1,11 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { randomUUID } from 'node:crypto';
 import { In, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { RedisService } from '../common/redis.service.js';
 import { ChannelDispatcher } from '../conversations/channel-dispatcher.service.js';
-import { Channel, Contact, Conversation, Message, Tenant } from '../entities/index.js';
+import { Channel, Contact, Conversation, Tenant } from '../entities/index.js';
 import type { FloodSettings, TenantSettings } from '../entities/tenant.entity.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 
@@ -103,9 +102,7 @@ export class FloodGuardService {
   private async notify(channel: Channel, contact: Contact, cfg: FloodSettings) {
     if (channel.type === 'email' || channel.type === 'voice') return;
     if (!(await this.redis.once(`fl:notice:${channel.id}:${contact.id}`, cfg.containMin * 60))) return;
-    const msg = Object.assign(new Message(), { id: randomUUID(), tenantId: channel.tenantId, senderType: 'bot', type: 'text', body: cfg.notice, internal: false, createdAt: new Date(), deliveryStatus: 'pending' as const });
-    const stub = Object.assign(new Conversation(), { id: randomUUID(), tenantId: channel.tenantId, channelId: channel.id, contactId: contact.id, lastInboundAt: new Date() });
-    await this.dispatcher.deliver(stub, msg).catch((err) => this.logger.warn(`Aviso de flood não enviado: ${(err as Error).message}`));
+    await this.dispatcher.sendDirect(channel.id, contact, cfg.notice).catch((err) => this.logger.warn(`Aviso de flood não enviado: ${(err as Error).message}`));
   }
 
   // ---------- Painel ----------

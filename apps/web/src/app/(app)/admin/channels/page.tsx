@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ChannelAiFields, cleanChannelAi, DEFAULT_CHANNEL_AI, type ChannelAi } from '@/components/channel-ai';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select, Textarea } from '@/components/ui';
 import { FloodGuardCard } from '@/components/flood-guard';
+import { IncidentCard } from '@/components/incident';
 import { InboundGuardCard } from '@/components/inbound-guard';
 import { api } from '@/lib/api';
 import { apiOrigin } from '@/lib/origin';
@@ -117,6 +118,7 @@ export default function ChannelsPage() {
     <div className="max-w-4xl">
       <PageHeader title="Canais" description="Por onde seus clientes falam com a empresa."
         actions={<Button onClick={() => setPicker(true)}>+ Novo canal</Button>} />
+      <IncidentCard isAdmin />
       <FloodGuardCard />
       <InboundGuardCard />
       <div className="space-y-4">
