@@ -32,3 +32,12 @@ export class ChangePasswordDto {
   @IsString() @MaxLength(200) currentPassword: string;
   @IsString() @Matches(PASSWORD_RULE, { message: PASSWORD_MESSAGE }) newPassword: string;
 }
+
+/** Mudar o 2FA exige a senha atual (um token de acesso roubado não basta para trocar o autenticador). */
+export class TotpPasswordDto {
+  @IsString() @MinLength(1) @MaxLength(200) password: string;
+}
+
+export class TotpDisableDto extends TotpCodeDto {
+  @IsString() @MinLength(1) @MaxLength(200) password: string;
+}

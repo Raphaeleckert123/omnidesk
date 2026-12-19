@@ -58,6 +58,26 @@ check(ch2.status === 200 || ch2.status === 204, 'troca de senha aceita', `${ch2.
 check(!!(await (async () => { for (let i = 0; i < 40 && !closed; i++) await sleep(100); return closed; })()), 'a conexão em tempo real cai na hora');
 check((await http('GET', '/api/auth/me', undefined, { token: l2.accessToken })).status === 401, 'e o token de acesso antigo deixa de valer');
 
+// ---- OMNI-10: chave de API com validade e presa ao criador ativo
+const keyReq = (key) => fetch(API + '/api/v1/customers', { headers: { Authorization: `Bearer ${key}` } }).then((r) => r.status);
+const mk = await http('POST', '/api/integrations/api-keys', { name: 'Validade', scopes: ['customers:read'] }, { token: admin });
+const days = (new Date(mk.data.expiresAt) - Date.now()) / 86_400_000;
+check(mk.status === 201 && days > 179 && days < 181, 'chave nova vale 180 dias por padrão', JSON.stringify(mk.data).slice(0, 200));
+const nev = await http('POST', '/api/integrations/api-keys', { name: 'Sem validade', scopes: ['customers:read'], expiresInDays: 0 }, { token: admin });
+check(nev.status === 201 && nev.data.expiresAt === null, 'e dá para escolher, de propósito, uma chave sem validade');
+check((await keyReq(mk.data.key)) === 200, 'chave dentro da validade funciona');
+await db.query(`UPDATE api_keys SET "expiresAt" = now() - interval '1 minute' WHERE id = $1`, [mk.data.id]);
+await sleep(10_500); // cache de 10 s da chave
+check((await keyReq(mk.data.key)) === 401, 'chave vencida é recusada');
+// criador desativado → a chave para de valer
+const crAdmin = await http('POST', '/api/users', { name: 'Criador', email: 'criador@teste.invalid', password: 'Criador@123456', role: 'admin' }, { token: admin });
+const crTok = (await http('POST', '/api/auth/login', { email: 'criador@teste.invalid', password: 'Criador@123456' })).data.accessToken;
+const crKey = await http('POST', '/api/integrations/api-keys', { name: 'Do criador', scopes: ['customers:read'] }, { token: crTok });
+check((await keyReq(crKey.data.key)) === 200, 'chave criada por outro admin funciona');
+await http('PATCH', `/api/users/${crAdmin.data.id}`, { active: false }, { token: admin });
+await sleep(10_500);
+check((await keyReq(crKey.data.key)) === 401, 'desativar quem criou a chave a invalida');
+
 sock.close(); await db.end();
 console.log(fails ? `\n${fails} falha(s)` : '\nTodos os testes da auditoria (lote 1) passaram.');
 process.exit(fails ? 1 : 0);

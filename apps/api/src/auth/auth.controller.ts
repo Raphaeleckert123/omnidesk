@@ -4,7 +4,7 @@ import type { Request, Response } from 'express';
 import { ClientIp, CurrentUser, Public } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
-import { ChangePasswordDto, LoginDto, SetupDto, SignupDto, TotpCodeDto, VerifyMfaDto } from './auth.dto.js';
+import { ChangePasswordDto, LoginDto, SetupDto, SignupDto, TotpCodeDto, TotpDisableDto, TotpPasswordDto, VerifyMfaDto } from './auth.dto.js';
 import { AuthService, type IssuedSession } from './auth.service.js';
 
 const REFRESH_COOKIE = 'omni_rt';
@@ -78,8 +78,8 @@ export class AuthController {
   }
 
   @Post('2fa/setup')
-  setup2fa(@CurrentUser() user: AuthUser) {
-    return this.auth.startTotpSetup(user);
+  setup2fa(@CurrentUser() user: AuthUser, @Body() dto: TotpPasswordDto) {
+    return this.auth.startTotpSetup(user, dto.password);
   }
 
   @HttpCode(204)
@@ -90,8 +90,8 @@ export class AuthController {
 
   @HttpCode(204)
   @Post('2fa/disable')
-  disable2fa(@CurrentUser() user: AuthUser, @Body() dto: TotpCodeDto, @ClientIp() ip: string) {
-    return this.auth.disableTotp(user, dto.code, ip);
+  disable2fa(@CurrentUser() user: AuthUser, @Body() dto: TotpDisableDto, @ClientIp() ip: string) {
+    return this.auth.disableTotp(user, dto.code, dto.password, ip);
   }
 
   @Public()
