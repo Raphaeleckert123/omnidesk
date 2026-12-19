@@ -30,14 +30,20 @@
     <div class="err" id="e" role="alert"></div>
     <button type="submit">Conectar</button>
   </form>
-  <div class="hint">Exemplos: <b>atendimento.suaempresa.com.br</b> · <b>192.168.0.10:3000</b> · <b>100.64.0.20:3000</b> (VPN). IP da rede interna usa http; domínio na internet usa https (ou escreva o protocolo na frente).</div>
+  <div class="hint">Exemplos: <b>atendimento.suaempresa.com.br</b> · <b>192.168.0.10:3000</b> · <b>100.64.0.20:3000</b> (VPN). IP da rede interna usa http (nome de servidor local, como servidor.lan, precisa de https); domínio na internet usa https (ou escreva o protocolo na frente).</div>
   <div class="hint">O aplicativo é apenas outra tela do seu servidor OmniDesk. Se o servidor só existe na rede interna, conecte a VPN antes. Chamadas de voz (microfone) só funcionam com https.</div>
 </main>
 <script>
   var KEY = 'omnidesk:servidor';
   var input = document.getElementById('u'), err = document.getElementById('e');
   function isPrivate(host) {
-    return host === 'localhost' || /\.(local|lan|home|internal)$/.test(host) || /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host);
+    // Só IPv4 literal de rede privada (ou localhost). Nome de host não vale: 192.168.x.com é um domínio público qualquer.
+    var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (host === 'localhost') return true;
+    if (!m) return false;
+    var o = [m[1], m[2], m[3], m[4]].map(Number);
+    if (o.some(function (n) { return n > 255; })) return false;
+    return o[0] === 10 || o[0] === 127 || (o[0] === 192 && o[1] === 168) || (o[0] === 169 && o[1] === 254) || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 100 && o[1] >= 64 && o[1] <= 127);
   }
   function normalize(raw) {
     var v = raw.trim();

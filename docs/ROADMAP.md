@@ -85,7 +85,7 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [x] Lote 2: OMNI-03 (anti-SSRF em e-mail/SIP), OMNI-05 (teto de IA padrão), OMNI-06 (backup só com `BACKUP_ADMIN_EMAILS`), OMNI-08 (2FA com senha), OMNI-10 (expiração da chave de API)
 - [x] Lote 3: teste de isolamento entre empresas (HTTP e tempo real, sem vazamentos); OMNI-12 (download de anexo Meta recusa rede interna e lê com teto em streaming)
 - [ ] Pendente do lote 3: OMNI-20 (flood/quota antes do download e teto de itens por webhook)
-- [ ] Lote 3 (mobile): OMNI-01/14/15 (navegação, portas e host privado do túnel, APK release assinado)
+- [x] Lote 3b (mobile): OMNI-01 (túnel só abre pela tela do próprio app, portas permitidas, `stop`), OMNI-14 (host privado = IPv4 literal), OMNI-15 (APK de release assinado com a chave do dono, via segredos do GitHub)
 - [ ] Lote 4 (produto): OMNI-02 (identify com prova), OMNI-13 (e-mail autenticado), OMNI-07 (LGPD completa), OMNI-25, OMNI-17/26, OMNI-21/22/23 e o grupo OMNI-28
 
 ## 9. API e ecossistema

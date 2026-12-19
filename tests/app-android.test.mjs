@@ -50,4 +50,21 @@ const ig = read('.gitignore') + read('apps/mobile/android/.gitignore');
 check(/\.apk/.test(ig) && /local\.properties/.test(ig), 'APK e local.properties fora do git');
 check(existsSync(resolve(R, '.github/workflows/android.yml')) && /assembleDebug/.test(read('.github/workflows/android.yml')), 'Workflow que gera o APK');
 
+// ---- Auditoria externa: túnel e host privado
+{
+  const src = www.slice(www.indexOf('function isPrivate'), www.indexOf('function normalize'));
+  const isPrivate = new Function(`${src}; return isPrivate;`)();
+  const sim = ['192.168.0.10', '10.0.0.5', '172.16.5.5', '172.31.255.1', '100.64.0.20', '127.0.0.1', 'localhost'];
+  const nao = ['192.168.evil.com', '10.evil.com', '172.16.evil.com', '169.254.evil.com', 'servidor.lan', 'casa.local', '300.1.1.1', '8.8.8.8', '172.32.0.1', '192.168.1', '192.168.1.1.evil.com'];
+  check(sim.every(isPrivate), 'app: IPs de rede privada são reconhecidos');
+  check(nao.every((h) => !isPrivate(h)), 'app: domínio que só começa com número de rede privada (192.168.evil.com) NÃO é privado, nome .lan/.local também não', nao.filter(isPrivate).join(','));
+  check(/Origem não permitida/.test(tun) && /https:\/\/localhost/.test(tun), 'túnel: só a tela do próprio app (https://localhost) pode abrir; página do servidor não');
+  check(/ALLOWED_PORTS/.test(tun) && /Porta não permitida/.test(tun), 'túnel: só portas do OmniDesk (80, 3000, 3001, 8088)');
+  check(/public void stop\(/.test(tun) && /stopAll\(\)/.test(tun), 'túnel: dá para encerrar os túneis (trocar de servidor)');
+  check(!/endsWith\("\.(lan|local|home|internal)"\)/.test(tun), 'túnel: nome de host não vale como "privado", só IPv4 literal');
+  const wf = read('.github/workflows/android.yml');
+  check(/assembleRelease/.test(wf) && /ANDROID_KEYSTORE_BASE64/.test(wf) && /signed == 'true'/.test(wf), 'workflow: APK de release assinado com a chave do dono quando os segredos existem');
+  check(/signingConfigs/.test(read('apps/mobile/android/app/build.gradle')) && !/storePassword ['"]/.test(read('apps/mobile/android/app/build.gradle')), 'gradle: assinatura lê variáveis de ambiente, nenhuma senha no repositório');
+}
+
 process.exit(fails ? 1 : 0);
