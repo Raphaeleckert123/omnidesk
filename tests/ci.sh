@@ -74,6 +74,9 @@ node flood.test.mjs
 # Modo incidente: aviso de falha em massa com previsão, sem entrar na fila
 fresh
 node incidente.test.mjs
+# Auditoria externa, lote 1: refresh atômico, texto "enc1:" de cliente, troca de senha derruba o tempo real
+fresh
+node auditoria1.test.mjs
 # Mensagens de erro: nada interno escorre para quem provoca erros
 fresh
 node erros-seguros.test.mjs
