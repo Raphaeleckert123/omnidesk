@@ -6,6 +6,7 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import type { NextFunction, Request, Response } from 'express';
+import { finalHandlers, SafeExceptionFilter } from './common/safe-exception.filter.js';
 import { isPanelAllowed, isPublicPath, PANEL_DENIED, panelRestricted, trustProxy } from './common/network.js';
 import helmet from 'helmet';
 import { join } from 'node:path';
@@ -81,6 +82,7 @@ async function bootstrap() {
   });
 
   app.setGlobalPrefix('api');
+  app.useGlobalFilters(new SafeExceptionFilter());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   app.useStaticAssets(join(process.cwd(), 'public'), { index: false, maxAge: config.isProd ? '1h' : 0 });
   app.enableShutdownHooks();
@@ -88,6 +90,12 @@ async function bootstrap() {
   const io = new RedisIoAdapter(app, config.redisUrl);
   await io.connect();
   app.useWebSocketAdapter(io);
+
+  // Depois das rotas: o que nenhuma rota atendeu (ex.: "/") e os erros que escapam do Nest saem em JSON genérico, nunca na página padrão do Express.
+  await app.init();
+  const { notFound, onError } = finalHandlers();
+  app.use(notFound);
+  app.use(onError);
 
   // '::' aceita IPv6 e IPv4 (dual-stack). Em sistemas sem IPv6, cai para só IPv4.
   const host = process.env.HOST;

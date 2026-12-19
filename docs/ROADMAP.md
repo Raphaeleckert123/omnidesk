@@ -38,6 +38,7 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [x] Limite ao puxar da fila: respeita o limite de cada atendente (configurável em Usuários), com vagas extras e opção "sem limite" em Setores → Regras da fila; supervisores podem ser isentos. Aviso automático de alta demanda ao cliente (fila acima de N, mensagem com {{fila}})
 - [x] Perguntas sem resposta: o que a IA não achou na base de conhecimento vira uma lista (agrupada e contada, texto cifrado); a equipe responde (vira artigo), ignora, reabre ou exclui
 - [x] Proteção dos canais: arquivos recebidos com limites por cliente (tamanho, tipos, arquivos por minuto, cota diária) e inspeção contra bombas e conteúdo ativo (zip em camadas ou com programa/senha, macros do Office, PDF com JavaScript, CSV com fórmula perigosa); lista de links permitidos nas mensagens recebidas (domínio de verdade, encurtadores e IP removidos)
+- [x] Mensagens de erro validadas: filtro global com mensagens fixas (JSON inválido, zlib, 404 sem eco do caminho, raiz em JSON), 500 genérico com o detalhe só no log; teste que provoca erros em todas as rotas e varre as respostas
 - [ ] Flood de atendimentos: limite de conversas novas por minuto por canal e por cliente, com modo de contenção automático e aviso ao supervisor
 
 ## 5. Telefonia
