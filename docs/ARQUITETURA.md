@@ -50,6 +50,7 @@ Cada pasta é um **módulo de negócio**. O padrão é sempre o mesmo: `*.contro
 | `flows/` | Editor/execução de fluxos (chatbot e URA por texto). |
 | `ai/` | IA: assistente por canal, base de conhecimento, transcrição de áudio, resumo e avaliação. Provedores em `providers.ts`. |
 | `voice/` | **PABX:** `voice.service` (URA, fila, distribuição, ligações), `ari.client` (fala com o Asterisk), `asterisk-config` (gera a configuração), `voice-reports.service` (relatórios e CSV), `internal-calls` (ramal↔ramal), `acd.store` (estado da fila no Redis). |
+| `automation/` | **Automações:** regras "quando X, faça Y" sobre os eventos do atendimento (SLA, parado, encerrado, reaberto), com histórico e repetição. |
 | `customers/`, `suppliers/` | Cadastro de clientes (com campos personalizados, duplicados, linha do tempo) e fornecedores. |
 | `campaigns/` | Disparos em massa de templates do WhatsApp, com ritmo e opt-out. |
 | `reports/`, `dashboard/` | Relatórios e painel de indicadores. |
@@ -132,6 +133,7 @@ telas pequenas ficam em `_components/` ao lado da `page.tsx`.
 | Mensagem do WhatsApp (envio/recebimento) | `whatsapp/`, `conversations/channel-dispatcher.service.ts` |
 | Ligação do WhatsApp | `whatsapp/whatsapp-calls.service.ts`, `apps/web/src/components/WaCallDock.tsx` |
 | URA/fila do telefone | `voice/voice.service.ts`, `voice/acd.store.ts` |
+| Automações (regras por evento) | `automation/automation.service.ts`; eventos vêm de `conversations/conversation-events.ts` |
 | Relatórios de telefonia | `voice/voice-reports.service.ts` |
 | Softphone, áudio, microfone | `apps/web/src/lib/phone.tsx`, `components/PhoneWidget.tsx` |
 | Permissões | `common/permissions.ts` |

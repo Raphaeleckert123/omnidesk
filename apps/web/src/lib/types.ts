@@ -200,3 +200,17 @@ export interface Supplier {
   id: string; name: string; tradeName: string | null; document: string | null; hasDocument: boolean; phone: string | null; email: string | null;
   contactName: string | null; category: string | null; address: string | null; notes: string | null; active: boolean; createdAt: string; updatedAt: string;
 }
+
+export type AutomationTrigger = 'sla_breached' | 'stalled' | 'closed' | 'reopened';
+export type AutomationAction =
+  | { type: 'set_priority'; priority: 0 | 1 | 2 }
+  | { type: 'transfer'; departmentId: string }
+  | { type: 'notify' | 'note' | 'send_message'; text: string };
+export interface AutomationRule {
+  id: string; name: string; enabled: boolean; trigger: AutomationTrigger;
+  conditions: { departmentId?: string; minPriority?: number }; actions: AutomationAction[];
+}
+export interface AutomationRun {
+  id: string; ruleId: string; ruleName: string; conversationId: string; trigger: AutomationTrigger;
+  status: 'ok' | 'retrying' | 'failed'; attempts: number; progress: number; error: string | null; createdAt: string;
+}

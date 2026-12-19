@@ -25,14 +25,14 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [x] Campos personalizados de cliente/contato
 - [x] Detecção e mesclagem de duplicados
 - [x] Linha do tempo do relacionamento
-- [ ] Empresas (pessoa ↔ empresa) e oportunidades comerciais
-- [ ] Pipeline de vendas opcional
+- [ ] Empresas (vínculo pessoa ↔ empresa-cliente), cadastro leve
+- ~~Oportunidades e pipeline de vendas~~: fora do escopo (é CRM de vendas/ERP, não atendimento)
 - [x] Exportação CSV de clientes (importação já existe)
 
 ## 4. Automação
-- [ ] Gatilhos por evento fora do chat (conversa encerrada, SLA estourado, nova tag) com condições e ações
-- [ ] Execução agendada e histórico de execuções com repetição automática em falha
-- [ ] Escalonamento automático por SLA
+- [x] Gatilhos por evento (SLA estourado, atendimento parado, encerrado, reaberto) com condições (setor, prioridade) e ações (prioridade, transferir, avisar, nota, mensagem ao cliente). Falta o gatilho "nova tag"
+- [x] Histórico de execuções com repetição automática em falha (3 tentativas). Execução agendada por horário ainda não
+- [x] Escalonamento automático por SLA (regra "SLA estourar → prioridade urgente / transferir / avisar")
 - [ ] Modo incidente: com a fila acima de N (ou por botão do supervisor), a URA/chat avisa sozinha da falha em massa (ex.: rompimento de fibra), com previsão e opção de ser avisado na normalização, sem entrar na fila
 - [ ] Limite ao puxar da fila: hoje o atendente que puxa na mão passa do `maxConcurrent` (medido: 8 com limite 3); tornar o limite configurável (rígido/aviso)
 
@@ -76,7 +76,7 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 ## Ordem sugerida
 1. Atendimento: prioridade + SLA + alertas + reabrir + histórico + filtros/pesquisa
 2. Relatórios e permissões granulares
-3. CRM (campos, duplicados, empresas, pipeline)
+3. CRM (campos, duplicados, empresas)
 4. Automação por eventos
 5. IA (RAG, classificação) e telefonia visual
 6. Ecossistema (OAuth2, SDK, plugins)

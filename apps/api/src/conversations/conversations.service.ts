@@ -8,6 +8,7 @@ import { isOpen } from '../common/business-hours.js';
 import { digitsOnly, normalizePhone } from '../common/phone.js';
 import { findWhatsAppContact } from '../channels/channel-common.js';
 import { Channel, Contact, Conversation, ConversationEvent, Department, Message, Tenant, User } from '../entities/index.js';
+import { announceConversationEvent } from './conversation-events.js';
 import type { ConversationEventType } from '../entities/conversation-event.entity.js';
 import { TranscriptionService } from '../ai/transcription.service.js';
 import { ASSISTANT_FLOW_ID, assistantGraph, FlowEngine } from '../flows/flow-engine.service.js';
@@ -656,6 +657,7 @@ export class ConversationsService {
   async event(conv: Conversation, user: AuthUser | null, type: ConversationEventType, detail: Record<string, unknown> | null) {
     try {
       await this.events.save(this.events.create({ tenantId: conv.tenantId, conversationId: conv.id, type, userId: user?.id ?? null, userName: user?.name ?? null, detail }));
+      announceConversationEvent({ type, tenantId: conv.tenantId, conversationId: conv.id, detail });
     } catch (err) {
       this.logger.warn(`Histórico do atendimento ${conv.id}: ${(err as Error).message}`);
     }

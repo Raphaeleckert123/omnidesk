@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import {
-  IconBook, IconBuilding, IconChart, IconChevronLeft, IconChevronRight, IconClock, IconDatabase, IconFlow, IconIdCard, IconLock, IconCode, IconInbox, IconLogout, IconTruck, IconMegaphone, IconMonitor,
+  IconBolt, IconBook, IconBuilding, IconChart, IconChevronLeft, IconChevronRight, IconClock, IconDatabase, IconFlow, IconIdCard, IconLock, IconCode, IconInbox, IconLogout, IconTruck, IconMegaphone, IconMonitor,
   IconMoon, IconPhone, IconPlug, IconReply, IconShield, IconSparkles, IconStar, IconSun, IconTarget, IconSwitchboard, IconTag, IconUsers,
 } from '@/components/icons';
 import { PhoneDock, PhoneStatusButton } from '@/components/PhoneWidget';
@@ -33,6 +33,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     { href: '/campaigns', label: 'Campanhas', icon: IconMegaphone, perm: 'campaigns.manage' },
   ] },
   { section: 'Configurações', items: [
+    { href: '/admin/automations', label: 'Automações', icon: IconBolt, perm: 'automation.manage' },
     { href: '/admin/users', label: 'Usuários', icon: IconUsers, roles: ['admin'] },
     { href: '/admin/departments', label: 'Setores', icon: IconBuilding, roles: ['admin'] },
     { href: '/admin/channels', label: 'Canais', icon: IconPlug, roles: ['admin'] },
