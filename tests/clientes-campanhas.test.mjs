@@ -287,8 +287,8 @@ check((await http('DELETE', `/api/campaigns/${c4.id}`, null, T)).status === 204,
 
 const draft = await http('POST', '/api/campaigns', { name: 'Rascunho', channelId: wa.id, template: tpl, audience: { source: 'base' }, draft: true }, T);
 check(draft.data.status === 'draft' && draft.data.nextRunAt === null, 'rascunho não é enviado');
-const auditOf = async (action) => JSON.stringify((await http('GET', `/api/audit?action=${action}`, null, T)).data);
-check((await auditOf('campaign.create')).includes('campaign.create') && (await auditOf('customer.import')).includes('customer.import'), 'auditoria registra campanhas e importações');
+const auditOf = async (action) => JSON.stringify((await http('GET', `/api/audit-logs?action=${action}`, null, T)).data);
+check((await auditOf("campaign.create")).includes('"action":"campaign.create"') && (await auditOf("customer.import")).includes('"action":"customer.import"'), 'auditoria registra campanhas e importações');
 
 mock.close();
 await db.end();
