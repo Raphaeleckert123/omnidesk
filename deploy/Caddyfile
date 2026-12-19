@@ -55,6 +55,15 @@
 			roll_keep 10
 			roll_keep_for 720h
 		}
-		format json
+		# A assinatura dos links de mídia (sig/exp) é uma credencial temporária: não vai para o log.
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					replace sig REDACTED
+					replace exp REDACTED
+				}
+			}
+		}
 	}
 }
