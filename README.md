@@ -165,6 +165,7 @@ Em *Configurações → Integrações (API)* (só administrador):
 - **Access token** de 15 minutos, guardado só na memória do navegador. **Refresh token** em cookie `HttpOnly` + `SameSite=Strict`, guardado no banco só como hash e **trocado a cada uso**. Se um token antigo for reutilizado (sinal de roubo), a sessão inteira é revogada.
 - Desativar um usuário, mudar o perfil ou trocar a senha **derruba o acesso em até 10 segundos**, inclusive a conexão em tempo real.
 - **Isolamento por empresa e por setor** em todas as consultas. Atendente só vê conversas dele ou da fila dos seus setores. Eventos em tempo real só vão para quem pode ver.
+- **Iscas (honeypots):** pedir `/.env`, `/wp-login.php`, `/.git` e similares, tentar um login de demonstração antigo ou usar a chave de API falsa `odk_0000exemplo0000chave0000falsa0000` bloqueia o IP (faixa /64 em IPv6; redes internas nunca) por 6 h (`HONEYPOT_BAN_MINUTES`), registra na auditoria e, nos dois últimos casos, mostra um alerta vermelho com som para administradores e supervisores. Detecta e reage; não substitui as defesas acima. Política de relato de falhas em [SECURITY.md](SECURITY.md).
 - Segredos dos canais (tokens da Meta) **criptografados com AES-256-GCM** e nunca devolvidos pela API.
 - **Conteúdo criptografado em repouso**: texto das mensagens, prévias, nomes e arquivos de anexo, análises da IA
   e estado do robô ficam cifrados (AES-256-GCM) no banco e no disco. Redis com senha; backups cifrados com `age`.

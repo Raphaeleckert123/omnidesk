@@ -10,6 +10,7 @@ import { API_SCOPE_KEY, CAN_KEY, IS_PUBLIC, ROLES_KEY } from './decorators.js';
 import { effectivePermissions } from './permissions.js';
 import { ApiKeysService, looksLikeApiKey } from '../integrations/api-keys.service.js';
 import { RedisService } from './redis.service.js';
+import { HoneypotService } from '../security/honeypot.service.js';
 import type { AuthUser, Role } from './types.js';
 
 /** Chave no Redis que marca uma sessão encerrada (logout) até o token de acesso dela expirar. */
@@ -60,7 +61,7 @@ export class TokenVerifier {
 /** Guard global: exige access token válido, exceto em rotas @Public(). */
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
-  constructor(private readonly reflector: Reflector, private readonly tokens: TokenVerifier, private readonly apiKeys: ApiKeysService) {}
+  constructor(private readonly reflector: Reflector, private readonly tokens: TokenVerifier, private readonly apiKeys: ApiKeysService, private readonly honeypot: HoneypotService) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [ctx.getHandler(), ctx.getClass()]);
@@ -71,6 +72,11 @@ export class JwtAuthGuard implements CanActivate {
     const bearer = header?.startsWith('Bearer ') ? header.slice(7).trim() : undefined;
     const xKey = typeof req.headers['x-api-key'] === 'string' ? (req.headers['x-api-key'] as string).trim() : undefined;
     const key = looksLikeApiKey(bearer) ? bearer : xKey;
+    // Chave de API falsa publicada de propósito: quem a usa é bot varrendo o GitHub.
+    if (this.honeypot.isCanaryKey(key)) {
+      await this.honeypot.trip('canary_key', req.ip, { path: req.path });
+      throw new UnauthorizedException('Chave de API inválida, revogada ou fora dos IPs permitidos');
+    }
     const scope = this.reflector.getAllAndOverride<string>(API_SCOPE_KEY, [ctx.getHandler(), ctx.getClass()]);
     if (scope) {
       // API pública: só chave de API (nunca o login de um usuário do painel).
