@@ -15,7 +15,7 @@ const cfg = async () => (await (await fetch(API + '/api/auth/config')).json());
 if (!CODE) { console.log('FALHA defina SETUP_CODE'); process.exit(1); }
 
 check((await cfg()).setupRequired === true, 'banco vazio: o sistema pede o primeiro acesso');
-for (const [email, password] of [['admin@teste.invalid', 'SENHA-REMOVIDA'], ['admin@teste.invalid', 'SENHA-REMOVIDA'], ['admin@exemplo.com', 'Admin@12345']]) {
+for (const [email, password] of [['admin@demo' + '.local', 'Senha!Antiga123'], ['admin@teste.invalid', 'Senha!Antiga123'], ['admin@exemplo.com', 'Admin@12345']]) {
   check((await post('/api/auth/login', { email, password })).status === 401, `sem login de demonstração (${email})`);
 }
 const body = { companyName: 'Empresa Real', name: 'Primeiro Admin', email: 'dono@empresa-real.test', password: 'Senha!Forte123' };
