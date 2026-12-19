@@ -107,6 +107,7 @@ export class WebchatController {
     const channel = await this.channels.findOneByOrFail({ id: v.channelId, tenantId: v.tenantId });
     const contact = await this.contacts.findOneByOrFail({ id: v.contactId, tenantId: v.tenantId });
     const msg = await this.conversations.handleInbound({ channel, contact, body: dto.body });
+    if (!msg) throw new HttpException('No momento não é possível abrir um novo atendimento. Tente novamente em alguns minutos.', HttpStatus.TOO_MANY_REQUESTS);
     return toVisitorMessage(msg, null);
   }
 

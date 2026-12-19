@@ -1,7 +1,8 @@
-import { BadRequestException, Body, Controller, Get, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Post, Put } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { FloodGuardService, floodOf } from '../security/flood-guard.service.js';
 import { inboundOf, normalizeDomain } from '../security/inbound-guard.service.js';
 import { queueOf } from './queue-settings.js';
 import { csatOf } from '../conversations/csat.js';
@@ -56,9 +57,21 @@ class InboundDto {
   @IsArray() @ArrayMaxSize(200) @IsString({ each: true }) @MaxLength(253, { each: true }) domains: string[];
 }
 
+class FloodDto {
+  @IsBoolean() enabled: boolean;
+  @IsInt() @Min(0) @Max(10000) perContactPerMin: number;
+  @IsInt() @Min(0) @Max(100000) newPerMin: number;
+  @IsInt() @Min(1) @Max(1440) containMin: number;
+  @IsString() @MaxLength(600) notice: string;
+}
+
+class ReleaseDto {
+  @IsString() @MaxLength(40) channelId: string;
+}
+
 @Controller('settings')
 export class SettingsController {
-  constructor(private readonly audit: AuditService, @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>) {}
+  constructor(private readonly audit: AuditService, @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>, private readonly flood: FloodGuardService) {}
 
   /** Qualquer usuário pode consultar (o painel mostra se está dentro do horário). */
   @Get('business-hours')
@@ -139,5 +152,29 @@ export class SettingsController {
     await this.tenants.update(user.tenantId, { settings: { ...t.settings, inbound } });
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'settings.inbound', ip, meta: { linksMode: inbound.links.mode, domains: inbound.links.domains.length, maxMB: inbound.files.maxMB } });
     return inbound;
+  }
+
+  @Roles('admin', 'supervisor')
+  @Get('flood')
+  floodStatus(@CurrentUser() user: AuthUser) { return this.flood.status(user.tenantId); }
+
+  @Roles('admin')
+  @Put('flood')
+  async putFlood(@CurrentUser() user: AuthUser, @Body() dto: FloodDto, @ClientIp() ip: string) {
+    const t = await this.tenants.findOneByOrFail({ id: user.tenantId });
+    const flood = floodOf({ flood: dto });
+    await this.tenants.update(user.tenantId, { settings: { ...t.settings, flood } });
+    this.flood.forget(user.tenantId);
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'settings.flood', ip, meta: { ...flood, notice: undefined } });
+    return this.flood.status(user.tenantId);
+  }
+
+  /** Encerra a contenção de um canal antes do prazo (o ataque ou o pico passou). */
+  @Roles('admin', 'supervisor')
+  @Post('flood/release')
+  @HttpCode(200)
+  async releaseFlood(@CurrentUser() user: AuthUser, @Body() dto: ReleaseDto, @ClientIp() ip: string) {
+    await this.flood.release(user.tenantId, dto.channelId, user.id, ip);
+    return this.flood.status(user.tenantId);
   }
 }

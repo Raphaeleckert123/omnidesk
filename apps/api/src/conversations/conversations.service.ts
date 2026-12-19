@@ -1,3 +1,4 @@
+import { FloodGuardService } from '../security/flood-guard.service.js';
 import { InboundGuardService } from '../security/inbound-guard.service.js';
 import { queueOf } from '../settings/queue-settings.js';
 import { breakerOf, breakerPaused } from '../ai/ai-breaker.service.js';
@@ -62,6 +63,7 @@ export class ConversationsService {
     private readonly customers: CustomersService,
     private readonly campaigns: CampaignsService,
     private readonly inboundGuard: InboundGuardService,
+    private readonly flood: FloodGuardService,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
     @InjectRepository(ConversationEvent) private readonly events: Repository<ConversationEvent>,
@@ -74,8 +76,11 @@ export class ConversationsService {
   // ================= Entrada (cliente → empresa) =================
 
   /** Processa uma mensagem recebida de qualquer canal. */
-  async handleInbound(input: InboundMessage): Promise<Message> {
+  async handleInbound(input: InboundMessage): Promise<Message | null> {
     const { channel, contact } = input;
+    // Flood: cliente que dispara mensagens sem parar, ou canal em contenção, não chega a abrir atendimento (null = descartada).
+    if (!(await this.flood.admit(channel, contact))) return null;
+    let openedNew = false;
     // Proteção da entrada: links fora da lista permitida saem do texto; arquivos passam pelos limites da empresa.
     const guard = await this.inboundGuard.settings(channel.tenantId);
     const filtered = this.inboundGuard.filterLinks(guard, input.body);
@@ -102,6 +107,7 @@ export class ConversationsService {
         if (answered) return answered;
       }
       const isNew = !conv;
+      if (isNew) openedNew = true;
       if (!conv) {
         conv = await em.save(Conversation, em.create(Conversation, {
           tenantId: channel.tenantId, contactId: contact.id, channelId: channel.id, status: 'bot', lastMessageAt: new Date(),
@@ -220,6 +226,7 @@ export class ConversationsService {
       return { conv, inbound };
     });
 
+    if (openedNew) void this.flood.countNew(channel);
     await this.messaging.publish(conv, inbound);
     if (inbound.type === 'audio' && inbound.mediaId) void this.transcription.enqueue(inbound.mediaId, 'audio').catch(() => undefined);
     if (channel.type === 'webchat') {

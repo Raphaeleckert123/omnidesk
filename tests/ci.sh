@@ -68,6 +68,9 @@ node atendimento.test.mjs
 # Automação por eventos
 fresh
 node automacao.test.mjs
+# Flood de atendimentos: limite por cliente e contenção por canal
+fresh
+node flood.test.mjs
 # Mensagens de erro: nada interno escorre para quem provoca erros
 fresh
 node erros-seguros.test.mjs
