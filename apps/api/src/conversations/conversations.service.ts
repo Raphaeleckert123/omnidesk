@@ -1,3 +1,4 @@
+import { queueOf } from '../settings/queue-settings.js';
 import { breakerOf, breakerPaused } from '../ai/ai-breaker.service.js';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
@@ -181,6 +182,12 @@ export class ConversationsService {
             Object.assign(conv, { status: 'queued', departmentId: dept.id });
             routeDept = dept.id;
             if (decision.announce) await say(`Certo! Encaminhamos você para o setor ${dept.name}. Aguarde, logo um atendente irá responder.`);
+            // Alta demanda: fila grande no setor → avisa o cliente na hora, com a quantidade de pessoas na frente.
+            const demand = queueOf((await em.findOneBy(Tenant, { id: channel.tenantId }))?.settings).highDemand;
+            if (demand.enabled && channel.type !== 'voice') {
+              const ahead = (await em.countBy(Conversation, { tenantId: channel.tenantId, departmentId: dept.id, status: 'queued' })) - 1;
+              if (ahead >= demand.queueAbove) await say(demand.message.replace(/\{\{fila\}\}/g, String(ahead)), { event: 'high_demand', ahead });
+            }
             // No menu simples, avisa automaticamente quando está fora do expediente.
             if (!channel.settings?.flowId) {
               const tenant = await em.findOneBy(Tenant, { id: channel.tenantId });
@@ -508,6 +515,8 @@ export class ConversationsService {
 
     const previous = conv.assignedUserId;
     const msgs = await this.ds.transaction(async (em) => {
+      // Limite de simultâneos para quem puxa da fila à mão (configurável: por atendente e folga geral). Trava o usuário para duas puxadas não passarem juntas.
+      if (conv.status === 'queued') await this.checkPullLimit(em, user);
       const locked = await this.lockConversation(em, user.tenantId, id);
       if (locked.status !== conv.status || locked.assignedUserId !== conv.assignedUserId) {
         throw new BadRequestException('A conversa mudou de estado. Atualize a tela.');
@@ -524,6 +533,17 @@ export class ConversationsService {
     await this.event(conv, user, 'accepted', previous ? { from: previous } : null);
     if (previous) await this.freeSlot(user.tenantId, previous);
     return this.messaging.view(id);
+  }
+
+  private async checkPullLimit(em: EntityManager, user: AuthUser) {
+    const tenant = await em.findOneByOrFail(Tenant, { id: user.tenantId });
+    const q = queueOf(tenant.settings);
+    if (q.pullMode === 'off' || (q.supervisorsExempt && isSupervisor(user))) return;
+    await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`pull:${user.id}`]);
+    const me = await em.findOneByOrFail(User, { id: user.id });
+    const limit = me.maxConcurrent + q.pullExtra;
+    const open = await em.countBy(Conversation, { tenantId: user.tenantId, assignedUserId: user.id, status: 'open' });
+    if (open >= limit) throw new BadRequestException(`Você já está com ${open} atendimento(s) abertos (limite: ${limit}). Finalize ou transfira algum antes de puxar outro.`);
   }
 
   async transfer(user: AuthUser, id: string, dto: TransferDto) {

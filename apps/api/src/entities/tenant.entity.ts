@@ -104,7 +104,20 @@ export interface AiBreakerSettings {
   state?: { active: boolean; source: 'manual' | 'queue' | 'tokens'; since: string; by?: string | null; calmSince?: string | null };
 }
 
+/** Regras da fila para o atendente que puxa uma conversa à mão (a distribuição automática sempre respeita o limite de cada um). */
+export interface QueueSettings {
+  /** block = não deixa passar do limite do atendente (+ folga); off = sem limite ao puxar. */
+  pullMode: 'block' | 'off';
+  /** Vagas extras além do limite de cada atendente, só para quem puxa à mão. */
+  pullExtra: number;
+  /** Supervisores e administradores podem passar do limite (assumir conversas). */
+  supervisorsExempt: boolean;
+  /** Aviso automático ao cliente que entra numa fila grande. */
+  highDemand: { enabled: boolean; queueAbove: number; message: string };
+}
+
 export interface TenantSettings {
+  queue?: QueueSettings;
   aiBreaker?: AiBreakerSettings;
   privacy?: PrivacySettings;
   businessHours?: BusinessHours;
