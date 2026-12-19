@@ -151,7 +151,22 @@ export interface FloodSettings {
   notice: string;
 }
 
+/** Modo incidente: aviso automático de falha em massa, com previsão de normalização, sem entrar na fila. */
+export interface IncidentSettings {
+  /** Abre o incidente sozinho quando a fila chega a este tamanho (0 = só pelo botão). */
+  autoQueueAbove: number;
+  /** Encerra sozinho (incidente aberto pela fila) quando a fila cai a este tamanho ou menos. */
+  recoverBelow: number;
+  /** Minutos de calma antes de encerrar sozinho. */
+  cooldownMin: number;
+  /** Texto padrão do aviso. */
+  defaultMessage: string;
+  /** Texto enviado a quem pediu para ser avisado. */
+  resolutionMessage: string;
+}
+
 export interface TenantSettings {
+  incident?: IncidentSettings;
   flood?: FloodSettings;
   inbound?: InboundGuardSettings;
   queue?: QueueSettings;

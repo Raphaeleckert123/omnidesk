@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -36,6 +37,19 @@ export class ChannelDispatcher {
     @InjectRepository(Message) private readonly messages: Repository<Message>,
     @InjectRepository(Media) private readonly media: Repository<Media>,
   ) {}
+
+  /**
+   * Envia um texto avulso a um contato, sem abrir conversa (aviso de contenção, de incidente...). Devolve se saiu.
+   * No WhatsApp só vale dentro da janela de 24h; e-mail e telefone não recebem avisos avulsos.
+   */
+  async sendDirect(channelId: string, contact: Contact, body: string): Promise<boolean> {
+    const channel = await this.channels.findOneBy({ id: channelId });
+    if (!channel || channel.type === 'email' || channel.type === 'voice') return false;
+    const message: Message = Object.assign(new Message(), { id: randomUUID(), tenantId: channel.tenantId, senderType: 'bot', type: 'text', body, internal: false, createdAt: new Date(), deliveryStatus: 'pending' });
+    const stub = Object.assign(new Conversation(), { id: randomUUID(), tenantId: channel.tenantId, channelId, contactId: contact.id, lastInboundAt: new Date() });
+    await this.deliver(stub, message);
+    return (message.deliveryStatus as string) !== 'failed';
+  }
 
   async deliver(conversation: Conversation, message: Message): Promise<void> {
     if (message.internal) return;
