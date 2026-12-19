@@ -11,6 +11,7 @@ export const PERMISSIONS = {
   'customers.fields': { label: 'Gerenciar campos personalizados de clientes', roles: ['admin', 'supervisor'] },
   'customers.delete': { label: 'Excluir clientes', roles: ['admin'] },
   'suppliers.delete': { label: 'Excluir fornecedores', roles: ['admin'] },
+  'automation.manage': { label: 'Gerenciar automações', roles: ['admin', 'supervisor'] },
   'tags.manage': { label: 'Gerenciar etiquetas', roles: ['admin', 'supervisor'] },
   'audit.view': { label: 'Ver a auditoria', roles: ['admin'] },
 } as const satisfies Record<string, { label: string; roles: readonly Role[] }>;

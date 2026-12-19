@@ -2,6 +2,7 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
+import { announceConversationEvent } from './conversation-events.js';
 import { protocolOf } from './conversation-view.js';
 
 const TICK_MS = Math.max(200, Number(process.env.SLA_TICK_MS) || 60_000);
@@ -68,5 +69,6 @@ export class SlaService implements OnModuleInit, OnModuleDestroy {
     this.realtime.toAgents(targets, 'alert', payload);
     await this.ds.query(`INSERT INTO conversation_events ("tenantId", "conversationId", type, detail) VALUES ($1, $2, $3, $4)`,
       [r.tenantId, r.id, kind === 'sla' ? 'sla_breached' : 'stalled', JSON.stringify({ minutes: r.minutes ?? null, firstResponse: r.firstResponse ?? null })]);
+    announceConversationEvent({ type: kind === 'sla' ? 'sla_breached' : 'stalled', tenantId: r.tenantId, conversationId: r.id, detail: { minutes: r.minutes ?? null, firstResponse: r.firstResponse ?? null } });
   }
 }

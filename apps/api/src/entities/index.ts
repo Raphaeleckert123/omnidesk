@@ -22,11 +22,12 @@ import { VoiceCall } from './voice-call.entity.js';
 import { InternalCall } from './internal-call.entity.js';
 import { Tag } from './tag.entity.js';
 import { Customer } from './customer.entity.js';
+import { AutomationRule, AutomationRun } from './automation.entity.js';
 import { Campaign, CampaignListRow, CampaignSend } from './campaign.entity.js';
 import { ApiKey, Webhook, WebhookDelivery } from './integration.entity.js';
 
 export { AiUsage, BackupRun, BackupSettings, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, CustomFieldDef, WhatsAppCall, ApiKey, Webhook, WebhookDelivery };
 
 export const ENTITIES = [
-  AiUsage, BackupRun, BackupSettings, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, CustomFieldDef, WhatsAppCall, ApiKey, Webhook, WebhookDelivery,
+  AiUsage, BackupRun, BackupSettings, KnowledgeArticle, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, AutomationRule, AutomationRun, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, CustomFieldDef, WhatsAppCall, ApiKey, Webhook, WebhookDelivery,
 ];
