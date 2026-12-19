@@ -41,7 +41,7 @@ check(sealed === media.length, `disco: ${sealed}/${media.length} arquivos de ane
 
 // A API continua entregando tudo em claro para quem tem acesso
 const login = await (await fetchRL(`${API}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ email: 'admin@teste.invalid', password: 'SENHA-REMOVIDA' }) })).json();
+  body: JSON.stringify({ email: 'admin@teste.invalid', password: process.env.SEED_PASSWORD }) })).json();
 const H = { Authorization: `Bearer ${login.accessToken}` };
 const list = await (await fetchRL(`${API}/api/conversations?view=all`, { headers: H })).json();
 const items = list.items ?? list;

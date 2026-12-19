@@ -23,12 +23,12 @@ async function http(method, path, body, token) {
 }
 
 // Login dos atendentes
-const adminLogin = (await http('POST', '/api/auth/login', { email: 'admin@teste.invalid', password: 'SENHA-REMOVIDA' })).data;
+const adminLogin = (await http('POST', '/api/auth/login', { email: 'admin@teste.invalid', password: process.env.SEED_PASSWORD })).data;
 const KEY = (await http('GET', '/api/channels', null, adminLogin.accessToken)).data.find((c) => c.type === 'webchat').publicKey;
-const ana = (await http('POST', '/api/auth/login', { email: 'ana@teste.invalid', password: 'SENHA-REMOVIDA' })).data;
+const ana = (await http('POST', '/api/auth/login', { email: 'ana@teste.invalid', password: process.env.SEED_PASSWORD })).data;
 check(!!ana.accessToken, 'login da Ana');
-const bruno = (await http('POST', '/api/auth/login', { email: 'bruno@teste.invalid', password: 'SENHA-REMOVIDA' })).data;
-const sup = (await http('POST', '/api/auth/login', { email: 'supervisor@teste.invalid', password: 'SENHA-REMOVIDA' })).data;
+const bruno = (await http('POST', '/api/auth/login', { email: 'bruno@teste.invalid', password: process.env.SEED_PASSWORD })).data;
+const sup = (await http('POST', '/api/auth/login', { email: 'supervisor@teste.invalid', password: process.env.SEED_PASSWORD })).data;
 const bad = await http('POST', '/api/auth/login', { email: 'ana@teste.invalid', password: 'errada' });
 check(bad.status === 401, 'senha errada recusada');
 check((await http('GET', '/api/conversations?view=mine')).status === 401, 'rota protegida sem token');

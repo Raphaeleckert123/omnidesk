@@ -41,7 +41,7 @@ async function until(fn, ms = 15000, step = 250) {
 const mock = await startMock(4010);
 const db = new Client({ connectionString: process.env.DATABASE_URL });
 await db.connect();
-const login = async (email) => (await http('POST', '/api/auth/login', { email, password: 'SENHA-REMOVIDA' })).data.accessToken;
+const login = async (email) => (await http('POST', '/api/auth/login', { email, password: process.env.SEED_PASSWORD })).data.accessToken;
 const T = await login('admin@teste.invalid');
 const ANA = await login('ana@teste.invalid');
 const depts = (await http('GET', '/api/departments', null, T)).data;
@@ -270,11 +270,14 @@ const next = r3 ? new Date(r3.nextRunAt).getTime() - Date.now() : 0;
 check(r3 && next > 23 * 3600_000 && next <= 24 * 3600_000, 'rotina diária: depois de enviar, fica agendada para o dia seguinte');
 
 const many = 'telefone\n' + Array.from({ length: 5 }, (_, i) => `1194444000${i}`).join('\n');
+const minute0 = Math.floor(Date.now() / 60_000);
 const c4 = (await http('POST', '/api/campaigns', { name: 'Devagar', channelId: wa.id, template: { name: 'aviso_simples', language: 'pt_BR', variables: [] }, audience: { source: 'csv' }, csv: many, ratePerMinute: 2 }, T)).data;
 const s4 = await until(async () => { const c = (await http('GET', `/api/campaigns/${c4.id}`, null, T)).data; return (c.stats.sent ?? 0) >= 2 ? c : null; }, 8000);
 await sleep(2000);
 const s4b = (await http('GET', `/api/campaigns/${c4.id}`, null, T)).data;
-check(s4 && s4b.stats.sent === 2 && s4b.stats.pending === 3, `vazão: respeita o limite por minuto (${s4b.stats.sent} enviados, ${s4b.stats.pending} na fila)`);
+// O limite é por minuto do relógio: se o minuto virou durante o teste, cabem mais 2 envios (2 por minuto atravessado).
+const spanned = Math.floor(Date.now() / 60_000) - minute0 + 1;
+check(s4 && s4b.stats.sent >= 2 && s4b.stats.sent <= 2 * spanned && s4b.stats.sent + s4b.stats.pending === 5, `vazão: respeita o limite por minuto (${s4b.stats.sent} enviados, ${s4b.stats.pending} na fila, ${spanned} minuto(s))`);
 check((await http('POST', `/api/campaigns/${c4.id}/pause`, null, T)).data.status === 'paused', 'pausar');
 check((await http('PATCH', `/api/campaigns/${c4.id}`, { ratePerMinute: 5 }, T)).status === 200, 'alterar campanha pausada');
 check((await http('POST', `/api/campaigns/${c4.id}/resume`, null, T)).data.status === 'running', 'retomar continua de onde parou');

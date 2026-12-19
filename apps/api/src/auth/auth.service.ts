@@ -1,11 +1,11 @@
 import type { Role } from '../common/types.js';
 import { effectivePermissions } from '../common/permissions.js';
 import { sel } from '../common/types.js';
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, UnauthorizedException, type OnApplicationBootstrap } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import * as argon2 from 'argon2';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { generateSecret, generateURI, verify as verifyTotp } from 'otplib';
 import QRCode from 'qrcode';
 import { DataSource, IsNull, Repository } from 'typeorm';
@@ -14,7 +14,7 @@ import { decrypt, encrypt, randomToken, sha256 } from '../common/crypto.js';
 import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
 import { Department, DepartmentMember, RefreshToken, Tenant, User } from '../entities/index.js';
-import type { SignupDto } from './auth.dto.js';
+import type { SetupDto, SignupDto } from './auth.dto.js';
 import { LoginGuardService } from './login-guard.service.js';
 import { RedisService } from '../common/redis.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
@@ -37,7 +37,11 @@ export interface PublicUser {
 const DUMMY_HASH = await argon2.hash('senha-inexistente-para-tempo-constante');
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnApplicationBootstrap {
+  private readonly log = new Logger('Setup');
+  /** Código do primeiro acesso: o do .env (SETUP_CODE) ou um sorteado a cada subida e mostrado só no log do servidor. */
+  private readonly setupCode = config.setupCode ?? randomToken(12);
+
   constructor(
     private readonly jwt: JwtService,
     private readonly audit: AuditService,
@@ -60,15 +64,55 @@ export class AuthService {
     if (await this.users.existsBy({ email })) throw new ConflictException('E-mail já cadastrado');
 
     const passwordHash = await AuthService.hashPassword(dto.password);
-    const user = await this.ds.transaction(async (em) => {
-      const slugBase = dto.companyName.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'empresa';
-      const tenant = await em.save(Tenant, em.create(Tenant, { name: dto.companyName, slug: `${slugBase}-${randomToken(4).toLowerCase()}` }));
-      const u = await em.save(User, em.create(User, { tenantId: tenant.id, name: dto.name, email, passwordHash, role: 'admin' }));
-      const dept = await em.save(Department, em.create(Department, { tenantId: tenant.id, name: 'Atendimento', distribution: 'least_busy' }));
-      await em.save(DepartmentMember, { departmentId: dept.id, userId: u.id, tenantId: tenant.id });
-      return u;
-    });
+    const user = await this.ds.transaction((em) => this.createCompany(em, dto, email, passwordHash));
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'tenant.signup', ip: meta.ip });
+    return this.issueSession(user, meta);
+  }
+
+
+  private async createCompany(em: DataSource['manager'], dto: { companyName: string; name: string }, email: string, passwordHash: string) {
+    const slugBase = dto.companyName.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'empresa';
+    const tenant = await em.save(Tenant, em.create(Tenant, { name: dto.companyName, slug: `${slugBase}-${randomToken(4).toLowerCase()}` }));
+    const u = await em.save(User, em.create(User, { tenantId: tenant.id, name: dto.name, email, passwordHash, role: 'admin' }));
+    const dept = await em.save(Department, em.create(Department, { tenantId: tenant.id, name: 'Atendimento', distribution: 'least_busy' }));
+    await em.save(DepartmentMember, { departmentId: dept.id, userId: u.id, tenantId: tenant.id });
+    return u;
+  }
+
+  /** Instalação nova: ainda não existe nenhum usuário. */
+  async setupRequired(): Promise<boolean> {
+    return (await this.users.count({ take: 1 })) === 0;
+  }
+
+  async onApplicationBootstrap() {
+    if (await this.setupRequired()) {
+      const line = '='.repeat(64);
+      this.log.warn(`\n${line}\nPRIMEIRO ACESSO: nenhum usuário cadastrado.\nAbra o painel e crie o administrador em /setup.\nCódigo de instalação: ${config.setupCode ? '(o definido em SETUP_CODE)' : this.setupCode}\n${line}`);
+      return;
+    }
+    // Instalações antigas criadas com o seed de demonstração: avisa alto se ainda existir login de demonstração ativo.
+    const demo = await this.users.find({ where: { active: true }, select: sel<User>('id', 'email', 'passwordHash') });
+    for (const u of demo.filter((x) => /@(demo\.local|teste\.invalid)$/i.test(x.email))) {
+      this.log.error(`ATENÇÃO: o usuário de demonstração ${u.email} está ativo. Desative-o (node dist/remove-demo.js) antes de usar em produção.`);
+    }
+  }
+
+  /** Cria a primeira empresa e o administrador. Só funciona enquanto não houver nenhum usuário, e exige o código de instalação. */
+  async setup(dto: SetupDto, meta: SessionMeta): Promise<IssuedSession> {
+    const a = Buffer.from(sha256(dto.setupCode.trim())), b = Buffer.from(sha256(this.setupCode));
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      await this.audit.log({ action: 'setup.bad_code', ip: meta.ip });
+      throw new ForbiddenException('Código de instalação inválido');
+    }
+    const email = dto.email.toLowerCase().trim();
+    const passwordHash = await AuthService.hashPassword(dto.password);
+    const user = await this.ds.transaction(async (em) => {
+      // Trava global: duas requisições juntas não criam dois administradores.
+      await em.query('SELECT pg_advisory_xact_lock(727001)');
+      if ((await em.count(User, { take: 1 })) > 0) throw new ConflictException('O sistema já foi configurado');
+      return this.createCompany(em, dto, email, passwordHash);
+    });
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'tenant.setup', ip: meta.ip });
     return this.issueSession(user, meta);
   }
 

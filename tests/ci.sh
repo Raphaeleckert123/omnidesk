@@ -10,6 +10,8 @@ export DB_SYNC=false ALLOW_SIGNUP=true FLOW_HTTP_ALLOWED_HOSTS=localhost AI_ALLO
   WHATSAPP_GRAPH_URL=http://localhost:4010 ANTHROPIC_BASE_URL=http://localhost:4010 CAMPAIGN_TICK_MS=500 \
   WEBHOOK_TICK_MS=300 WEBHOOK_RETRY_MS=300,300,300,300,300 TELEGRAM_API_URL=http://localhost:4010 EMAIL_POLL_MS=1000 \
   SLA_TICK_MS=500 WA_CALL_RING_MS=1500 WA_CALL_TICK_MS=300 BACKUP_UPLOAD_TICK_MS=300 BACKUP_UPLOAD_RETRY_MS=300,300,300 BACKUP_UPLOAD_PART_BYTES=4096
+# Seed só para testes: senha aleatória a cada execução (não existe senha de demonstração no código) e código do primeiro acesso
+export ALLOW_DEMO_SEED=true SEED_PASSWORD="Ci-$(openssl rand -hex 10)-Aa1" SETUP_CODE="ci-setup-$(openssl rand -hex 8)"
 export MEDIA_DIR="${MEDIA_DIR:-$(mktemp -d)}"
 # Logs da API em arquivo e pasta de backups (o teste de backup confere os dois)
 export LOG_DIR="${LOG_DIR:-$(mktemp -d)}" BACKUP_DIR="${BACKUP_DIR:-$(mktemp -d)}"
@@ -27,10 +29,13 @@ fresh() {
   for _ in $(seq 60); do kill -0 "$API_PID" 2>/dev/null || break; curl -sf localhost:3001/api/health >/dev/null && break; sleep 1; done
   kill -0 "$API_PID" 2>/dev/null || { echo "API encerrou ao subir:"; tail -40 "$LOG"; exit 1; }
   curl -sf localhost:3001/api/health >/dev/null || { echo "API não subiu:"; tail -40 "$LOG"; exit 1; }
-  (cd "$ROOT/apps/api" && node dist/seed.js >/dev/null)
+  [ "${1:-}" = noseed ] || (cd "$ROOT/apps/api" && node dist/seed.js >/dev/null)
 }
 
 cd "$ROOT/tests"
+# Instalação nova (sem seed): primeiro acesso cria o administrador; sem login de demonstração
+fresh noseed
+node primeiro-acesso.test.mjs
 fresh
 node fluxo-atendimento.test.mjs
 node seguranca.test.mjs

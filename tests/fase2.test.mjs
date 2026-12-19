@@ -30,7 +30,7 @@ async function http(method, path, body, token, extra = {}) {
 }
 
 const mock = await startMock(4010);
-const admin = (await http('POST', '/api/auth/login', { email: 'admin@teste.invalid', password: 'SENHA-REMOVIDA' })).data;
+const admin = (await http('POST', '/api/auth/login', { email: 'admin@teste.invalid', password: process.env.SEED_PASSWORD })).data;
 const T = admin.accessToken;
 const depts = (await http('GET', '/api/departments', null, T)).data;
 const comercial = depts.find((d) => d.name === 'Comercial');
@@ -231,7 +231,7 @@ check((await http('POST', `/api/conversations/${waConv.id}/attachments`, big, T)
 // Templates
 const tpls = await http('GET', `/api/channels/${wa.id}/templates`, null, T);
 check(tpls.status === 200 && tpls.data.length === 2 && !tpls.data.some((t) => t.status !== 'APPROVED'), 'templates: só os aprovados são listados');
-const ana = (await http('POST', '/api/auth/login', { email: 'ana@teste.invalid', password: 'SENHA-REMOVIDA' })).data;
+const ana = (await http('POST', '/api/auth/login', { email: 'ana@teste.invalid', password: process.env.SEED_PASSWORD })).data;
 check((await http('GET', `/api/channels/${wa.id}/templates`, null, ana.accessToken)).status === 200, 'templates: atendente também consegue listar');
 
 // Conversa ativa (outbound)

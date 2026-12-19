@@ -34,7 +34,7 @@ async function http(method, path, body, token, raw) {
   const t = await r.text(); let data; try { data = JSON.parse(t); } catch { data = t; }
   return { status: r.status, data, ms };
 }
-const login = async (email, password = 'SENHA-REMOVIDA') => {
+const login = async (email, password = process.env.SEED_PASSWORD) => {
   for (let i = 0; i < 6; i++) { const r = await http('POST', '/api/auth/login', { email, password }); if (r.status === 200) return r.data.accessToken; await sleep(12_000); }
   throw new Error('login falhou: ' + email);
 };
@@ -54,7 +54,7 @@ for (let i = 0; i < AGENTS; i++) {
   let email = seedAgents[i];
   if (!email) {
     email = `carga${i}@teste.invalid`;
-    const c = await http('POST', '/api/users', { name: `Atendente Carga ${i}`, email, password: 'SENHA-REMOVIDA', role: 'agent', maxConcurrent: MAX_CONC, departmentIds: [dept.id] }, admin);
+    const c = await http('POST', '/api/users', { name: `Atendente Carga ${i}`, email, password: process.env.SEED_PASSWORD, role: 'agent', maxConcurrent: MAX_CONC, departmentIds: [dept.id] }, admin);
     if (c.status !== 201) throw new Error('não criou atendente: ' + JSON.stringify(c.data));
   }
   const u = users.find((x) => x.email === email) ?? (await http('GET', '/api/users', undefined, admin)).data.find((x) => x.email === email);

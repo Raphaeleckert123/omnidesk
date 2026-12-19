@@ -64,7 +64,7 @@ const upload = (channelId, name, buf, token) => {
 };
 
 // ---------------- Preparação ----------------
-const login = async (email) => (await http('POST', '/api/auth/login', { email, password: 'SENHA-REMOVIDA' })).data;
+const login = async (email) => (await http('POST', '/api/auth/login', { email, password: process.env.SEED_PASSWORD })).data;
 const admin = await login('admin@teste.invalid');
 const ana = await login('ana@teste.invalid');
 const bruno = await login('bruno@teste.invalid');

@@ -22,7 +22,7 @@ export async function http(method, path, body, token) {
   }
 }
 
-export const login = async (email = 'admin@teste.invalid', password = 'SENHA-REMOVIDA') => {
+export const login = async (email = 'admin@teste.invalid', password = process.env.SEED_PASSWORD) => {
   const r = await http('POST', '/api/auth/login', { email, password });
   if (!r.data?.accessToken) throw new Error(`Login falhou: ${JSON.stringify(r.data)}`);
   return r.data.accessToken;

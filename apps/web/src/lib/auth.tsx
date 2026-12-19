@@ -12,6 +12,7 @@ interface AuthState {
   login(email: string, password: string): Promise<LoginResult>;
   verifyMfa(mfaToken: string, code: string): Promise<void>;
   signup(data: { companyName: string; name: string; email: string; password: string }): Promise<void>;
+  setup(data: { setupCode: string; companyName: string; name: string; email: string; password: string }): Promise<void>;
   logout(): Promise<void>;
   reload(): Promise<void>;
   setUser(u: Me): void;
@@ -56,6 +57,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     async signup(data) {
       await accept(await api.post<{ accessToken: string }>('/auth/signup', data));
+    },
+    async setup(data) {
+      await accept(await api.post<{ accessToken: string }>('/auth/setup', data));
     },
     async logout() {
       await api.post('/auth/logout').catch(() => {});

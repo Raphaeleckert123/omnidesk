@@ -25,7 +25,7 @@ async function http(method, path, body, { token, cookie, headers = {}, raw } = {
 const cookieOf = (sc) => sc?.split(';')[0];
 
 // ---- Refresh token: rotação e detecção de reuso
-const login = await http('POST', '/api/auth/login', { email: 'bruno@teste.invalid', password: 'SENHA-REMOVIDA' });
+const login = await http('POST', '/api/auth/login', { email: 'bruno@teste.invalid', password: process.env.SEED_PASSWORD });
 const c1 = cookieOf(login.setCookie);
 check(login.setCookie.includes('HttpOnly') && login.setCookie.includes('SameSite=Strict'), 'cookie de sessão HttpOnly + SameSite=Strict');
 const r1 = await http('POST', '/api/auth/refresh', undefined, { cookie: c1 });
@@ -37,13 +37,13 @@ const afterReuse = await http('POST', '/api/auth/refresh', undefined, { cookie: 
 check(afterReuse.status === 401, 'após reuso, a sessão inteira é revogada (proteção contra roubo)');
 
 // ---- 2FA
-const s = (await http('POST', '/api/auth/login', { email: 'supervisor@teste.invalid', password: 'SENHA-REMOVIDA' })).data;
+const s = (await http('POST', '/api/auth/login', { email: 'supervisor@teste.invalid', password: process.env.SEED_PASSWORD })).data;
 const setup = (await http('POST', '/api/auth/2fa/setup', {}, { token: s.accessToken })).data;
 check(setup.qrCode?.startsWith('data:image/png'), '2FA: QR code gerado');
 check((await http('POST', '/api/auth/2fa/enable', { code: '000000' }, { token: s.accessToken })).status === 400, '2FA: código errado recusado');
 const en = await http('POST', '/api/auth/2fa/enable', { code: await generate({ secret: setup.secret }) }, { token: s.accessToken });
 check(en.status === 204, '2FA: ativado');
-const step1 = (await http('POST', '/api/auth/login', { email: 'supervisor@teste.invalid', password: 'SENHA-REMOVIDA' })).data;
+const step1 = (await http('POST', '/api/auth/login', { email: 'supervisor@teste.invalid', password: process.env.SEED_PASSWORD })).data;
 check(step1.mfaRequired && !step1.accessToken, '2FA: login exige código e não entrega token');
 check((await http('GET', '/api/auth/me', undefined, { token: step1.mfaToken })).status === 401, '2FA: token intermediário não dá acesso');
 check((await http('POST', '/api/auth/2fa/verify', { mfaToken: step1.mfaToken, code: '123456' })).status === 401, '2FA: código errado no login recusado');
@@ -52,7 +52,7 @@ check(!!step2.data.accessToken, '2FA: login concluído com código válido');
 await http('POST', '/api/auth/2fa/disable', { code: await generate({ secret: setup.secret }) }, { token: step2.data.accessToken });
 
 // ---- Desativar usuário derruba o acesso
-const admin = (await http('POST', '/api/auth/login', { email: 'admin@teste.invalid', password: 'SENHA-REMOVIDA' })).data;
+const admin = (await http('POST', '/api/auth/login', { email: 'admin@teste.invalid', password: process.env.SEED_PASSWORD })).data;
 const newUser = await http('POST', '/api/users', { name: 'Temp', email: 'temp@teste.invalid', password: 'Temp@123456', role: 'agent' }, { token: admin.accessToken });
 check(newUser.status === 201, 'admin cria usuário');
 check((await http('POST', '/api/users', { name: 'X', email: 'x2@teste.invalid', password: 'fraca', role: 'agent' }, { token: admin.accessToken })).status === 400, 'senha fraca recusada');

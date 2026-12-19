@@ -22,7 +22,7 @@ export default function LoginPage() {
   const [allowSignup, setAllowSignup] = useState(false);
 
   useEffect(() => { if (!loading && user) router.replace('/inbox'); }, [loading, user, router]);
-  useEffect(() => { api.get<{ allowSignup: boolean }>('/auth/config').then((c) => setAllowSignup(c.allowSignup)).catch(() => {}); }, []);
+  useEffect(() => { api.get<{ allowSignup: boolean; setupRequired?: boolean }>('/auth/config').then((c) => { setAllowSignup(c.allowSignup); if (c.setupRequired) router.replace('/setup'); }).catch(() => {}); }, []);
 
   async function submit(e: FormEvent) {
     e.preventDefault();

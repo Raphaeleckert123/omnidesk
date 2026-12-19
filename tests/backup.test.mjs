@@ -58,8 +58,8 @@ const BK = {
 const backup = (args, env = {}) => run('sh', ['deploy/backup.sh', ...args], { ...BK, ...env });
 
 // ---- Quem pode ver e pedir backups
-const admin = await login('admin@teste.invalid', 'SENHA-REMOVIDA');
-const agent = await login('ana@teste.invalid', 'SENHA-REMOVIDA');
+const admin = await login('admin@teste.invalid', process.env.SEED_PASSWORD);
+const agent = await login('ana@teste.invalid', process.env.SEED_PASSWORD);
 const other = await login('dona@ia.local', 'Outra@123456'); // administradora de outra empresa (criada no teste da fase 3)
 check((await http('GET', '/api/backups/access', undefined, admin)).data.canManage === true, 'admin da primeira empresa (dona do servidor) gerencia backups');
 check((await http('GET', '/api/backups', undefined, agent)).status === 403, 'atendente não vê backups');

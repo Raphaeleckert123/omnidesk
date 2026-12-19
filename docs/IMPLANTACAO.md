@@ -69,7 +69,7 @@ Pronto quando: nenhum valor do `.env` ficou vazio onde o arquivo pede segredo, e
 
 ```sh
 docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml exec api node dist/seed.js   # só na primeira vez
+docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml logs api | grep -A3 "PRIMEIRO ACESSO"   # código de instalação
 ```
 
 Abra `https://atendimento.suaempresa.com.br` **de dentro da rede da empresa ou da VPN**. O certificado HTTPS é emitido na primeira visita.
@@ -79,7 +79,7 @@ Pronto quando: o painel abre com cadeado, e a mesma URL aberta pelo 4G (sem VPN)
 
 ## Etapa 5 — Primeiro acesso e segurança
 
-1. Entre com o admin criado pelo `seed` (`admin@teste.invalid`) e **troque a senha imediatamente**, ou crie o seu admin e desative os de demonstração.
+1. O sistema **não tem usuário nem senha padrão**. Abra o painel: ele leva à tela de **primeiro acesso** (`/setup`). Digite o código de instalação (do log da API ou do `SETUP_CODE` do `.env`) e crie a empresa e o administrador. Faça isso logo após subir.
 2. Ative o **2FA** em *Minha conta*.
 3. Em **Usuários**, crie a equipe: supervisor e atendentes, cada um com o perfil e as permissões certas. Atendentes novos entram **em pausa**; peça que cliquem em *Disponível*.
 4. Em **Setores**, crie os setores (ex.: Suporte, Financeiro, Vendas) e o **horário de atendimento**.
