@@ -142,3 +142,4 @@ check(!hdr.get('x-powered-by') && !/express|nest/i.test(hdr.get('server') ?? '')
 await db.end();
 if (fails) { console.error(`\n${fails} verificação(ões) falharam`); process.exit(1); }
 console.log('\nTodos os testes de vazamento passaram');
+process.exit(0); // o mock do Telegram mantém o processo vivo
