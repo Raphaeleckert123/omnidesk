@@ -11,6 +11,7 @@ import { config } from '../config.js';
 import { Media } from '../entities/index.js';
 import type { MessageType } from '../entities/message.entity.js';
 import { S3Client } from './s3.js';
+import { inspectUpload, safeFileName } from './upload-safety.js';
 
 export const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
 
@@ -24,17 +25,6 @@ const ALLOWED: Record<string, MessageType> = {
   'application/vnd.ms-excel': 'document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'document',
   'application/vnd.ms-powerpoint': 'document', 'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'document',
   'application/zip': 'document',
-};
-
-/** Confere a assinatura binária dos formatos mais comuns, para não aceitar arquivo disfarçado. */
-const MAGIC: Record<string, (b: Buffer) => boolean> = {
-  'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
-  'image/png': (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
-  'image/gif': (b) => b.subarray(0, 4).toString('latin1') === 'GIF8',
-  'image/webp': (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP',
-  'application/pdf': (b) => b.subarray(0, 5).toString('latin1') === '%PDF-',
-  'audio/wav': (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WAVE',
-  'audio/x-wav': (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WAVE',
 };
 
 export interface MediaView {
@@ -72,18 +62,19 @@ export class MediaService {
     const type = this.typeOf(mimeType);
     if (!type) throw new BadRequestException(`Tipo de arquivo não permitido: ${mimeType}`);
     if (input.buffer.length === 0 || input.buffer.length > maxBytes) throw new BadRequestException(`Arquivo vazio ou maior que ${Math.round(maxBytes / 1048576)} MB`);
-    if (MAGIC[mimeType] && !MAGIC[mimeType]!(input.buffer)) throw new BadRequestException('O conteúdo do arquivo não corresponde ao tipo informado');
+    // Confere o conteúdo de verdade, limita imagem/zip "bomba" e tira GPS e metadados das fotos.
+    const buffer = inspectUpload(mimeType, input.buffer);
 
     const now = new Date();
     let key = `${input.tenantId}/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}/${randomUUID()}`;
     // Anexo cifrado (AES-256-GCM) antes de ir para o disco ou para o armazenamento externo: só a API, com a chave, abre.
     if (this.external(kind)) {
-      await this.s3!.put(key, sealFile(input.buffer));
+      await this.s3!.put(key, sealFile(buffer));
       key = `s3:${key}`;
     } else {
       const path = join(this.root, key);
       await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, sealFile(input.buffer), { mode: 0o600 });
+      await writeFile(path, sealFile(buffer), { mode: 0o600 });
     }
 
     const manager = em ?? this.repo.manager;
@@ -92,9 +83,9 @@ export class MediaService {
       conversationId: input.conversationId,
       fileName: safeFileName(input.fileName, mimeType),
       mimeType,
-      size: input.buffer.length,
+      size: buffer.length,
       storageKey: key,
-      sha256: createHash('sha256').update(input.buffer).digest('hex'),
+      sha256: createHash('sha256').update(buffer).digest('hex'),
     }));
     return { media, type };
   }
@@ -164,14 +155,4 @@ export class MediaService {
   private sign(id: string, exp: number) {
     return createHmac('sha256', this.signKey).update(`${id}.${exp}`).digest('base64url');
   }
-}
-
-const EXT: Record<string, string> = {
-  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3',
-  'audio/mp4': 'm4a', 'video/mp4': 'mp4', 'application/pdf': 'pdf', 'audio/wav': 'wav',
-};
-
-function safeFileName(name: string | undefined, mime: string) {
-  const cleaned = (name ?? '').normalize('NFKC').replace(/[^\p{L}\p{N}._ -]/gu, '_').replace(/^\.+/, '').slice(0, 150).trim();
-  return cleaned || `arquivo.${EXT[mime] ?? 'bin'}`;
 }

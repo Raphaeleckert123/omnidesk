@@ -50,6 +50,7 @@ Cada pasta é um **módulo de negócio**. O padrão é sempre o mesmo: `*.contro
 | `flows/` | Editor/execução de fluxos (chatbot e URA por texto). |
 | `ai/` | IA: assistente por canal, base de conhecimento, transcrição de áudio, resumo e avaliação. Provedores em `providers.ts`. |
 | `voice/` | **PABX:** `voice.service` (URA, fila, distribuição, ligações), `ari.client` (fala com o Asterisk), `asterisk-config` (gera a configuração), `voice-reports.service` (relatórios e CSV), `internal-calls` (ramal↔ramal), `acd.store` (estado da fila no Redis). |
+| `media/` | Anexos (cifrados), disco local ou S3: gravação, link assinado e `upload-safety.ts` (tipo real, bombas de pixel/zip, remoção de GPS/EXIF). |
 | `security/` | **Iscas (honeypots):** `honeypot.service` bloqueia IP que toca em caminho de scanner, login de demonstração antigo ou chave de API falsa. |
 | `automation/` | **Automações:** regras "quando X, faça Y" sobre os eventos do atendimento (SLA, parado, encerrado, reaberto), com histórico e repetição. |
 | `customers/`, `suppliers/` | Cadastro de clientes (com campos personalizados, duplicados, linha do tempo) e fornecedores. |
@@ -58,7 +59,6 @@ Cada pasta é um **módulo de negócio**. O padrão é sempre o mesmo: `*.contro
 | `integrations/` | **API pública** (chaves `odk_…`, escopos), webhooks de saída e geração do OpenAPI. |
 | `privacy/` | LGPD: exportar, anonimizar, retenção, página de privacidade. |
 | `backups/` | Backup agendado, cifrado, com envio para nuvem (S3 compatível). |
-| `media/` | Anexos (cifrados), disco local ou S3. |
 | `audit/` | Registro de quem fez o quê. |
 | `realtime/` | Socket.IO: namespaces `/agents` (painel) e `/webchat` (visitantes), salas por empresa/setor/usuário, adaptador Redis para várias instâncias. |
 | `common/` | Peças compartilhadas: criptografia, guardas de acesso, permissões, rede/IP, cliente HTTP seguro (`safe-fetch`), CSV, telefone. |
