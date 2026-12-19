@@ -16,7 +16,7 @@ import type { AuthUser, Role } from './types.js';
 /** Chave no Redis que marca uma sessão encerrada (logout) até o token de acesso dela expirar. */
 export const revokedSessionKey = (sid: string) => `rv:sid:${sid}`;
 
-interface CachedState { active: boolean; ver: number; role: Role; permissions: string[]; at: number }
+interface CachedState { tid: string; active: boolean; ver: number; role: Role; permissions: string[]; at: number }
 const STATE_TTL_MS = 10_000;
 
 /**
@@ -39,7 +39,8 @@ export class TokenVerifier {
     const state = await this.state(payload.sub);
     if (!state?.active || state.ver !== payload.ver) throw new Error('sessão revogada');
     if (payload.sid && (await this.redis.client.exists(revokedSessionKey(payload.sid)))) throw new Error('sessão encerrada');
-    return { id: payload.sub, tenantId: payload.tid, role: state.role, permissions: state.permissions, name: payload.name, sid: payload.sid };
+    if (state.tid !== payload.tid) throw new Error('empresa do token não confere');
+    return { id: payload.sub, tenantId: state.tid, role: state.role, permissions: state.permissions, name: payload.name, sid: payload.sid };
   }
 
   invalidate(userId: string) {
@@ -49,9 +50,9 @@ export class TokenVerifier {
   private async state(userId: string): Promise<CachedState | null> {
     const hit = this.cache.get(userId);
     if (hit && Date.now() - hit.at < STATE_TTL_MS) return hit;
-    const u = await this.users.findOne({ where: { id: userId }, select: sel<User>('id', 'active', 'tokenVersion', 'role', 'permissionsExtra', 'permissionsRevoked') });
+    const u = await this.users.findOne({ where: { id: userId }, select: sel<User>('id', 'tenantId', 'active', 'tokenVersion', 'role', 'permissionsExtra', 'permissionsRevoked') });
     if (!u) return null;
-    const s = { active: u.active, ver: u.tokenVersion, role: u.role, permissions: effectivePermissions(u.role, u.permissionsExtra, u.permissionsRevoked), at: Date.now() };
+    const s = { tid: u.tenantId, active: u.active, ver: u.tokenVersion, role: u.role, permissions: effectivePermissions(u.role, u.permissionsExtra, u.permissionsRevoked), at: Date.now() };
     this.cache.set(userId, s);
     if (this.cache.size > 10_000) this.cache.clear();
     return s;
