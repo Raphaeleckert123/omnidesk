@@ -73,7 +73,8 @@ check(!!conv && conv.priority === 0, 'atendimento novo em prioridade normal');
 await db.query('UPDATE conversations SET "createdAt" = now() - interval \'10 minutes\' WHERE id = $1', [conv.id]);
 const urgent = await until(async () => (await db.query('SELECT 1 FROM conversations WHERE id = $1 AND priority = 2', [conv.id])).rows[0]);
 check(!!urgent, 'SLA estourado: a automação subiu a prioridade para urgente');
-const ev = (await http('GET', `/api/conversations/${conv.id}/events`, undefined, sup)).data;
+// O evento é gravado logo depois da mudança de prioridade: espera ele aparecer em vez de supor que já está lá.
+const ev = await until(async () => { const l = (await http('GET', `/api/conversations/${conv.id}/events`, undefined, sup)).data; return Array.isArray(l) && l.some((e) => e.type === 'priority') ? l : null; }) ?? [];
 check(ev.some((e) => e.type === 'priority' && e.userName === 'Automação'), 'histórico mostra que foi a Automação');
 const runs = await until(async () => { const r = (await http('GET', '/api/automations/runs', undefined, sup)).data; return r.find((x) => x.ruleId === ruleA.id && x.status === 'ok'); });
 check(!!runs && runs.progress === 3 && runs.attempts === 1 && runs.conversationId === conv.id, 'histórico registra a execução (3 ações, 1 tentativa)');
