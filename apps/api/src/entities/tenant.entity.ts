@@ -116,7 +116,27 @@ export interface QueueSettings {
   highDemand: { enabled: boolean; queueAbove: number; message: string };
 }
 
+/** Proteção da entrada dos canais: limites de arquivo e lista de links permitidos nas mensagens recebidas. */
+export interface InboundGuardSettings {
+  files: {
+    /** Tamanho máximo por arquivo recebido (MB, até 16). */
+    maxMB: number;
+    /** Arquivos por minuto de um mesmo cliente (0 = sem limite). */
+    perMinute: number;
+    /** Megabytes por dia de um mesmo cliente (0 = sem limite). */
+    dailyMB: number;
+    /** Tipos aceitos dos clientes. */
+    allow: Array<'image' | 'audio' | 'video' | 'document'>;
+  };
+  links: {
+    /** off = não mexe nos links; whitelist = só os domínios da lista passam, o resto é removido da mensagem. */
+    mode: 'off' | 'whitelist';
+    domains: string[];
+  };
+}
+
 export interface TenantSettings {
+  inbound?: InboundGuardSettings;
   queue?: QueueSettings;
   aiBreaker?: AiBreakerSettings;
   privacy?: PrivacySettings;

@@ -1,3 +1,4 @@
+import { InboundGuardService } from '../security/inbound-guard.service.js';
 import { queueOf } from '../settings/queue-settings.js';
 import { breakerOf, breakerPaused } from '../ai/ai-breaker.service.js';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -60,6 +61,7 @@ export class ConversationsService {
     private readonly transcription: TranscriptionService,
     private readonly customers: CustomersService,
     private readonly campaigns: CampaignsService,
+    private readonly inboundGuard: InboundGuardService,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
     @InjectRepository(ConversationEvent) private readonly events: Repository<ConversationEvent>,
@@ -74,6 +76,11 @@ export class ConversationsService {
   /** Processa uma mensagem recebida de qualquer canal. */
   async handleInbound(input: InboundMessage): Promise<Message> {
     const { channel, contact } = input;
+    // Proteção da entrada: links fora da lista permitida saem do texto; arquivos passam pelos limites da empresa.
+    const guard = await this.inboundGuard.settings(channel.tenantId);
+    const filtered = this.inboundGuard.filterLinks(guard, input.body);
+    if (filtered.text !== input.body) input = { ...input, body: filtered.text as string, meta: { ...input.meta, ...(filtered.blocked.length ? { blockedLinks: filtered.blocked } : {}) } };
+    const guardNotes: string[] = filtered.blocked.length ? [`🔗 Link removido da mensagem (fora da lista de links permitidos): ${filtered.blocked.join(', ')}`] : [];
     const pending: { conv: Conversation; msg: Message }[] = [];
     let routeDept: string | null = null;
     let closed = false;
@@ -104,12 +111,18 @@ export class ConversationsService {
       let mediaId: string | null = null;
       let type: Message['type'] = 'text';
       if (input.attachment) {
-        try {
-          const saved = await this.media.save({ tenantId: channel.tenantId, conversationId: conv.id, ...input.attachment }, em);
-          mediaId = saved.media.id;
-          type = saved.type;
-        } catch (err) {
-          this.logger.warn(`Anexo recebido recusado: ${(err as Error).message}`);
+        const why = await this.inboundGuard.checkFile(guard, contact.id, input.attachment, this.media.typeOf(input.attachment.mimeType));
+        if (why) {
+          guardNotes.push(`🚫 Arquivo recusado: ${why}.`);
+        } else {
+          try {
+            const saved = await this.media.save({ tenantId: channel.tenantId, conversationId: conv.id, ...input.attachment }, em, guard.files.maxMB * 1_048_576);
+            mediaId = saved.media.id;
+            type = saved.type;
+          } catch (err) {
+            this.logger.warn(`Anexo recebido recusado: ${(err as Error).message}`);
+            guardNotes.push(`🚫 Arquivo recusado: ${(err as { response?: { message?: string } }).response?.message ?? 'não passou na verificação de segurança'}.`);
+          }
         }
       }
       const inbound = await this.messaging.save(conv, {
@@ -121,6 +134,7 @@ export class ConversationsService {
       const note = async (body: string, meta: Record<string, unknown> | null = null) =>
         pending.push({ conv: conv!, msg: await this.messaging.save(conv!, { senderType: 'system', body, meta, internal: true }, em) });
 
+      for (const g of guardNotes) await note(g, { event: 'inbound_guard' });
       if (isNew) {
         // Cliente que volta: reconhecido pelo telefone (cadastro de clientes).
         const known = await this.customers.recognize(contact, em);

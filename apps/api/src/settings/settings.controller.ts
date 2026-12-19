@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Get, Put } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { inboundOf, normalizeDomain } from '../security/inbound-guard.service.js';
 import { queueOf } from './queue-settings.js';
 import { csatOf } from '../conversations/csat.js';
 import { Repository } from 'typeorm';
@@ -44,6 +45,15 @@ class QueueDto {
   @IsBoolean() demandEnabled: boolean;
   @IsInt() @Min(1) @Max(10000) demandAbove: number;
   @IsString() @MaxLength(600) demandMessage: string;
+}
+
+class InboundDto {
+  @IsInt() @Min(1) @Max(16) maxMB: number;
+  @IsInt() @Min(0) @Max(1000) perMinute: number;
+  @IsInt() @Min(0) @Max(100000) dailyMB: number;
+  @IsArray() @IsIn(['image', 'audio', 'video', 'document'], { each: true }) allow: Array<'image' | 'audio' | 'video' | 'document'>;
+  @IsIn(['off', 'whitelist']) linksMode: 'off' | 'whitelist';
+  @IsArray() @ArrayMaxSize(200) @IsString({ each: true }) @MaxLength(253, { each: true }) domains: string[];
 }
 
 @Controller('settings')
@@ -111,5 +121,23 @@ export class SettingsController {
     await this.tenants.update(user.tenantId, { settings: { ...t.settings, queue } });
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'settings.queue', ip, meta: { ...queue } });
     return queue;
+  }
+
+  @Roles('admin', 'supervisor')
+  @Get('inbound')
+  async getInbound(@CurrentUser() user: AuthUser) {
+    return inboundOf((await this.tenants.findOneByOrFail({ id: user.tenantId })).settings);
+  }
+
+  @Roles('admin')
+  @Put('inbound')
+  async putInbound(@CurrentUser() user: AuthUser, @Body() dto: InboundDto, @ClientIp() ip: string) {
+    const bad = dto.domains.filter((d) => !normalizeDomain(d));
+    if (bad.length) throw new BadRequestException(`Domínio inválido: ${bad.slice(0, 3).join(', ')}`);
+    const t = await this.tenants.findOneByOrFail({ id: user.tenantId });
+    const inbound = inboundOf({ inbound: { files: { maxMB: dto.maxMB, perMinute: dto.perMinute, dailyMB: dto.dailyMB, allow: dto.allow }, links: { mode: dto.linksMode, domains: dto.domains } } });
+    await this.tenants.update(user.tenantId, { settings: { ...t.settings, inbound } });
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'settings.inbound', ip, meta: { linksMode: inbound.links.mode, domains: inbound.links.domains.length, maxMB: inbound.files.maxMB } });
+    return inbound;
   }
 }
