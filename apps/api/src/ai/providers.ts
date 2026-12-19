@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { safeFetch } from '../common/safe-fetch.js';
 import { CLAUDE_FALLBACK_MODELS, PROVIDERS, type AiProviderId } from './ai-config.js';
 
-export type AiErrorCode = 'not_configured' | 'budget' | 'refused' | 'invalid_output' | 'provider_error';
+export type AiErrorCode = 'not_configured' | 'paused' | 'budget' | 'refused' | 'invalid_output' | 'provider_error';
 
 export class AiError extends Error {
   constructor(public readonly code: AiErrorCode, message: string) { super(message); }

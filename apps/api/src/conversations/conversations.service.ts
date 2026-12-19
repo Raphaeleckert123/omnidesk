@@ -1,3 +1,4 @@
+import { breakerOf, breakerPaused } from '../ai/ai-breaker.service.js';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { Brackets, DataSource, EntityManager, IsNull, LessThan, Not, Repository } from 'typeorm';
@@ -139,7 +140,11 @@ export class ConversationsService {
         let assistant: FlowGraph | undefined;
         if (!channel.settings?.flowId && channel.settings?.ai?.mode === 'custom' && channel.settings.ai.autoReply) {
           const { ai } = await this.ai.settingsOf(channel.tenantId, channel.id, em);
-          if (ai.enabled && ai.autoReply) assistant = assistantGraph(ai.welcome, ai.maxTurns);
+          if (ai.enabled && ai.autoReply) {
+            const tenant = await em.findOneBy(Tenant, { id: channel.tenantId });
+            if (breakerPaused(tenant?.settings)) { if (isNew) await say(breakerOf(tenant?.settings).message); } // incidente: sem IA, direto ao menu/fila
+            else assistant = assistantGraph(ai.welcome, ai.maxTurns);
+          }
         }
         const flowId = channel.settings?.flowId || (assistant ? ASSISTANT_FLOW_ID : null);
         const protocol = protocolOf(conv);

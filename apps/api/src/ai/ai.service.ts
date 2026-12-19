@@ -1,3 +1,4 @@
+import { AiBreakerService, breakerPaused } from './ai-breaker.service.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { EntityManager } from 'typeorm';
@@ -109,6 +110,7 @@ export class AiService {
   constructor(
     private readonly knowledge: KnowledgeService,
     private readonly messaging: MessagingService,
+    private readonly breaker: AiBreakerService,
     @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
@@ -162,6 +164,7 @@ export class AiService {
          "outputTokens" = ai_usage."outputTokens" + EXCLUDED."outputTokens", requests = ai_usage.requests + 1`,
       [tenantId, month(), result.inputTokens, result.outputTokens],
     );
+    await this.breaker.recordTokens(tenantId, result.inputTokens + result.outputTokens);
     return result.data;
   }
 
@@ -238,6 +241,9 @@ Em "sources", liste os títulos dos artigos que você usou (vazio se nenhum). Em
   /** Responde a última mensagem do cliente. Chamado pelo motor de fluxos, dentro da transação da conversa. */
   async botTurn(em: EntityManager, conv: Conversation, stepInstructions: string): Promise<BotReply & { departmentId: string | null }> {
     const { tenant, ai } = await this.settingsOf(conv.tenantId, conv.channelId, em);
+    // Disjuntor: incidente em massa ou consumo disparado → a IA não atende, o cliente vai para a fila humana.
+    if (breakerPaused(tenant.settings)) throw new AiError('paused', 'IA desligada pelo disjuntor (incidente ou consumo)');
+    if (!(await this.breaker.allowTurn(tenant, conv.id))) throw new AiError('paused', 'Limite de respostas da IA nesta conversa');
     const t = await this.transcript(conv, ai, { internal: false, em });
     const departments = await em.find(Department, { where: { tenantId: conv.tenantId }, order: { position: 'ASC', name: 'ASC' } });
     const hits = await this.knowledge.search(conv.tenantId, t.customerTexts.slice(-3).join(' '));

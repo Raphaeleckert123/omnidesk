@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, PageHeader, Select, Textarea } from '@/components/ui';
+import { AiBreakerCard } from '@/components/ai-breaker';
 import { api } from '@/lib/api';
 
 interface Provider { id: string; label: string; models: string[]; needsKey: boolean; hint: string; fixedUrl: boolean }
@@ -75,6 +76,8 @@ export default function AiSettingsPage() {
       <PageHeader title="Inteligência artificial"
         description="Assistente virtual nos fluxos, sugestões de resposta, classificação e resumo dos atendimentos."
         actions={s.configured ? (s.enabled ? <Badge color="green">Ativa</Badge> : <Badge>Desligada</Badge>) : <Badge color="yellow">Falta configurar</Badge>} />
+
+      <AiBreakerCard />
 
       <Card className="space-y-4 p-5">
         <label className="flex items-center gap-2 text-sm font-medium">

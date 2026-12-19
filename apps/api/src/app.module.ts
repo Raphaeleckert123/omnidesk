@@ -4,6 +4,8 @@ import { JwtModule } from '@nestjs/jwt';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { ClientThrottlerGuard } from './common/throttler.guard.js';
 import { AiController } from './ai/ai.controller.js';
+import { AiBreakerController } from './ai/ai-breaker.controller.js';
+import { AiBreakerService } from './ai/ai-breaker.service.js';
 import { AiToolsController } from './ai/ai-tools.controller.js';
 import { TranscriptionService } from './ai/transcription.service.js';
 import { AiService } from './ai/ai.service.js';
@@ -87,7 +89,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
   controllers: [
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, WhatsAppCallsController, SuppliersController, ReportsController, DashboardController, AuditController, WebchatController, WhatsAppController, TelegramController, MetaMessagingController,
-    FlowsController, SettingsController, MediaController, AiController, AiToolsController, VoiceController, IntercomController, BackupsController,
+    FlowsController, SettingsController, MediaController, AiController, AiBreakerController, AiToolsController, VoiceController, IntercomController, BackupsController,
     AutomationController, CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController, PrivacyPageController, IntegrationsController, PublicApiController,
   ],
   providers: [
@@ -96,7 +98,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     { provide: APP_GUARD, useClass: RolesGuard },
     RedisService, HoneypotService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
-    FlowEngine, MediaService, AiService, TranscriptionService, KnowledgeService, BackupsService, BackupCloudService,
+    FlowEngine, MediaService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, BackupsService, BackupCloudService,
     AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, InternalCallsService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],
 })
