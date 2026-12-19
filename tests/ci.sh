@@ -71,6 +71,9 @@ node automacao.test.mjs
 # Iscas (honeypots)
 fresh
 node iscas.test.mjs
+# Vazamento de segredos: planta chaves-isca e procura em banco, Redis, logs, anexos, backups e respostas da API
+fresh
+node vazamento.test.mjs
 # Segurança de upload (tipo real, bombas de pixel e de zip, GPS/EXIF)
 fresh
 node upload-seguro.test.mjs
