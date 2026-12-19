@@ -49,7 +49,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.sign.outputs.signed == 'true'
         with:
           name: omnidesk-release-apk
@@ -59,7 +59,7 @@ jobs:
         if: steps.sign.outputs.signed != 'true'
         run: ./gradlew assembleDebug --no-daemon
         working-directory: apps/mobile/android
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.sign.outputs.signed != 'true'
         with:
           name: omnidesk-debug-apk
