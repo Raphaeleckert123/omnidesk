@@ -16,6 +16,8 @@ import { TelegramClient, type TelegramSecrets } from './telegram.client.js';
 import { EmailService, type EmailSecrets } from './email.service.js';
 import { AsteriskConfigService, isIpOrCidr, SAFE_CONF_VALUE } from '../voice/asterisk-config.service.js';
 import { PROMPTS } from '../voice/prompts.js';
+import { lookup } from 'node:dns/promises';
+import { hostsFromEnv, isBlockedAddress } from '../common/safe-fetch.js';
 
 /** Cópia sem as chaves undefined (campos opcionais não enviados). */
 const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
@@ -206,6 +208,7 @@ export class ChannelsController {
     await this.assertFlow(user.tenantId, dto.settings?.flowId);
     await this.assertVoice(user.tenantId, dto.type, dto.settings);
     this.assertTypeSettings(dto.type, dto.settings);
+    await this.assertMailHosts(dto.settings);
     if (dto.type === 'email' && !dto.settings?.email) throw new BadRequestException('Informe a caixa de e-mail e os servidores IMAP e SMTP');
     const settings: ChannelSettings = { ...(dto.settings ?? {}) };
     if (dto.type === 'telegram' && dto.secrets?.botToken) settings.botUsername = await this.botUsername(dto.secrets.botToken);
@@ -236,6 +239,7 @@ export class ChannelsController {
     // Só o que veio no pedido: campos não enviados chegam como undefined no DTO e apagariam o que está salvo
     // (ex.: salvar só a URA apagava a operadora).
     this.assertTypeSettings(ch.type, dto.settings);
+    await this.assertMailHosts(dto.settings);
     if (dto.settings) ch.settings = { ...ch.settings, ...defined(dto.settings) };
     const newBot = ch.type === 'telegram' && dto.secrets?.botToken ? dto.secrets.botToken : null;
     if (newBot) ch.settings = { ...ch.settings, botUsername: await this.botUsername(newBot) };
@@ -302,6 +306,21 @@ export class ChannelsController {
     return out;
   }
 
+  /**
+   * Servidor de e-mail do tenant não pode apontar para a rede interna do servidor (varredura de portas, metadados da nuvem).
+   * Quem roda um servidor de e-mail próprio na rede local libera o nome em EMAIL_ALLOWED_PRIVATE_HOSTS no .env.
+   */
+  private async assertMailHosts(s?: SettingsDto) {
+    if (!s?.email) return;
+    const allowed = hostsFromEnv('EMAIL_ALLOWED_PRIVATE_HOSTS');
+    for (const host of [s.email.imapHost, s.email.smtpHost]) {
+      if (allowed.has(host.toLowerCase())) continue;
+      let addrs: { address: string }[] = [];
+      try { addrs = await lookup(host, { all: true }); } catch { throw new BadRequestException(`Não foi possível resolver o servidor "${host}"`); }
+      if (addrs.some((a) => isBlockedAddress(a.address))) throw new BadRequestException(`O servidor "${host}" aponta para a rede interna e não é permitido. O administrador do servidor pode liberá-lo em EMAIL_ALLOWED_PRIVATE_HOSTS.`);
+    }
+  }
+
   private assertTypeSettings(type: ChannelType, s?: SettingsDto) {
     if (s?.email && type !== 'email') throw new BadRequestException('Configuração de e-mail só no canal de e-mail');
     if ((s?.phoneNumberId || s?.wabaId) && type !== 'whatsapp') throw new BadRequestException('Número e WABA só existem no WhatsApp');
@@ -346,6 +365,8 @@ export class ChannelsController {
     }
     if (s?.trunk?.srtp && s.trunk.transport !== 'tls') throw new BadRequestException('Áudio cifrado (SRTP) exige o transporte TLS');
     if (s?.trunk?.allowedIps?.some((ip) => !isIpOrCidr(ip))) throw new BadRequestException('IPs da operadora: informe IPs ou faixas válidas (ex.: 200.0.0.10 ou 200.0.0.0/24)');
+    // Faixa larga demais abriria o PABX da instalação inteira (e as senhas dos ramais de todas as empresas) para a internet.
+    if (s?.trunk?.allowedIps?.some((ip) => { const m = /\/(\d+)$/.exec(ip); return ip.includes(':') ? !!m && Number(m[1]) < 48 : (!m ? ip === '0.0.0.0' : Number(m[1]) < 24); })) throw new BadRequestException('IPs da operadora: use um IP ou uma faixa estreita (no mínimo /24)');
     if (s?.voice?.outbound?.dialFormat === 'csp' && !s.voice.outbound.csp) throw new BadRequestException('Informe o código da operadora (CSP) para discar com ele');
     const digits = (s?.voice?.ivr ?? []).map((o) => o.digit);
     if (new Set(digits).size !== digits.length) throw new BadRequestException('Cada tecla da URA só pode aparecer uma vez');

@@ -116,8 +116,8 @@ Os arquivos têm o mesmo rótulo de data e hora (ex.: `2026-12-15_030000`):
 
 No painel você define: o que entra, a **chave pública de criptografia** (ou clica em *Gerar par de chaves*, que baixa
 a privada uma única vez), o horário, quantos dias guardar no servidor e o **destino na nuvem**. Os backups cobrem o
-servidor inteiro (todas as empresas), então só o administrador da plataforma vê a tela: `BACKUP_ADMIN_EMAILS` ou, se
-vazio, os administradores da primeira empresa cadastrada.
+servidor inteiro (todas as empresas), então só quem você nomear vê a tela: defina `BACKUP_ADMIN_EMAILS` no `.env` (e-mails
+separados por vírgula). **Vazio = ninguém gerencia pelo painel** (o backup diário e o restore pelo terminal seguem normais).
 
 ### Enviar para a nuvem
 

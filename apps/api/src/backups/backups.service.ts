@@ -13,7 +13,7 @@ const STALLED_MS = 3 * 60_000;
 
 /**
  * Backups do servidor inteiro (todas as empresas). Por isso só o administrador da plataforma vê e pede:
- * os e-mails em BACKUP_ADMIN_EMAILS ou, se a lista estiver vazia, os administradores da primeira empresa
+ * somente os e-mails em BACKUP_ADMIN_EMAILS (lista vazia = ninguém pelo painel)
  * cadastrada no servidor (a dona da instalação).
  */
 @Injectable()
@@ -27,17 +27,16 @@ export class BackupsService {
 
   async canManage(user: AuthUser): Promise<boolean> {
     if (user.role !== 'admin') return false;
-    if (config.backupAdminEmails.length) {
-      const u = await this.users.findOne({ where: { id: user.id }, select: sel<User>('id', 'email') });
-      return !!u && config.backupAdminEmails.includes(u.email.toLowerCase());
-    }
-    const [first] = await this.tenants.find({ select: sel<Tenant>('id'), order: { createdAt: 'ASC' }, take: 1 });
-    return first?.id === user.tenantId;
+    // Os backups levam o servidor inteiro (inclusive as chaves de cifragem): só quem o operador nomeou no .env.
+    // Lista vazia = ninguém gerencia pelo painel (o backup diário e o restore pelo terminal seguem funcionando).
+    if (!config.backupAdminEmails.length) return false;
+    const u = await this.users.findOne({ where: { id: user.id }, select: sel<User>('id', 'email') });
+    return !!u && config.backupAdminEmails.includes(u.email.toLowerCase());
   }
 
   async assertCanManage(user: AuthUser) {
     if (!(await this.canManage(user))) {
-      throw new ForbiddenException('Os backups do servidor são gerenciados pelo administrador da plataforma');
+      throw new ForbiddenException('Os backups do servidor são gerenciados só pelos e-mails listados em BACKUP_ADMIN_EMAILS no .env do servidor');
     }
   }
 

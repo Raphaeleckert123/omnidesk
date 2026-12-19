@@ -61,10 +61,13 @@ const backup = (args, env = {}) => run('sh', ['deploy/backup.sh', ...args], { ..
 const admin = await login('admin@teste.invalid', process.env.SEED_PASSWORD);
 const agent = await login('ana@teste.invalid', process.env.SEED_PASSWORD);
 const other = await login('dona@ia.local', 'Outra@123456'); // administradora de outra empresa (criada no teste da fase 3)
-check((await http('GET', '/api/backups/access', undefined, admin)).data.canManage === true, 'admin da primeira empresa (dona do servidor) gerencia backups');
+check((await http('GET', '/api/backups/access', undefined, admin)).data.canManage === true, 'só o e-mail listado em BACKUP_ADMIN_EMAILS gerencia backups');
 check((await http('GET', '/api/backups', undefined, agent)).status === 403, 'atendente não vê backups');
 check((await http('GET', '/api/backups/access', undefined, other)).data.canManage === false, 'admin de outra empresa não gerencia backups');
 check((await http('GET', '/api/backups', undefined, other)).status === 403, 'admin de outra empresa não lista backups do servidor');
+await http('POST', '/api/users', { name: 'Admin Colega', email: 'colega@teste.invalid', password: 'Colega@123456', role: 'admin' }, admin);
+const colega = await login('colega@teste.invalid', 'Colega@123456');
+check((await http('GET', '/api/backups/access', undefined, colega)).data.canManage === false && (await http('PUT', '/api/backups/settings', { includeLogs: true }, colega)).status === 403, 'outro admin da MESMA empresa (fora da lista) não gerencia nem troca chave/destino');
 check((await http('POST', '/api/backups', {}, other)).status === 403, 'admin de outra empresa não pede backup');
 
 // ---- Pedido pelo painel, atendido pelo serviço de backup

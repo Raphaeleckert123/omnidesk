@@ -11,7 +11,7 @@ export DB_SYNC=false ALLOW_SIGNUP=true FLOW_HTTP_ALLOWED_HOSTS=localhost AI_ALLO
   WEBHOOK_TICK_MS=300 WEBHOOK_RETRY_MS=300,300,300,300,300 TELEGRAM_API_URL=http://localhost:4010 EMAIL_POLL_MS=1000 \
   SLA_TICK_MS=500 AI_BREAKER_TICK_MS=300 INCIDENT_TICK_MS=300 AUTOMATION_TICK_MS=300 WA_CALL_RING_MS=1500 WA_CALL_TICK_MS=300 BACKUP_UPLOAD_TICK_MS=300 BACKUP_UPLOAD_RETRY_MS=300,300,300 BACKUP_UPLOAD_PART_BYTES=4096
 # Seed só para testes: senha aleatória a cada execução (não existe senha de demonstração no código) e código do primeiro acesso
-export ALLOW_DEMO_SEED=true SEED_PASSWORD="Ci-$(openssl rand -hex 10)-Aa1" SETUP_CODE="ci-setup-$(openssl rand -hex 8)"
+export BACKUP_ADMIN_EMAILS=admin@teste.invalid EMAIL_ALLOWED_PRIVATE_HOSTS=localhost ALLOW_DEMO_SEED=true SEED_PASSWORD="Ci-$(openssl rand -hex 10)-Aa1" SETUP_CODE="ci-setup-$(openssl rand -hex 8)"
 export MEDIA_DIR="${MEDIA_DIR:-$(mktemp -d)}"
 # Logs da API em arquivo e pasta de backups (o teste de backup confere os dois)
 export LOG_DIR="${LOG_DIR:-$(mktemp -d)}" BACKUP_DIR="${BACKUP_DIR:-$(mktemp -d)}"

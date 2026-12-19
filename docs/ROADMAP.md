@@ -27,6 +27,14 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [x] Linha do tempo do relacionamento
 - [ ] Empresas (vínculo pessoa ↔ empresa-cliente), cadastro leve
 - ~~Oportunidades e pipeline de vendas~~: fora do escopo (é CRM de vendas/ERP, não atendimento)
+- CRM no que importa para o atendimento (retomado a pedido): **comunicação com o cliente** e **integração com outros sistemas**
+  - [ ] Ficha única do cliente com todo o histórico entre canais, empresa vinculada e responsável (carteira)
+  - [ ] Preferências de contato e consentimento por canal (canal preferido, não perturbe, horário), respeitados por campanhas e automações
+  - [ ] Retornos e lembretes: "ligar de volta / responder até", com aviso ao responsável e vínculo à conversa
+  - [ ] Segmentos salvos de clientes (tag, canal, última interação, campo personalizado) para campanhas e relatórios
+  - [ ] Sincronização com CRM/ERP externo: importação e atualização periódica (API/CSV/HTTP) com mapeamento de campos e chave de ligação (CPF/CNPJ, e-mail, ID externo)
+  - [ ] Eventos de entrada: sistema externo dispara mensagem ou abre atendimento por API (ex.: boleto vencendo, pedido enviado), com idempotência
+  - [ ] Eventos de saída padronizados (cliente criado/atualizado, atendimento encerrado, CSAT) para o CRM externo
 - [x] Exportação CSV de clientes (importação já existe)
 
 ## 4. Automação
