@@ -77,6 +77,9 @@ node incidente.test.mjs
 # Auditoria externa, lote 1: refresh atômico, texto "enc1:" de cliente, troca de senha derruba o tempo real
 fresh
 node auditoria1.test.mjs
+# Isolamento entre empresas: B tenta ler, alterar e apagar tudo de A (HTTP e tempo real)
+fresh
+node isolamento.test.mjs
 # Mensagens de erro: nada interno escorre para quem provoca erros
 fresh
 node erros-seguros.test.mjs
