@@ -1,3 +1,4 @@
+import { UnansweredService } from './unanswered.service.js';
 import { AiBreakerService, breakerPaused } from './ai-breaker.service.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -111,6 +112,7 @@ export class AiService {
     private readonly knowledge: KnowledgeService,
     private readonly messaging: MessagingService,
     private readonly breaker: AiBreakerService,
+    private readonly unanswered: UnansweredService,
     @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
@@ -253,6 +255,9 @@ Em "sources", liste os títulos dos artigos que você usou (vazio se nenhum). Em
       prompt: `${this.knowledgeBlock(hits)}\n\n<conversa>\n${t.text}\n</conversa>${step}\n\nResponda à última mensagem do cliente.`,
       schema: BotReplySchema, schemaName: 'resposta_robo', maxTokens: 4096, effort: 'low', timeoutMs: 45_000,
     });
+    // Pergunta que a base não cobre: vai para a lista de "perguntas sem resposta" da equipe.
+    const asked = t.customerTexts.at(-1) ?? '';
+    if (hits.length === 0 && UnansweredService.worth(asked, out.action === 'handoff')) void this.unanswered.record(conv.tenantId, conv.id, asked);
     const titles = new Set(hits.map((h) => h.title));
     const wanted = normalizeSearch(out.department).trim();
     const action = out.action === 'answer' && PROMISES_HANDOFF.test(out.reply) ? 'handoff' as const : out.action;
