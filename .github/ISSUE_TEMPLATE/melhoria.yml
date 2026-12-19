@@ -1,0 +1,24 @@
+name: Ideia ou melhoria
+description: Sugerir algo novo ou melhorar o que existe
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Qual problema isso resolve
+      description: Conte a situação do dia a dia (atendimento, supervisão, integração...) em que falta algo.
+    validations:
+      required: true
+  - type: textarea
+    id: ideia
+    attributes:
+      label: Como você imagina a solução
+    validations:
+      required: true
+  - type: textarea
+    id: alternativas
+    attributes:
+      label: Alternativas que você considerou
+  - type: markdown
+    attributes:
+      value: Veja antes o `docs/ROADMAP.md`: a ideia pode já estar planejada.
