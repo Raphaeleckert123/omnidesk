@@ -15,6 +15,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { PhoneProvider } from '@/lib/phone';
 import { SocketProvider, useSocket, useSocketEvent } from '@/lib/socket';
+import { playSound } from '@/lib/sounds';
 import { useTheme, type ThemeMode } from '@/lib/theme';
 import { ROLE_LABEL, type Role } from '@/lib/types';
 
@@ -101,6 +102,10 @@ function Shell({ children }: { children: ReactNode }) {
     if (user?.role !== 'admin') return;
     api.get<{ canManage: boolean }>('/backups/access').then((r) => setPlatformAdmin(r.canManage)).catch(() => {});
   }, [user?.role]);
+
+  // Isca acionada (login de demonstração antigo ou chave de API falsa): aviso para administradores e supervisores.
+  const [securityAlert, setSecurityAlert] = useState<{ kind: string; ip: string | null; at: string } | null>(null);
+  useSocketEvent<{ kind: string; ip: string | null; at: string }>('security_alert', (a) => { setSecurityAlert(a); playSound('queue'); });
 
   useSocketEvent<{ status: 'available' | 'paused' }>('agent_status', ({ status }) => user && setUser({ ...user, agentStatus: status }));
 
@@ -207,6 +212,15 @@ function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </aside>
+      {securityAlert && (
+        <div role="alert" className="fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-3 bg-red-600 px-4 py-2 text-sm text-white shadow">
+          <span>
+            <strong>Alerta de segurança:</strong> {securityAlert.kind === 'canary_key' ? 'alguém tentou usar uma chave de API falsa (isca)' : 'alguém tentou entrar com um login de demonstração antigo'}
+            {securityAlert.ip ? ` a partir de ${securityAlert.ip}` : ''}. O endereço foi bloqueado por algumas horas. Veja em Auditoria.
+          </span>
+          <button className="rounded bg-white/20 px-2 py-0.5 hover:bg-white/30" onClick={() => setSecurityAlert(null)}>Dispensar</button>
+        </div>
+      )}
       <main className={cx('min-w-0 flex-1', pathname.startsWith('/inbox') || /^\/admin\/flows\/[^/]+/.test(pathname) ? 'overflow-hidden' : 'overflow-y-auto p-4 md:p-8')}>
         {children}
       </main>

@@ -68,6 +68,9 @@ node atendimento.test.mjs
 # Automação por eventos
 fresh
 node automacao.test.mjs
+# Iscas (honeypots)
+fresh
+node iscas.test.mjs
 # Cadastro de fornecedores
 fresh
 node fornecedores.test.mjs
