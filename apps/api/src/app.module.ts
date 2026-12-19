@@ -60,6 +60,7 @@ import { AriClient } from './voice/ari.client.js';
 import { AsteriskConfigService } from './voice/asterisk-config.service.js';
 import { IntercomController, VoiceController } from './voice/voice.controller.js';
 import { VoiceService } from './voice/voice.service.js';
+import { VoiceReportsService } from './voice/voice-reports.service.js';
 import { InternalCallsService } from './voice/internal-calls.service.js';
 import { ConversationCustomerController, CustomersController, TagsController } from './customers/customers.controller.js';
 import { CustomersService } from './customers/customers.service.js';
@@ -93,7 +94,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     RedisService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, AiService, TranscriptionService, KnowledgeService, BackupsService, BackupCloudService,
-    AriClient, AcdStore, AsteriskConfigService, VoiceService, InternalCallsService, CustomersService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
+    AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, InternalCallsService, CustomersService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],
 })
 export class AppModule {}

@@ -16,6 +16,7 @@ import { Channel, DepartmentMember } from '../entities/index.js';
 import { assertTelephonyWav, isPromptName, MAX_PROMPT_BYTES, PROMPTS } from './prompts.js';
 import { InternalCallsService } from './internal-calls.service.js';
 import { VoiceService } from './voice.service.js';
+import { VoiceReportsService } from './voice-reports.service.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -67,6 +68,7 @@ export class IntercomController {
 export class VoiceController {
   constructor(
     private readonly voice: VoiceService,
+    private readonly reportsService: VoiceReportsService,
     private readonly internal: InternalCallsService,
     private readonly audit: AuditService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
@@ -121,14 +123,14 @@ export class VoiceController {
   @Roles('admin', 'supervisor')
   @Get('reports')
   reports(@CurrentUser() user: AuthUser, @Query('from') from: string, @Query('to') to: string) {
-    return this.voice.reports(user, String(from ?? ''), String(to ?? ''));
+    return this.reportsService.build(user, String(from ?? ''), String(to ?? ''));
   }
 
   @Roles('admin', 'supervisor')
   @Get('reports.csv')
   @Header('Content-Type', 'text/csv; charset=utf-8')
   async reportsCsv(@CurrentUser() user: AuthUser, @Query('from') from: string, @Query('to') to: string, @Res({ passthrough: true }) res: Response) {
-    const csv = await this.voice.reportsCsv(user, String(from ?? ''), String(to ?? ''));
+    const csv = await this.reportsService.csv(user, String(from ?? ''), String(to ?? ''));
     res.setHeader('Content-Disposition', `attachment; filename="telefonia-${String(from).replace(/[^0-9-]/g, '')}-a-${String(to).replace(/[^0-9-]/g, '')}.csv"`);
     return '\ufeff' + csv;
   }

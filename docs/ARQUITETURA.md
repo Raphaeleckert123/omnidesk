@@ -49,7 +49,7 @@ Cada pasta é um **módulo de negócio**. O padrão é sempre o mesmo: `*.contro
 | `webchat/` | Chat do site: visitante anônimo com token próprio. |
 | `flows/` | Editor/execução de fluxos (chatbot e URA por texto). |
 | `ai/` | IA: assistente por canal, base de conhecimento, transcrição de áudio, resumo e avaliação. Provedores em `providers.ts`. |
-| `voice/` | **PABX:** `voice.service` (URA, fila, distribuição, ligações), `ari.client` (fala com o Asterisk), `asterisk-config` (gera a configuração), `internal-calls` (ramal↔ramal), `acd.store` (estado da fila no Redis). |
+| `voice/` | **PABX:** `voice.service` (URA, fila, distribuição, ligações), `ari.client` (fala com o Asterisk), `asterisk-config` (gera a configuração), `voice-reports.service` (relatórios e CSV), `internal-calls` (ramal↔ramal), `acd.store` (estado da fila no Redis). |
 | `customers/`, `suppliers/` | Cadastro de clientes (com campos personalizados, duplicados, linha do tempo) e fornecedores. |
 | `campaigns/` | Disparos em massa de templates do WhatsApp, com ritmo e opt-out. |
 | `reports/`, `dashboard/` | Relatórios e painel de indicadores. |
@@ -82,10 +82,10 @@ Os guardas globais estão em `common/guards.ts` e registrados em `app.module.ts`
 ### Caminho de uma mensagem recebida (WhatsApp)
 
 1. A Meta chama `POST /api/webhooks/whatsapp/:chave` (`whatsapp/whatsapp.controller.ts`), que confere a **assinatura** com o App Secret.
-2. `conversations/messaging.service.ts` acha ou cria contato e conversa, **cifra e grava** a mensagem, trata mídia.
-3. Sem atendente, `routing.service.ts` escolhe o setor (menu/fluxo) e a distribuição (menos ocupado, rodízio…); a conversa entra na **fila**.
+2. `ConversationsService.handleInbound` (`conversations/conversations.service.ts`) acha ou cria contato e conversa numa transação, trata a pesquisa de satisfação e o menu simples de setores, e chama o fluxo/IA do canal quando houver. `MessagingService.save` **cifra e grava** a mensagem; `MessagingService.publish` avisa painel e webhooks.
+3. Sem atendente, `routing.service.ts` escolhe a distribuição do setor (menos ocupado, rodízio ou manual); a conversa entra na **fila**.
 4. `realtime.service.ts` avisa o painel pela sala certa (`tenant`, `dept`, `user`); o painel toca o som e atualiza a lista.
-5. A resposta do atendente faz o caminho inverso: `conversations.controller` → `messaging.service` → `channel-dispatcher.service` (escolhe o cliente do canal) → API do canal.
+5. A resposta do atendente faz o caminho inverso: `ConversationsService.sendMessage` → `MessagingService` → `ChannelDispatcher` (escolhe o cliente do canal) → API do canal.
 
 ### Telefone (PABX)
 
@@ -132,6 +132,7 @@ telas pequenas ficam em `_components/` ao lado da `page.tsx`.
 | Mensagem do WhatsApp (envio/recebimento) | `whatsapp/`, `conversations/channel-dispatcher.service.ts` |
 | Ligação do WhatsApp | `whatsapp/whatsapp-calls.service.ts`, `apps/web/src/components/WaCallDock.tsx` |
 | URA/fila do telefone | `voice/voice.service.ts`, `voice/acd.store.ts` |
+| Relatórios de telefonia | `voice/voice-reports.service.ts` |
 | Softphone, áudio, microfone | `apps/web/src/lib/phone.tsx`, `components/PhoneWidget.tsx` |
 | Permissões | `common/permissions.ts` |
 | Quem acessa o painel por rede | `common/network.ts` |
