@@ -143,6 +143,7 @@ const orientationSegment = (o: number) => Buffer.concat([
 export function stripJpegMetadata(b: Buffer): Buffer {
   const out: Buffer[] = [b.subarray(0, 2)];
   let orientation: number | null = null;
+  let removed = false;
   let i = 2;
   while (i + 4 <= b.length) {
     if (b[i] !== 0xff) throw bad('Imagem JPEG inválida');
@@ -155,9 +156,10 @@ export function stripJpegMetadata(b: Buffer): Buffer {
     const seg = b.subarray(i, i + 2 + len);
     if (m === 0xe1 && ascii(seg, 4, 10) === 'Exif\0\0') orientation ??= exifOrientation(seg.subarray(4));
     // APP1 (EXIF/XMP), APP13 (IPTC) e comentários saem; o resto (JFIF, perfil de cor, quantização...) fica
-    if (m !== 0xe1 && m !== 0xed && m !== 0xfe) out.push(seg);
+    if (m !== 0xe1 && m !== 0xed && m !== 0xfe) out.push(seg); else removed = true;
     i += 2 + len;
   }
+  if (!removed) return b; // nada a tirar: o arquivo segue idêntico
   if (orientation) out.splice(1, 0, orientationSegment(orientation));
   return Buffer.concat(out);
 }
@@ -166,13 +168,16 @@ const PNG_DROP = new Set(['eXIf', 'tEXt', 'iTXt', 'zTXt', 'tIME']);
 export function stripPngMetadata(b: Buffer): Buffer {
   const out: Buffer[] = [b.subarray(0, 8)];
   let i = 8;
+  let dropped = false;
   while (i + 12 <= b.length) {
     const len = b.readUInt32BE(i);
     const end = i + 12 + len;
-    if (end > b.length) throw bad('Imagem PNG inválida');
-    if (!PNG_DROP.has(ascii(b, i + 4, i + 8))) out.push(b.subarray(i, end));
+    if (end > b.length) break; // cabeçalho de chunk estranho: o resto segue como está
+    if (PNG_DROP.has(ascii(b, i + 4, i + 8))) dropped = true; else out.push(b.subarray(i, end));
     i = end;
   }
+  if (!dropped) return b; // nada a tirar: o arquivo segue idêntico
+  if (i < b.length) out.push(b.subarray(i));
   return Buffer.concat(out);
 }
 
