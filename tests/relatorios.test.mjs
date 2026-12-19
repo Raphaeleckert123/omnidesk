@@ -19,7 +19,7 @@ async function http(method, path, body, token, raw = false) {
     return { status: r.status, data, headers: r.headers };
   }
 }
-const login = async (email, password = 'SENHA-REMOVIDA') => (await http('POST', '/api/auth/login', { email, password })).data.accessToken;
+const login = async (email, password = process.env.SEED_PASSWORD) => (await http('POST', '/api/auth/login', { email, password })).data.accessToken;
 const db = new Client({ connectionString: process.env.DATABASE_URL }); await db.connect();
 const admin = await login('admin@teste.invalid');
 let ana = await login('ana@teste.invalid');

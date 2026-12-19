@@ -13,7 +13,7 @@ const http = async (method, path, body, { ip, token } = {}) => {
   return { status: r.status, data };
 };
 const FORA4 = '203.0.113.5', FORA6 = '2001:db8:1::5', DENTRO4 = '10.99.1.2', DENTRO6 = 'fd99::7';
-const cred = { email: 'admin@teste.invalid', password: 'SENHA-REMOVIDA' };
+const cred = { email: 'admin@teste.invalid', password: process.env.SEED_PASSWORD };
 
 for (const ip of [FORA4, FORA6]) {
   const r = await http('POST', '/api/auth/login', cred, { ip });

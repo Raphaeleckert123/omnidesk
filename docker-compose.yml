@@ -1,7 +1,7 @@
 # Sobe o OmniDesk completo: banco, Redis, API e painel.
 #   1. cp .env.example .env   e preencha os segredos
 #   2. docker compose up -d --build
-#   3. docker compose exec api node dist/seed.js   (opcional: dados de demonstração)
+#   3. abra o painel: o primeiro acesso (/setup) cria o administrador; o código está no log da API (docker compose logs api)
 # Painel: http://localhost:3000   API: http://localhost:3001
 # PABX virtual (opcional): preencha a seção "PABX virtual" do .env e suba com  docker compose --profile voz up -d --build
 
@@ -54,6 +54,7 @@ services:
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?defina JWT_ACCESS_SECRET no .env}
       WEBCHAT_JWT_SECRET: ${WEBCHAT_JWT_SECRET:?defina WEBCHAT_JWT_SECRET no .env}
       DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?defina DATA_ENCRYPTION_KEY no .env}
+      SETUP_CODE: ${SETUP_CODE:-}
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
       # Hosts internos que os blocos de integração dos fluxos podem chamar (ex.: ERP na rede local). Vazio = nenhum.
       FLOW_HTTP_ALLOWED_HOSTS: ${FLOW_HTTP_ALLOWED_HOSTS:-}

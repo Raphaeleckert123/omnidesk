@@ -1,6 +1,7 @@
 /**
- * Cria uma empresa de demonstração com usuários, setores, canal de webchat e respostas rápidas.
- * Uso: npm run seed   (não faz nada se a empresa demo já existir)
+ * SÓ PARA DESENVOLVIMENTO E TESTES. Cria uma empresa de teste com usuários, setores, canal de webchat e respostas rápidas.
+ * Nunca rode em produção: em instalação real o primeiro administrador é criado pela tela /setup.
+ * Exige ALLOW_DEMO_SEED=true e SEED_PASSWORD (não existe senha padrão). Não faz nada se a empresa já existir.
  */
 import 'reflect-metadata';
 import { config } from './config.js';
@@ -9,7 +10,11 @@ import { DataSource } from 'typeorm';
 import { randomToken } from './common/crypto.js';
 import { Channel, Department, DepartmentMember, ENTITIES, QuickReply, Tenant, User } from './entities/index.js';
 
-const DEMO_PASSWORD = process.env.SEED_PASSWORD ?? 'SENHA-REMOVIDA';
+if (process.env.ALLOW_DEMO_SEED !== 'true' || !process.env.SEED_PASSWORD) {
+  console.error('Seed de teste desativado. Para desenvolvimento: ALLOW_DEMO_SEED=true SEED_PASSWORD=<senha forte> npm run seed.\nEm produção use a tela /setup.');
+  process.exit(1);
+}
+const DEMO_PASSWORD = process.env.SEED_PASSWORD;
 
 const ds = new DataSource({ type: 'postgres', url: config.databaseUrl, entities: ENTITIES, synchronize: config.dbSync });
 await ds.initialize();
@@ -55,7 +60,7 @@ await ds.transaction(async (em) => {
     { tenantId: tenant.id, shortcut: 'obrigado', body: 'Obrigado pelo contato! Posso ajudar em algo mais?' },
   ]);
 
-  console.log('\nEmpresa demo criada.');
+  console.log('\nEmpresa de teste criada.');
   console.log(`Senha de todos os usuários: ${DEMO_PASSWORD}`);
   console.log('  admin@teste.invalid (administrador)');
   console.log('  supervisor@teste.invalid (supervisora)');

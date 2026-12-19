@@ -34,7 +34,7 @@ async function until(fn, ms = 6000) {
 const mock = await startMock(4010);
 const db = new Client({ connectionString: process.env.DATABASE_URL });
 await db.connect();
-const login = async (email) => (await http('POST', '/api/auth/login', { email, password: 'SENHA-REMOVIDA' })).data.accessToken;
+const login = async (email) => (await http('POST', '/api/auth/login', { email, password: process.env.SEED_PASSWORD })).data.accessToken;
 const T = await login('admin@teste.invalid');
 const ANA = await login('ana@teste.invalid');
 const depts = (await http('GET', '/api/departments', null, T)).data;

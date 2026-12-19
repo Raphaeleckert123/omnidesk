@@ -51,7 +51,7 @@ function token(user) {
 const ep = (id) => `a_${id.replace(/-/g, '')}`;
 
 // ---------------- Preparação: setor, atendentes e canal ----------------
-const admin = (await api('POST', '/api/auth/login', { email: 'admin@teste.invalid', password: 'SENHA-REMOVIDA' }, null, '127.0.9.1')).data;
+const admin = (await api('POST', '/api/auth/login', { email: 'admin@teste.invalid', password: process.env.SEED_PASSWORD }, null, '127.0.9.1')).data;
 const tenantId = admin.user.tenantId;
 const ref = (await db.query(`SELECT "passwordHash" FROM users WHERE email = 'ana@teste.invalid'`)).rows[0];
 const dept = (await db.query(`INSERT INTO departments ("tenantId", name, position, distribution) VALUES ($1, 'Central de carga', 99, 'least_busy') RETURNING id`, [tenantId])).rows[0].id;

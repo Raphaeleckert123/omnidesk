@@ -14,7 +14,7 @@ async function http(method, path, body, token) {
     return { status: r.status, data, headers: r.headers };
   }
 }
-const login = async (email) => (await http('POST', '/api/auth/login', { email, password: 'SENHA-REMOVIDA' })).data.accessToken;
+const login = async (email) => (await http('POST', '/api/auth/login', { email, password: process.env.SEED_PASSWORD })).data.accessToken;
 const admin = await login('admin@teste.invalid');
 const ana = await login('ana@teste.invalid');
 

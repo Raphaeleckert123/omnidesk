@@ -197,10 +197,11 @@ tests/   testes de ponta a ponta (fluxo, segurança e fase 2) e um servidor fals
 ```bash
 cp .env.example .env          # preencha os segredos (comandos de geração estão no arquivo)
 docker compose up -d --build
-docker compose exec api node dist/seed.js   # opcional: dados de demonstração
+docker compose logs api | grep -A3 "PRIMEIRO ACESSO"   # código de instalação
 ```
 
-Painel em http://localhost:3000. Em produção a API aplica as migrações do banco sozinha ao iniciar (`DB_SYNC=false`).
+Painel em http://localhost:3000. **Não existe usuário nem senha padrão:** no primeiro acesso o painel abre a tela `/setup`, onde você cria a empresa e o administrador
+com o código de instalação (do log da API ou do `SETUP_CODE` do `.env`). Em produção a API aplica as migrações do banco sozinha ao iniciar (`DB_SYNC=false`).
 As mídias ficam no volume `media`; faça backup dele junto com o banco.
 
 ### Opção 2 — Desenvolvimento local
@@ -213,7 +214,8 @@ cd apps/api
 cp .env.example .env          # gere os segredos indicados
 npm install
 npm run dev                   # cria as tabelas (DB_SYNC=true) e sobe em :3001
-npm run seed                  # em outro terminal: empresa de demonstração
+# opcional, só em desenvolvimento: empresa de teste (o seed se recusa a rodar sem as duas variáveis)
+ALLOW_DEMO_SEED=true SEED_PASSWORD='<senha forte sua>' npm run seed
 
 # Painel
 cd apps/web
@@ -222,8 +224,8 @@ npm install
 npm run dev                   # http://localhost:3000
 ```
 
-**Usuários de demonstração** (senha `SENHA-REMOVIDA`):
-`admin@teste.invalid`, `supervisor@teste.invalid`, `ana@teste.invalid`, `bruno@teste.invalid`.
+**Usuários do seed de desenvolvimento** (senha: a que você definiu em `SEED_PASSWORD`; não existe senha padrão):
+`admin@teste.invalid`, `supervisor@teste.invalid`, `ana@teste.invalid`, `bruno@teste.invalid`. Nunca use o seed em produção.
 
 O comando `npm run seed` mostra o link da página de teste do webchat (`/demo.html?channel=...`).
 Abra-a em outra janela para conversar como cliente.
@@ -251,7 +253,7 @@ na seta `‹` e o tema (claro, escuro ou do sistema, com ou sem a animação de 
 
 ### Testes
 
-Com a API rodando e o seed aplicado num banco limpo:
+Com a API rodando e o seed aplicado num banco limpo (`ALLOW_DEMO_SEED=true SEED_PASSWORD=...`; os testes leem a mesma `SEED_PASSWORD`):
 
 ```bash
 cd tests && npm install && npm test     # Fase 1: fluxo de atendimento + segurança (57 verificações)

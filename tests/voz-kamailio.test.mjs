@@ -15,7 +15,7 @@ async function http(method, path, body, token) {
   const t = await r.text(); let data; try { data = JSON.parse(t); } catch { data = t; }
   return { status: r.status, data };
 }
-const login = async (email) => (await http('POST', '/api/auth/login', { email, password: 'SENHA-REMOVIDA' })).data;
+const login = async (email) => (await http('POST', '/api/auth/login', { email, password: process.env.SEED_PASSWORD })).data;
 async function until(fn, ms = 8000) { const t0 = Date.now(); let v; while (Date.now() - t0 < ms) { v = await fn(); if (v) return v; await sleep(100); } return v; }
 const read = () => { try { return readFileSync(CONF, 'utf8'); } catch { return ''; } };
 

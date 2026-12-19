@@ -4,7 +4,7 @@ import type { Request, Response } from 'express';
 import { ClientIp, CurrentUser, Public } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
-import { ChangePasswordDto, LoginDto, SignupDto, TotpCodeDto, VerifyMfaDto } from './auth.dto.js';
+import { ChangePasswordDto, LoginDto, SetupDto, SignupDto, TotpCodeDto, VerifyMfaDto } from './auth.dto.js';
 import { AuthService, type IssuedSession } from './auth.service.js';
 
 const REFRESH_COOKIE = 'omni_rt';
@@ -18,6 +18,13 @@ export class AuthController {
   @Post('signup')
   async signup(@Body() dto: SignupDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     return this.respond(req, res, await this.auth.signup(dto, this.meta(req)));
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('setup')
+  async setup(@Body() dto: SetupDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.respond(req, res, await this.auth.setup(dto, this.meta(req)));
   }
 
   @Public()
@@ -89,8 +96,8 @@ export class AuthController {
 
   @Public()
   @Get('config')
-  publicConfig() {
-    return { allowSignup: config.allowSignup };
+  async publicConfig() {
+    return { allowSignup: config.allowSignup, setupRequired: await this.auth.setupRequired() };
   }
 
   private meta(req: Request) {

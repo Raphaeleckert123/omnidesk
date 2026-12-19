@@ -27,7 +27,7 @@ async function http(method, path, body, token, { retry429 = true } = {}) {
   const t = await r.text(); let data; try { data = JSON.parse(t); } catch { data = t; }
   return { status: r.status, data };
 }
-const login = async (email) => (await http('POST', '/api/auth/login', { email, password: 'SENHA-REMOVIDA' })).data.accessToken;
+const login = async (email) => (await http('POST', '/api/auth/login', { email, password: process.env.SEED_PASSWORD })).data.accessToken;
 async function waitFor(fn, ms = 4000) {
   const end = Date.now() + ms;
   for (;;) { const v = await fn(); if (v || Date.now() > end) return v; await sleep(150); }

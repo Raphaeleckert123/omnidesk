@@ -64,6 +64,8 @@ export const config = {
   refreshTokenTtlDays: 7,
   encryptionKey,
   allowSignup: process.env.ALLOW_SIGNUP === 'true',
+  /** Código exigido no primeiro acesso (/setup). Vazio = sorteado a cada subida e mostrado no log do servidor. */
+  setupCode: process.env.SETUP_CODE?.trim() || undefined,
   /** Senhas erradas seguidas de um mesmo IP numa conta até bloquear esse IP. */
   maxLoginAttempts: 5,
   lockMinutes: 15,

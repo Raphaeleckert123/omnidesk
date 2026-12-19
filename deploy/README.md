@@ -50,14 +50,22 @@ Preencha o `.env`. Gere cada segredo com o comando indicado ao lado dele. **Nunc
 
 ```sh
 docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml exec api node dist/seed.js   # só na primeira vez, opcional
+docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml logs api | grep -A3 "PRIMEIRO ACESSO"   # mostra o código de instalação
 ```
 
 Abra `https://SEU_DOMINIO`. O certificado HTTPS é emitido sozinho na primeira visita.
 
+**Primeiro acesso.** O OmniDesk **não vem com nenhum usuário nem senha padrão**. Com o banco vazio, o login leva para `/setup`, onde você cria a empresa e o administrador.
+A tela exige o **código de instalação**: ele aparece no log da API (comando acima) ou é o valor que você definir em `SETUP_CODE` no `.env`. O código existe para que, num
+servidor exposto, ninguém que ache o endereço antes de você consiga criar o administrador. Depois do primeiro usuário, `/setup` deixa de funcionar.
+Use o painel só na rede da empresa/VPN (seção 4) e crie o administrador logo após subir.
+
 **Primeiros passos de segurança no painel:**
-1. Troque a senha do admin de demonstração (ou crie o seu admin e desative os de demonstração).
-2. Ative o 2FA em *Minha conta*.
+1. Ative o 2FA do administrador em *Minha conta*.
+2. Crie os demais usuários em *Usuários*.
+
+**Instalação antiga, criada com o seed de demonstração?** Desative os logins de demonstração: `docker compose exec api node dist/remove-demo.js`.
+(O seed só existe para desenvolvimento e testes e se recusa a rodar sem `ALLOW_DEMO_SEED=true` e `SEED_PASSWORD`.)
 
 > Dica: crie um atalho  `alias omni='docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml'`
 > e use `omni ps`, `omni logs -f api`, `omni up -d --build`.

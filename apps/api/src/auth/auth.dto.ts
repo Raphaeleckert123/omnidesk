@@ -20,6 +20,10 @@ export class SignupDto {
   @IsString() @Matches(PASSWORD_RULE, { message: PASSWORD_MESSAGE }) password: string;
 }
 
+export class SetupDto extends SignupDto {
+  @IsString() @MinLength(8) @MaxLength(100) setupCode: string;
+}
+
 export class TotpCodeDto {
   @IsString() @Length(6, 6) code: string;
 }
