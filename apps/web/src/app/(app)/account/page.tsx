@@ -23,18 +23,20 @@ function TwoFactorCard() {
   const { user, reload } = useAuth();
   const [setup, setSetup] = useState<{ qrCode: string; secret: string } | null>(null);
   const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
 
   async function start() {
     setError('');
-    try { setSetup(await api.post('/auth/2fa/setup')); } catch (e) { setError((e as Error).message); }
+    try { setSetup(await api.post('/auth/2fa/setup', { password })); } catch (e) { setError((e as Error).message); }
   }
   async function confirmCode(path: 'enable' | 'disable') {
     setError('');
     try {
-      await api.post(`/auth/2fa/${path}`, { code });
+      await api.post(`/auth/2fa/${path}`, path === 'disable' ? { code, password } : { code });
       setSetup(null);
       setCode('');
+      setPassword('');
       await reload();
     } catch (e) { setError((e as Error).message); }
   }
@@ -48,7 +50,12 @@ function TwoFactorCard() {
       <p className="text-sm text-slate-600">
         Protege sua conta exigindo um código do aplicativo autenticador (Google Authenticator, Microsoft Authenticator, Authy...) a cada login.
       </p>
-      {!user?.totpEnabled && !setup && <Button onClick={start}>Ativar 2FA</Button>}
+      {!user?.totpEnabled && !setup && (
+        <div className="flex gap-2">
+          <Input className="max-w-52" type="password" autoComplete="current-password" placeholder="Sua senha atual" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <Button onClick={start} disabled={!password}>Ativar 2FA</Button>
+        </div>
+      )}
       {setup && (
         <div className="space-y-3">
           <p className="text-sm">1. Escaneie o QR Code no aplicativo autenticador:</p>
@@ -64,8 +71,9 @@ function TwoFactorCard() {
       )}
       {user?.totpEnabled && (
         <div className="flex gap-2">
+ <Input className="max-w-44" type="password" autoComplete="current-password" placeholder="Sua senha atual" value={password} onChange={(e) => setPassword(e.target.value)} />
           <Input className="max-w-52" placeholder="Código atual para desativar" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
-          <Button variant="danger" onClick={() => confirmCode('disable')} disabled={code.length !== 6}>Desativar 2FA</Button>
+          <Button variant="danger" onClick={() => confirmCode('disable')} disabled={code.length !== 6 || !password}>Desativar 2FA</Button>
         </div>
       )}
       <ErrorText>{error}</ErrorText>

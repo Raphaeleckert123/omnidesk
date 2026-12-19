@@ -277,7 +277,13 @@ export class AuthService implements OnApplicationBootstrap {
 
   // ---------- 2FA ----------
 
-  async startTotpSetup(user: AuthUser) {
+  private async assertPassword(userId: string, password: string) {
+    const u = await this.users.findOneOrFail({ where: { id: userId }, select: sel<User>('id', 'passwordHash') });
+    if (!(await argon2.verify(u.passwordHash, password))) throw new BadRequestException('Senha incorreta');
+  }
+
+  async startTotpSetup(user: AuthUser, password: string) {
+    await this.assertPassword(user.id, password);
     const u = await this.users.findOneByOrFail({ id: user.id });
     if (u.totpEnabled) throw new BadRequestException('2FA já está ativo');
     const secret = generateSecret();
@@ -294,7 +300,8 @@ export class AuthService implements OnApplicationBootstrap {
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'auth.2fa_enabled', ip });
   }
 
-  async disableTotp(user: AuthUser, code: string, ip?: string) {
+  async disableTotp(user: AuthUser, code: string, password: string, ip?: string) {
+    await this.assertPassword(user.id, password);
     const u = await this.users.findOneOrFail({ where: { id: user.id }, select: sel<User>('id', 'totpSecret', 'totpEnabled') });
     if (!u.totpEnabled || !u.totpSecret) throw new BadRequestException('2FA não está ativo');
     if (!(await this.checkTotp(u.totpSecret, code))) throw new BadRequestException('Código inválido');

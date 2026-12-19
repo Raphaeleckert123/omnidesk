@@ -27,6 +27,8 @@ export class ApiKey {
   @Column({ type: 'uuid' }) createdBy: string;
   @Column({ type: 'timestamptz', nullable: true }) lastUsedAt: Date | null;
   @Column({ type: 'timestamptz', nullable: true }) revokedAt: Date | null;
+  /** Validade da chave (vazio = sem validade, só chaves antigas ou criadas com 0 dias). */
+  @Column({ type: 'timestamptz', nullable: true }) expiresAt: Date | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
 }
 

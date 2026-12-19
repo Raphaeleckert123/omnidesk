@@ -149,9 +149,13 @@ export class AiService {
   private async run<S extends z.ZodType>(tenantId: string, ai: AiSettings, req: GenerateRequest<S>, opts: { ignoreEnabled?: boolean } = {}) {
     if (!ai.enabled && !opts.ignoreEnabled) throw new AiError('not_configured', 'A inteligência artificial está desligada');
     if (!this.configured(ai)) throw new AiError('not_configured', 'Configure o provedor e a chave da IA');
-    if (ai.monthlyTokenLimit > 0) {
+    // Empresa sem chave própria gasta a chave do servidor: sem teto escolhido, vale o teto padrão da plataforma
+    // (AI_PLATFORM_MONTHLY_TOKENS, 2 milhões por mês; 0 = sem teto). Quem usa a própria chave define o teto que quiser.
+    const platformCap = ai.apiKeyEnc ? 0 : Math.max(0, Number(process.env.AI_PLATFORM_MONTHLY_TOKENS ?? 2_000_000) || 0);
+    const limit = ai.monthlyTokenLimit > 0 ? ai.monthlyTokenLimit : platformCap;
+    if (limit > 0) {
       const u = await this.monthUsage(tenantId);
-      if (u.inputTokens + u.outputTokens >= ai.monthlyTokenLimit) throw new AiError('budget', 'Limite mensal de uso da IA atingido');
+      if (u.inputTokens + u.outputTokens >= limit) throw new AiError('budget', 'Limite mensal de uso da IA atingido');
     }
     const cfg: ProviderConfig = {
       provider: ai.provider as AiProviderId,

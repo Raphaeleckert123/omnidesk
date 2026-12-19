@@ -60,7 +60,7 @@ draft.nodes.push({ id: 'http1', type: 'http', position: { x: 0, y: 0 }, data: { 
 await plant('cabeçalho de autorização no nó HTTP do fluxo', http('PATCH', `/api/flows/${flow.id}`, { draft }, admin));
 const key = await plant('chave de API', http('POST', '/api/integrations/api-keys', { name: 'chave isca', scopes: ['conversations:read'] }, admin));
 const hook = await plant('webhook', http('POST', '/api/integrations/webhooks', { name: 'hook isca', url: 'https://hooks.example.com/x', events: ['message.received'] }, admin));
-const totp = await plant('2FA (segredo mostrado uma vez)', http('POST', '/api/auth/2fa/setup', undefined, await login('ana@teste.invalid')));
+const totp = await plant('2FA (segredo mostrado uma vez)', http('POST', '/api/auth/2fa/setup', { password: process.env.SEED_PASSWORD }, await login('ana@teste.invalid')));
 const ageSecret = Object.values(kp.data).find((v) => typeof v === 'string' && v.startsWith('AGE-SECRET-KEY-'));
 const once = [key.data.secret ?? key.data.key, hook.data.secret, totp.data.secret, ageSecret].filter(Boolean);
 check(once.length === 4, '(preparo) chave de API, segredo do webhook, segredo do 2FA e chave privada dos backups são mostrados na criação');

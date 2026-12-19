@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Delete, Get, HttpCode, NotFoundE
 import { InjectRepository } from '@nestjs/typeorm';
 import { Throttle } from '@nestjs/throttler';
 import { Transform } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
@@ -19,6 +19,8 @@ class ApiKeyDto {
   @Transform(trim) @IsString() @MinLength(1) @MaxLength(80) name: string;
   @IsArray() @ArrayMinSize(1) @IsIn(API_SCOPES as unknown as string[], { each: true }) scopes: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(50, { each: true }) allowedIps?: string[];
+  /** Dias de validade (padrão 180; 0 = sem validade). */
+  @IsOptional() @IsInt() @Min(0) @Max(1825) expiresInDays?: number;
 }
 
 class WebhookDto {
@@ -67,7 +69,7 @@ export class IntegrationsController {
   async createKey(@CurrentUser() user: AuthUser, @Body() dto: ApiKeyDto, @ClientIp() ip: string) {
     const allowedIps = [...new Set((dto.allowedIps ?? []).map((s) => s.trim()).filter(Boolean))];
     try { buildAllowList(allowedIps.join(' '), 'IPs permitidos'); } catch (e) { throw new BadRequestException((e as Error).message); }
-    const { key, row } = await this.apiKeys.create(user.tenantId, user.id, { name: dto.name, scopes: [...new Set(dto.scopes)], allowedIps });
+    const { key, row } = await this.apiKeys.create(user.tenantId, user.id, { name: dto.name, scopes: [...new Set(dto.scopes)], allowedIps, expiresInDays: dto.expiresInDays });
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'apikey.create', entity: 'api_key', entityId: row.id, ip, meta: { name: row.name, scopes: row.scopes } });
     return { ...this.keyView(row, user.name), key };
   }
@@ -82,7 +84,7 @@ export class IntegrationsController {
   private keyView(k: ApiKey, createdByName: string | null) {
     return {
       id: k.id, name: k.name, prefix: k.prefix, scopes: k.scopes, allowedIps: k.allowedIps, createdBy: createdByName,
-      createdAt: k.createdAt, lastUsedAt: k.lastUsedAt, revokedAt: k.revokedAt,
+      createdAt: k.createdAt, lastUsedAt: k.lastUsedAt, revokedAt: k.revokedAt, expiresAt: k.expiresAt,
     };
   }
 

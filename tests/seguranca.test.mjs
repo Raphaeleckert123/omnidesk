@@ -38,7 +38,9 @@ check(afterReuse.status === 401, 'após reuso, a sessão inteira é revogada (pr
 
 // ---- 2FA
 const s = (await http('POST', '/api/auth/login', { email: 'supervisor@teste.invalid', password: process.env.SEED_PASSWORD })).data;
-const setup = (await http('POST', '/api/auth/2fa/setup', {}, { token: s.accessToken })).data;
+check((await http('POST', '/api/auth/2fa/setup', {}, { token: s.accessToken })).status === 400, '2FA: ativar sem a senha atual é recusado');
+check((await http('POST', '/api/auth/2fa/setup', { password: 'Errada@12345' }, { token: s.accessToken })).status === 400, '2FA: ativar com senha errada é recusado');
+const setup = (await http('POST', '/api/auth/2fa/setup', { password: process.env.SEED_PASSWORD }, { token: s.accessToken })).data;
 check(setup.qrCode?.startsWith('data:image/png'), '2FA: QR code gerado');
 check((await http('POST', '/api/auth/2fa/enable', { code: '000000' }, { token: s.accessToken })).status === 400, '2FA: código errado recusado');
 const en = await http('POST', '/api/auth/2fa/enable', { code: await generate({ secret: setup.secret }) }, { token: s.accessToken });
@@ -49,7 +51,8 @@ check((await http('GET', '/api/auth/me', undefined, { token: step1.mfaToken })).
 check((await http('POST', '/api/auth/2fa/verify', { mfaToken: step1.mfaToken, code: '123456' })).status === 401, '2FA: código errado no login recusado');
 const step2 = await http('POST', '/api/auth/2fa/verify', { mfaToken: step1.mfaToken, code: await generate({ secret: setup.secret }) });
 check(!!step2.data.accessToken, '2FA: login concluído com código válido');
-await http('POST', '/api/auth/2fa/disable', { code: await generate({ secret: setup.secret }) }, { token: step2.data.accessToken });
+check((await http('POST', '/api/auth/2fa/disable', { code: await generate({ secret: setup.secret }) }, { token: step2.data.accessToken })).status === 400, '2FA: desativar sem a senha é recusado');
+await http('POST', '/api/auth/2fa/disable', { code: await generate({ secret: setup.secret }), password: process.env.SEED_PASSWORD }, { token: step2.data.accessToken });
 
 // ---- Desativar usuário derruba o acesso
 const admin = (await http('POST', '/api/auth/login', { email: 'admin@teste.invalid', password: process.env.SEED_PASSWORD })).data;
