@@ -11,7 +11,10 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -21,28 +24,58 @@ import java.util.Set;
  */
 @CapacitorPlugin(name = "Tunnel")
 public class TunnelPlugin extends Plugin {
-    private final Set<Integer> active = new HashSet<>();
+    /** Só estas portas podem ser encaminhadas (painel, API e PABX web do OmniDesk). */
+    private static final Set<Integer> ALLOWED_PORTS = new HashSet<>(Arrays.asList(80, 3000, 3001, 8088));
+    private final Map<Integer, ServerSocket> active = new HashMap<>();
 
+    /** Endereço IPv4 literal de rede privada (nome de host não vale: "192.168.x.com" é um domínio público). */
     private static boolean isPrivate(String h) {
-        return h.equals("localhost") || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home") || h.endsWith(".internal")
-            || h.matches("^(10\\.|127\\.|192\\.168\\.|169\\.254\\.|172\\.(1[6-9]|2\\d|3[01])\\.|100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.).*");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matcher(h);
+        if (!m.matches()) return false;
+        int[] o = new int[4];
+        for (int i = 0; i < 4; i++) { o[i] = Integer.parseInt(m.group(i + 1)); if (o[i] > 255) return false; }
+        return o[0] == 10 || o[0] == 127 || (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254)
+            || (o[0] == 172 && o[1] >= 16 && o[1] <= 31) || (o[0] == 100 && o[1] >= 64 && o[1] <= 127);
     }
 
+    /** Só a tela de conexão do próprio app (https://localhost) pode abrir o túnel; uma página carregada do servidor não. */
     @PluginMethod
-    public void start(PluginCall call) {
+    public void start(final PluginCall call) {
+        getBridge().executeOnMainThread(() -> {
+            String url = getBridge().getWebView().getUrl();
+            if (url == null || !(url.equals("https://localhost") || url.startsWith("https://localhost/"))) { call.reject("Origem não permitida"); return; }
+            new Thread(() -> open(call), "omnidesk-tunnel-open").start();
+        });
+    }
+
+    private void open(PluginCall call) {
         final String host = call.getString("host", "");
         JSArray arr = call.getArray("ports");
-        if (host == null || host.isEmpty() || arr == null || !isPrivate(host)) { call.reject("Destino inválido (só rede privada)"); return; }
+        if (host == null || host.isEmpty() || arr == null || !isPrivate(host)) { call.reject("Destino inválido (só IP de rede privada)"); return; }
         try {
+            for (int i = 0; i < arr.length(); i++) if (!ALLOWED_PORTS.contains(arr.getInt(i))) { call.reject("Porta não permitida"); return; }
+            stopAll();
             for (int i = 0; i < arr.length(); i++) listen(host, arr.getInt(i));
         } catch (Exception e) { call.reject("Falha ao abrir o túnel: " + e.getMessage()); return; }
         JSObject r = new JSObject(); r.put("ok", true); call.resolve(r);
     }
 
+    /** Encerra os túneis abertos (trocar de servidor ou sair do app). */
+    @PluginMethod
+    public void stop(PluginCall call) {
+        stopAll();
+        JSObject r = new JSObject(); r.put("ok", true); call.resolve(r);
+    }
+
+    private synchronized void stopAll() {
+        for (ServerSocket ss : active.values()) { try { ss.close(); } catch (Exception ignored) { } }
+        active.clear();
+    }
+
     private synchronized void listen(final String host, final int port) throws Exception {
-        if (active.contains(port)) return;
+        if (active.containsKey(port)) return;
         final ServerSocket ss = new ServerSocket(port, 50, InetAddress.getByName("127.0.0.1"));
-        active.add(port);
+        active.put(port, ss);
         Thread t = new Thread(() -> {
             while (!ss.isClosed()) {
                 try {
