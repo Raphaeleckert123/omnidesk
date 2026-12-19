@@ -44,6 +44,7 @@ export class SafeExceptionFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message: string | string[] = 'Internal server error';
     let error: string | undefined;
+    let extra: Record<string, unknown> = {}; // campos próprios da resposta (ex.: lista de erros de validação de um fluxo): a tela precisa deles
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -51,6 +52,7 @@ export class SafeExceptionFilter implements ExceptionFilter {
       const m = typeof r === 'string' ? r : (r as { message?: string | string[] }).message ?? exception.message;
       message = Array.isArray(m) ? m : cleanMessage(status, String(m));
       error = typeof r === 'object' ? (r as { error?: string }).error : undefined;
+      if (typeof r === 'object' && r) extra = { ...(r as Record<string, unknown>) };
       if (status >= 500) this.logger.warn(`${req.method} ${req.path} → ${status}: ${String(m).slice(0, 300)}`);
     } else if (httpLike(exception) && ((exception.status ?? exception.statusCode) ?? 0) >= 400 && ((exception.status ?? exception.statusCode) ?? 0) < 500) {
       status = (exception.status ?? exception.statusCode)!;
@@ -61,7 +63,7 @@ export class SafeExceptionFilter implements ExceptionFilter {
       // Erro inesperado: o detalhe fica no log (com a pilha) e quem pediu só recebe o aviso genérico.
       this.logger.error(`${req.method} ${req.path}: ${exception instanceof Error ? exception.stack ?? exception.message : String(exception)}`);
     }
-    res.status(status).json(status === 500 && !error ? { statusCode: 500, message } : { message, ...(error ? { error } : {}), statusCode: status });
+    res.status(status).json(status === 500 && !error ? { statusCode: 500, message } : { ...extra, message, ...(error ? { error } : {}), statusCode: status });
   }
 }
 
