@@ -1,7 +1,8 @@
 import { BadRequestException, Body, Controller, Get, Put } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsObject, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { queueOf } from './queue-settings.js';
 import { csatOf } from '../conversations/csat.js';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
@@ -34,6 +35,15 @@ class CsatDto {
   @IsBoolean() askComment: boolean;
   @Transform(trim) @IsString() @MinLength(5) @MaxLength(500) commentQuestion: string;
   @IsInt() @Min(1) @Max(72) validHours: number;
+}
+
+class QueueDto {
+  @IsIn(['block', 'off']) pullMode: 'block' | 'off';
+  @IsInt() @Min(0) @Max(50) pullExtra: number;
+  @IsBoolean() supervisorsExempt: boolean;
+  @IsBoolean() demandEnabled: boolean;
+  @IsInt() @Min(1) @Max(10000) demandAbove: number;
+  @IsString() @MaxLength(600) demandMessage: string;
 }
 
 @Controller('settings')
@@ -86,5 +96,20 @@ export class SettingsController {
     await this.tenants.update(user.tenantId, { settings: { ...t.settings, csat } });
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'settings.csat', ip, meta: { enabled: csat.enabled } });
     return csat;
+  }
+
+  @Get('queue')
+  async getQueue(@CurrentUser() user: AuthUser) {
+    return queueOf((await this.tenants.findOneByOrFail({ id: user.tenantId })).settings);
+  }
+
+  @Roles('admin')
+  @Put('queue')
+  async putQueue(@CurrentUser() user: AuthUser, @Body() dto: QueueDto, @ClientIp() ip: string) {
+    const t = await this.tenants.findOneByOrFail({ id: user.tenantId });
+    const queue = queueOf({ queue: { pullMode: dto.pullMode, pullExtra: dto.pullExtra, supervisorsExempt: dto.supervisorsExempt, highDemand: { enabled: dto.demandEnabled, queueAbove: dto.demandAbove, message: dto.demandMessage } } });
+    await this.tenants.update(user.tenantId, { settings: { ...t.settings, queue } });
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'settings.queue', ip, meta: { ...queue } });
+    return queue;
   }
 }

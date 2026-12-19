@@ -68,6 +68,9 @@ node atendimento.test.mjs
 # Automação por eventos
 fresh
 node automacao.test.mjs
+# Limite ao puxar da fila e aviso de alta demanda
+fresh
+node fila-limite.test.mjs
 # Disjuntor da IA (incidente em massa e teto de tokens)
 fresh
 node disjuntor-ia.test.mjs

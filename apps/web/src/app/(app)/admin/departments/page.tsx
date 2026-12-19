@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select } from '@/components/ui';
+import { QueueRules } from '@/components/queue-rules';
 import { api } from '@/lib/api';
 import type { Department } from '@/lib/types';
 
@@ -38,6 +39,7 @@ export default function DepartmentsPage() {
     <div className="max-w-4xl">
       <PageHeader title="Setores" description="Organize a equipe e defina como as conversas são distribuídas. A ordem define a numeração do menu automático."
         actions={<Button onClick={() => { setError(''); setForm({ name: '', description: '', distribution: 'least_busy', position: items.length + 1, first: '', resolution: '', stalled: '' }); }}>Novo setor</Button>} />
+      <QueueRules />
       <div className="space-y-3">
         {items.map((d) => (
           <Card key={d.id} className="flex items-center justify-between p-4">
