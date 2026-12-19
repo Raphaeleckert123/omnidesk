@@ -68,6 +68,9 @@ node atendimento.test.mjs
 # Automação por eventos
 fresh
 node automacao.test.mjs
+# Proteção dos canais: bombas em arquivos, limites por cliente e lista de links
+fresh
+node protecao-canais.test.mjs
 # Perguntas sem resposta da IA
 fresh
 node perguntas-sem-resposta.test.mjs

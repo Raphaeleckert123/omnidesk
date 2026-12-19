@@ -89,7 +89,11 @@ export function imageSize(mime: string, b: Buffer): { w: number; h: number } | n
 // Zip e Office: confere o que o arquivo diz conter, sem descompactar
 // ---------------------------------------------------------------------------------------------
 
-export function checkZip(b: Buffer): void {
+/** Dentro de um zip/Office: programas e scripts que rodam ao abrir (ou arquivos compactados dentro de compactados, a base das "bombas" em camadas). */
+const ZIP_EXECUTABLE = /\.(exe|dll|com|scr|bat|cmd|msi|msp|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|jar|lnk|pif|cpl|reg|sh|apk|appimage|iso|img|dmg|chm|inf|gadget)$/i;
+const ZIP_NESTED = /\.(zip|rar|7z|gz|tgz|bz2|xz|tar|cab|z|lz|lzma|zst|arj|ace)$/i;
+
+export function checkZip(b: Buffer, officeMacros = false): void {
   const from = Math.max(0, b.length - 65_557);
   let eocd = -1;
   for (let i = b.length - 22; i >= from; i--) if (b.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
@@ -107,11 +111,32 @@ export function checkZip(b: Buffer): void {
     const nameLen = b.readUInt16LE(off + 28);
     const name = b.subarray(off + 46, off + 46 + nameLen).toString('utf8');
     if (/(^|[\\/])\.\.([\\/]|$)/.test(name) || name.startsWith('/') || /^[a-z]:/i.test(name)) throw bad('Arquivo compactado com caminho suspeito');
+    if (b.readUInt16LE(off + 8) & 1) throw bad('Arquivo compactado protegido por senha não é aceito (não dá para conferir o conteúdo)');
+    if (ZIP_EXECUTABLE.test(name)) throw bad('Arquivo compactado contém um programa ou script executável');
+    if (ZIP_NESTED.test(name)) throw bad('Arquivo compactado dentro de outro compactado não é aceito');
+    if (officeMacros && /(^|\/)vbaProject\.bin$/i.test(name)) throw bad('Documento com macros não é aceito');
     if (size > 1024 * 1024 + packed * 100) throw bad('Arquivo compactado com taxa de compressão suspeita (possível bomba de descompressão)');
     total += size;
     if (total > MAX_ZIP_UNCOMPRESSED) throw bad(`Arquivo compactado ocuparia mais de ${MAX_ZIP_UNCOMPRESSED / 1048576} MB depois de aberto`);
     off += 46 + nameLen + b.readUInt16LE(off + 30) + b.readUInt16LE(off + 32);
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// PDF e CSV: o que executa ou dispara ao abrir
+// ---------------------------------------------------------------------------------------------
+
+/** PDF com JavaScript, ação de abrir programa, arquivo embutido ou conteúdo ativo é recusado (a leitura normal não usa nada disso). */
+export function checkPdf(b: Buffer): void {
+  const t = b.toString('latin1');
+  if (/\/(JavaScript|JS|Launch|EmbeddedFile|EmbeddedFiles|RichMedia|XFA|SubmitForm|ImportData)\b/.test(t)) throw bad('PDF com conteúdo ativo (JavaScript, programa ou arquivo embutido) não é aceito');
+  if ((t.match(/\/Type\s*\/Page\b/g)?.length ?? 0) > 5_000) throw bad('PDF com páginas demais');
+}
+
+/** Planilha CSV com fórmula que roda comando ou envia dados para fora quando aberta no Excel/Planilhas. */
+export function checkCsv(b: Buffer): void {
+  const t = b.toString('utf8');
+  if (/(^|[,;\t"'\r\n])\s*[=+\-@]\s*(cmd|powershell|pwsh|mshta|msexcel|dde|rundll32|regsvr32|wscript|cscript|hyperlink|importxml|importdata|importhtml|importfeed|importrange|webservice|image)\b/i.test(t)) throw bad('Planilha com fórmula perigosa (executa comando ou envia dados para fora)');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -196,7 +221,9 @@ export function inspectUpload(mime: string, buffer: Buffer): Buffer {
     if (mime === 'image/jpeg') return stripJpegMetadata(buffer);
     if (mime === 'image/png') return stripPngMetadata(buffer);
   }
-  if (mime === 'application/zip' || mime.includes('openxmlformats')) checkZip(buffer);
+  if (mime === 'application/zip' || mime.includes('openxmlformats')) checkZip(buffer, mime.includes('openxmlformats'));
+  if (mime === 'application/pdf') checkPdf(buffer);
+  if (mime === 'text/csv') checkCsv(buffer);
   return buffer;
 }
 

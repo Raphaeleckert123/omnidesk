@@ -51,7 +51,7 @@ Cada pasta é um **módulo de negócio**. O padrão é sempre o mesmo: `*.contro
 | `ai/` | IA: assistente por canal, base de conhecimento, transcrição de áudio, resumo e avaliação. Provedores em `providers.ts`. Disjuntor em `ai-breaker.service.ts` (incidente e teto de tokens). Perguntas sem resposta em `unanswered.service.ts`. |
 | `voice/` | **PABX:** `voice.service` (URA, fila, distribuição, ligações), `ari.client` (fala com o Asterisk), `asterisk-config` (gera a configuração), `voice-reports.service` (relatórios e CSV), `internal-calls` (ramal↔ramal), `acd.store` (estado da fila no Redis). |
 | `media/` | Anexos (cifrados), disco local ou S3: gravação, link assinado e `upload-safety.ts` (tipo real, bombas de pixel/zip, remoção de GPS/EXIF). |
-| `security/` | **Iscas (honeypots):** `honeypot.service` bloqueia IP que toca em caminho de scanner, login de demonstração antigo ou chave de API falsa. |
+| `security/` | **Iscas (honeypots):** `honeypot.service` bloqueia IP que toca em caminho de scanner, login de demonstração antigo ou chave de API falsa. **Entrada dos canais:** `inbound-guard.service` limita arquivos por cliente e remove links fora da lista permitida; a inspeção de arquivos está em `media/upload-safety.ts`. |
 | `automation/` | **Automações:** regras "quando X, faça Y" sobre os eventos do atendimento (SLA, parado, encerrado, reaberto), com histórico e repetição. |
 | `customers/`, `suppliers/` | Cadastro de clientes (com campos personalizados, duplicados, linha do tempo) e fornecedores. |
 | `campaigns/` | Disparos em massa de templates do WhatsApp, com ritmo e opt-out. |
