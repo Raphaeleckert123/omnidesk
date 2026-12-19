@@ -1,8 +1,18 @@
+import { lookup } from 'node:dns/promises';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { isBlockedAddress } from '../common/safe-fetch.js';
 import { Channel } from '../entities/index.js';
 import { channelWithSecrets } from './channel-common.js';
+
+/** O destino do anexo não pode ser a rede interna do servidor (o endereço da Graph API configurada é exceção: nos testes é o simulado). */
+async function assertPublicHost(url: string) {
+  const u = new URL(url);
+  if (`${u.origin}/` === `${new URL(GRAPH_URL).origin}/`) return;
+  const addrs = await lookup(u.hostname, { all: true });
+  if (!addrs.length || addrs.some((a) => isBlockedAddress(a.address))) throw new Error('Link de anexo aponta para a rede interna');
+}
 
 /** Messenger e Instagram usam a mesma plataforma da Meta: token da página, segredo do app e token de verificação. */
 export interface MetaSecrets {
@@ -81,6 +91,7 @@ export class MetaMessagingClient {
     let res: Response | null = null;
     for (let hop = 0; hop < 4; hop++) {
       if (!url.startsWith('https://') && !url.startsWith(`${new URL(GRAPH_URL).origin}/`)) throw new Error('Link de anexo inválido');
+      await assertPublicHost(url);
       res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(60_000) });
       const next = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
       if (!next) break;
@@ -91,8 +102,15 @@ export class MetaMessagingClient {
     if (!res.ok) throw new Error(`Download falhou (HTTP ${res.status})`);
     const len = Number(res.headers.get('content-length') ?? 0);
     if (len > MAX_DOWNLOAD) throw new Error('Arquivo grande demais');
-    const buffer = Buffer.from(await res.arrayBuffer());
-    if (buffer.length > MAX_DOWNLOAD) throw new Error('Arquivo grande demais');
+    // Lê em pedaços e para no teto: resposta sem content-length (chunked) não enche a memória.
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      total += chunk.length;
+      if (total > MAX_DOWNLOAD) throw new Error('Arquivo grande demais');
+      chunks.push(Buffer.from(chunk));
+    }
+    const buffer = Buffer.concat(chunks);
     return { buffer, mimeType: (res.headers.get('content-type') ?? 'application/octet-stream').split(';')[0].trim() };
   }
 }
