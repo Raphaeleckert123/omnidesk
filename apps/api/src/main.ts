@@ -28,13 +28,20 @@ async function bootstrap() {
   app.set('trust proxy', trustProxy);
   app.disable('x-powered-by');
 
-  // Abuso: IP já sinalizado fica bloqueado por um tempo; caminhos que não existem aqui e só varredura pede também bloqueiam o IP.
+  // Abuso: IP já sinalizado fica bloqueado por um tempo, sem aviso: as respostas passam a demorar e vêm como 404 comum.
+  // Caminhos de varredura que não existem aqui também sinalizam o IP; arquivos de configuração "existem" com conteúdo de isca.
   const abuse = app.get(AbuseGuardService);
   app.use(async (req: Request, res: Response, next: NextFunction) => {
     try {
-      if (await abuse.isBanned(req.ip)) return void res.status(403).json({ statusCode: 403, message: 'Acesso bloqueado' });
+      if (await abuse.isBanned(req.ip)) {
+        await abuse.tarpit();
+        return void res.status(404).json({ statusCode: 404, message: 'Not Found' });
+      }
       if (abuse.isProbePath(req.path)) {
         await abuse.trip('probe', req.ip, { path: req.path.slice(0, 120) });
+        const decoy = abuse.decoyFor(req.path);
+        if (decoy) return void res.status(200).type(decoy.type).send(decoy.body);
+        await abuse.tarpit();
         return void res.status(404).json({ statusCode: 404, message: 'Not Found' });
       }
     } catch { /* a detecção nunca derruba a requisição */ }
