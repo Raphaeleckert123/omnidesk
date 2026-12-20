@@ -1,4 +1,4 @@
-// Iscas (honeypots): caminho de scanner, login de demonstração antigo e chave de API falsa bloqueiam o IP, registram na auditoria e avisam o administrador.
+// Sinais de abuso: caminho de varredura, login antigo e chave de API inexistente bloqueiam o IP, registram na auditoria e avisam o administrador.
 // Usuário legítimo nunca é afetado. Roda depois do seed.
 import { createRequire } from 'node:module';
 import { io } from 'socket.io-client';
@@ -62,19 +62,19 @@ const DEMO = 'admin@demo' + '.local';
 const BOT = '203.0.113.60';
 check((await http('POST', '/api/auth/login', { email: DEMO, password: 'qualquer' }, undefined, BOT)).status === 401, 'login de demonstração antigo falha como qualquer outro');
 check((await http('GET', '/api/health', undefined, undefined, BOT)).status === 403, 'quem tentou o login de demonstração fica bloqueado');
-const alert = await until(() => alerts.find((a) => a.kind === 'decoy_login'));
+const alert = await until(() => alerts.find((a) => a.kind === 'stale_login'));
 check(!!alert && alert.ip === BOT, 'administrador recebe o alerta em tempo real, com o IP');
-const aud = await until(async () => (await db.query(`SELECT meta, ip FROM audit_logs WHERE action = 'honeypot.decoy_login' ORDER BY "createdAt" DESC LIMIT 1`)).rows[0]);
-check(!!aud && aud.ip === BOT && aud.meta.banned === true, 'auditoria registra a isca, o IP e o bloqueio');
+const aud = await until(async () => (await db.query(`SELECT meta, ip FROM audit_logs WHERE action = 'abuse.stale_login' ORDER BY "createdAt" DESC LIMIT 1`)).rows[0]);
+check(!!aud && aud.ip === BOT && aud.meta.banned === true, 'auditoria registra o sinal, o IP e o bloqueio');
 
 // ---- Chave de API falsa
-const CANARY = 'odk_0000exemplo0000chave0000falsa0000';
+const CANARY = 'odk_k3Vx9QmT2wLpZ7aRb4NcYh8DsJf1UeGt';
 const KEYBOT = '203.0.113.70';
 check((await http('GET', '/api/v1/conversations', undefined, CANARY, KEYBOT)).status === 401, 'chave de API falsa é recusada');
 check((await http('GET', '/api/health', undefined, undefined, KEYBOT)).status === 403, 'quem usou a chave falsa fica bloqueado');
-check(!!(await until(() => alerts.find((a) => a.kind === 'canary_key' && a.ip === KEYBOT))), 'administrador é avisado da chave falsa');
+check(!!(await until(() => alerts.find((a) => a.kind === 'stale_key' && a.ip === KEYBOT))), 'administrador é avisado da chave falsa');
 check((await http('GET', '/api/v1/conversations', undefined, 'odk_naoexiste00000000000000000000', '203.0.113.71')).status === 401
-  && (await http('GET', '/api/health', undefined, undefined, '203.0.113.71')).status === 200, 'chave inventada (não é a isca) só é recusada, sem bloqueio');
+  && (await http('GET', '/api/health', undefined, undefined, '203.0.113.71')).status === 200, 'chave inventada (não é a conhecida) só é recusada, sem bloqueio');
 
 // ---- Usuários legítimos não são afetados
 const HUMAN = '198.51.100.20';
@@ -86,4 +86,4 @@ check((await login('admin@teste.invalid', '198.51.100.22')).status === 200, 'log
 
 sock.close(); await db.end();
 if (fails) { console.error(`\n${fails} verificação(ões) falharam`); process.exit(1); }
-console.log('\nTodos os testes das iscas passaram');
+console.log('\nTodos os testes de abuso passaram');

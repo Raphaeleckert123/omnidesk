@@ -15,7 +15,7 @@ import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
 import { Department, DepartmentMember, RefreshToken, Tenant, User } from '../entities/index.js';
 import type { SetupDto, SignupDto } from './auth.dto.js';
-import { HoneypotService } from '../security/honeypot.service.js';
+import { AbuseGuardService } from '../security/abuse-guard.service.js';
 import { LoginGuardService } from './login-guard.service.js';
 import { RedisService } from '../common/redis.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
@@ -49,7 +49,7 @@ export class AuthService implements OnApplicationBootstrap {
     private readonly loginGuard: LoginGuardService,
     private readonly redis: RedisService,
     private readonly realtime: RealtimeService,
-    private readonly honeypot: HoneypotService,
+    private readonly abuse: AbuseGuardService,
     private readonly verifier: TokenVerifier,
     @InjectDataSource() private readonly ds: DataSource,
     @InjectRepository(User) private readonly users: Repository<User>,
@@ -132,7 +132,7 @@ export class AuthService implements OnApplicationBootstrap {
     });
 
     if (!user || !user.active) {
-      if (this.honeypot.isDecoyEmail(email)) await this.honeypot.trip('decoy_login', ip === 'desconhecido' ? undefined : ip, { email: email.slice(0, 80) });
+      if (this.abuse.isStaleLogin(email)) await this.abuse.trip('stale_login', ip === 'desconhecido' ? undefined : ip, { email: email.slice(0, 80) });
     }
     if (!user) {
       await argon2.verify(DUMMY_HASH, password);

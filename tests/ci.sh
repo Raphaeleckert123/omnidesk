@@ -95,9 +95,9 @@ node fila-limite.test.mjs
 # Disjuntor da IA (incidente em massa e teto de tokens)
 fresh
 node disjuntor-ia.test.mjs
-# Iscas (honeypots)
+# Sinais de abuso (varredura, login antigo, chave inexistente)
 fresh
-node iscas.test.mjs
+node abuso.test.mjs
 # Vazamento de segredos: planta chaves-isca e procura em banco, Redis, logs, anexos, backups e respostas da API
 fresh
 node vazamento.test.mjs
