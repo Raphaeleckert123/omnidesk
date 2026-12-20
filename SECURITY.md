@@ -2,23 +2,48 @@
 
 ## Como reportar uma vulnerabilidade
 
-**Não abra uma issue pública** para falhas de segurança.
+**Não abra uma issue pública** com detalhes de falhas de segurança.
 
-Use o relato privado do GitHub: aba **Security → Report a vulnerability** deste repositório
-(<https://github.com/Raphaeleckert123/omnidesk/security/advisories/new>).
+1. **Relato privado (preferido):** aba **Security → Report a vulnerability** deste repositório
+   (<https://github.com/Raphaeleckert123/omnidesk/security/advisories/new>). Só a pessoa mantenedora vê o relato.
+2. **Se esse botão não estiver disponível,** abra uma issue com o título "Contato de segurança" **sem nenhum detalhe técnico**
+   (só diga que tem um relato). A pessoa mantenedora responde combinando um canal privado.
 
 Inclua, se possível: o que acontece, como reproduzir (passos ou requisição), a versão (commit) e o impacto que você imagina.
-Você receberá uma resposta de que o relato foi recebido em até **7 dias**, e a correção é tratada por gravidade
-(crítica e alta primeiro). Quem reportar de boa-fé será citado nos créditos da correção, se quiser.
+**Não inclua** dados reais de clientes, senhas ou chaves de produção de terceiros nem teste em instalações que não sejam suas.
+
+## O que você pode esperar
+
+| Etapa | Prazo (meta) |
+|---|---|
+| Confirmação de que o relato foi recebido | até 7 dias |
+| Avaliação inicial (aceito, precisa de mais dados ou fora do escopo) | até 14 dias |
+| Correção de gravidade crítica ou alta | o quanto antes, em geral até 30 dias |
+| Correção de gravidade média ou baixa | próximo ciclo de atualizações |
+
+O projeto é mantido por uma pessoa, então os prazos são metas de boa-fé, não garantias. A gravidade segue o impacto real
+(dados de outra empresa, execução de código e entrada sem senha primeiro).
+
+## Divulgação coordenada
+
+Pedimos que a falha **não seja divulgada publicamente antes da correção estar disponível** ou de 90 dias contados da confirmação,
+o que vier primeiro. Depois da correção publicamos um aviso (Security Advisory) com a descrição, as versões afetadas e o
+crédito a quem reportou, se a pessoa quiser. Quando couber, o aviso pede um identificador CVE.
+
+## Porto seguro
+
+Quem pesquisar e reportar de boa-fé, dentro desta política (sem acessar dados de terceiros além do mínimo necessário para provar a
+falha, sem degradar o serviço, sem divulgar antes da correção), não sofrerá ação legal do projeto por causa da pesquisa.
 
 ## O que vale reportar
 
 Falhas que permitam, por exemplo: acessar dados de outra empresa, entrar sem senha, escalar permissão, executar código,
 ler arquivos do servidor, fazer a API chamar endereços internos (SSRF), vazar segredos ou chaves, burlar os limites de tentativa
-ou a restrição de rede do painel.
+ou a restrição de rede do painel, e falhas no aplicativo Android ou nos arquivos de implantação (`deploy/`).
 
 Fora do escopo: ataques que exigem acesso físico ou o computador do usuário já comprometido, testes de negação de serviço em
-massa, engenharia social, e achados sem impacto demonstrável.
+massa, engenharia social, relatórios de scanner automático sem impacto demonstrável e vulnerabilidades em serviços de terceiros
+(informe a eles).
 
 ## Versões com correção
 
