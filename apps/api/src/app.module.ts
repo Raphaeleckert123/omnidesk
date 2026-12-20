@@ -25,7 +25,7 @@ import { AuthController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
 import { LoginGuardService } from './auth/login-guard.service.js';
 import { RedisService } from './common/redis.service.js';
-import { HoneypotService } from './security/honeypot.service.js';
+import { AbuseGuardService } from './security/abuse-guard.service.js';
 import { ChannelsController } from './channels/channels.controller.js';
 import { JwtAuthGuard, RolesGuard, TokenVerifier } from './common/guards.js';
 import { ChannelDispatcher } from './conversations/channel-dispatcher.service.js';
@@ -102,7 +102,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     { provide: APP_GUARD, useClass: ClientThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
-    RedisService, HoneypotService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
+    RedisService, AbuseGuardService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, InboundGuardService, FloodGuardService, IncidentService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, UnansweredService, BackupsService, BackupCloudService,
     AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, InternalCallsService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,

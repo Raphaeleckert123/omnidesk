@@ -61,11 +61,9 @@ Antes de colocar dados reais de clientes em produção:
 - Restrinja o painel à rede da empresa ou VPN (`PANEL_ALLOWED_NETWORKS`).
 - Faça um **teste de invasão (pentest) profissional** antes de operar com dados reais.
 
-## Iscas (honeypots)
+## Detecção de abuso
 
-O sistema registra e bloqueia IPs que tocam em iscas (caminhos de scanner como `/.env`, logins de demonstração antigos e a chave
-de API falsa `odk_0000exemplo0000chave0000falsa0000`). Isso **detecta**; não substitui as defesas reais. Detalhes na seção
-Segurança do [README](README.md#segurança). Ajuste: `HONEYPOT_BAN_MINUTES` (0 desliga o bloqueio) e `HONEYPOT_EMAILS`.
+O sistema registra e bloqueia IPs com comportamento abusivo e avisa o administrador. Isso **detecta**; não substitui as defesas reais. Ajuste: `ABUSE_BAN_MINUTES` (0 desliga o bloqueio).
 
 ## Verificação contínua
 

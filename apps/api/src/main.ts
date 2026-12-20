@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { config } from './config.js';
 import { Logger, ValidationPipe } from '@nestjs/common';
-import { HoneypotService } from './security/honeypot.service.js';
+import { AbuseGuardService } from './security/abuse-guard.service.js';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
@@ -28,16 +28,23 @@ async function bootstrap() {
   app.set('trust proxy', trustProxy);
   app.disable('x-powered-by');
 
-  // Iscas: IP já pego numa isca fica bloqueado por um tempo; caminhos que só scanner pede (.env, wp-login.php...) bloqueiam o IP.
-  const honeypot = app.get(HoneypotService);
+  // Abuso: IP já sinalizado fica bloqueado por um tempo, sem aviso: as respostas passam a demorar e vêm como 404 comum.
+  // Caminhos de varredura que não existem aqui também sinalizam o IP; arquivos de configuração "existem" com conteúdo de isca.
+  const abuse = app.get(AbuseGuardService);
   app.use(async (req: Request, res: Response, next: NextFunction) => {
     try {
-      if (await honeypot.isBanned(req.ip)) return void res.status(403).json({ statusCode: 403, message: 'Acesso bloqueado' });
-      if (honeypot.isScannerPath(req.path)) {
-        await honeypot.trip('scanner', req.ip, { path: req.path.slice(0, 120) });
+      if (await abuse.isBanned(req.ip)) {
+        await abuse.tarpit();
         return void res.status(404).json({ statusCode: 404, message: 'Not Found' });
       }
-    } catch { /* a isca nunca derruba a requisição */ }
+      if (abuse.isProbePath(req.path)) {
+        await abuse.trip('probe', req.ip, { path: req.path.slice(0, 120) });
+        const decoy = abuse.decoyFor(req.path);
+        if (decoy) return void res.status(200).type(decoy.type).send(decoy.body);
+        await abuse.tarpit();
+        return void res.status(404).json({ statusCode: 404, message: 'Not Found' });
+      }
+    } catch { /* a detecção nunca derruba a requisição */ }
     next();
   });
   app.useBodyParser('json', { limit: '256kb' });

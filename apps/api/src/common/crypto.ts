@@ -47,6 +47,15 @@ const TEXT_PREFIX = 'enc1:';
 export function blindIndex(kind: string, value: string): string {
   return createHmac('sha256', INDEX_KEY).update(`${kind}:${value}`).digest('hex');
 }
+/**
+ * Valor de aparência real, estável nesta instalação e impossível de descobrir sem a chave mestra (HMAC de uma via).
+ * Usado em material de isca: não é segredo de verdade e nunca coincide com um segredo real.
+ */
+export function decoySecret(label: string, length = 32): string {
+  let out = '';
+  for (let i = 0; out.length < length; i++) out += createHmac('sha256', INDEX_KEY).update(`isca:${label}:${i}`).digest('base64url');
+  return out.slice(0, length);
+}
 const FILE_MAGIC = Buffer.from('OMNIENC1');
 
 export const isSealed = (v: unknown): v is string => typeof v === 'string' && v.startsWith(TEXT_PREFIX);

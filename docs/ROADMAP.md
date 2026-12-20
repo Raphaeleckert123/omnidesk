@@ -78,10 +78,10 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 
 - [x] Teste de vazamento de segredos (banco, Redis, logs, anexos, backups, API) e fluxos cifrados. Falta: rotação da chave mestra e cifrar também o ID da chave do bucket
 - [x] Segurança de upload (tipo real, bomba de pixels e de zip, GPS/EXIF, extensão). Falta: varredura de vírus (ClamAV) e remover metadados de WebP/áudio/vídeo
-- [x] Iscas (honeypots) com bloqueio de IP e alerta; `SECURITY.md` e Dependabot. Ainda manual no GitHub: ativar secret scanning, alertas do Dependabot e proteção da `main`
+- [x] Detecção de abuso com bloqueio de IP e alerta; `SECURITY.md` e Dependabot. Ainda manual no GitHub: ativar secret scanning, alertas do Dependabot e proteção da `main`
 
 ### Auditoria externa (relatório de 19/12/2026): correções
-- [x] Lote 1: OMNI-04 (texto `enc1:` de cliente), OMNI-09 (troca de senha derruba o tempo real), OMNI-11 (status de campanha com tenant), OMNI-16 (compose base em loopback), OMNI-18 (refresh atômico), OMNI-19 (iscas só para a empresa da plataforma), OMNI-24/28 (assinatura fora do log, tenant do token), OMNI-27 (parcial: `cap_drop` e `no-new-privileges` em api/web)
+- [x] Lote 1: OMNI-04 (texto `enc1:` de cliente), OMNI-09 (troca de senha derruba o tempo real), OMNI-11 (status de campanha com tenant), OMNI-16 (compose base em loopback), OMNI-18 (refresh atômico), OMNI-19 (alertas de abuso só para a empresa da plataforma), OMNI-24/28 (assinatura fora do log, tenant do token), OMNI-27 (parcial: `cap_drop` e `no-new-privileges` em api/web)
 - [x] Lote 2: OMNI-03 (anti-SSRF em e-mail/SIP), OMNI-05 (teto de IA padrão), OMNI-06 (backup só com `BACKUP_ADMIN_EMAILS`), OMNI-08 (2FA com senha), OMNI-10 (expiração da chave de API)
 - [x] Lote 3: teste de isolamento entre empresas (HTTP e tempo real, sem vazamentos); OMNI-12 (download de anexo Meta recusa rede interna e lê com teto em streaming)
 - [ ] Pendente do lote 3: OMNI-20 (flood/quota antes do download e teto de itens por webhook)
