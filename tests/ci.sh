@@ -98,6 +98,9 @@ node disjuntor-ia.test.mjs
 # Sinais de abuso (varredura, login antigo, chave inexistente)
 fresh
 node abuso.test.mjs
+# Cadeia de acessos: cada rota da API confere login, perfil e rotas públicas (lista fechada)
+fresh
+node acessos.test.mjs
 # Vazamento de segredos: planta chaves-isca e procura em banco, Redis, logs, anexos, backups e respostas da API
 fresh
 node vazamento.test.mjs
