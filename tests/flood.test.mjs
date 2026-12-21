@@ -113,6 +113,18 @@ await put({ enabled: false, perContactPerMin: 1, newPerMin: 1 });
 await Promise.all(Array.from({ length: 6 }, (_, i) => send(9700, `livre ${i}`)));
 check(!!(await until(async () => (await storedBy(9700)) === 6)), 'com a proteção desligada, nada é limitado');
 
+// Limite de anexos baixados: acima de 20 por minuto por cliente, o arquivo nem é baixado (a mensagem é registrada sem ele).
+await put({ enabled: true, perContactPerMin: 0, newPerMin: 0 });
+const photo = (chat, i) => http('POST', `/api/webhooks/telegram/${tg.data.publicKey}`, {
+  update_id: ++seq, message: { message_id: seq, chat: { id: chat, type: 'private', first_name: `Cli${chat}` }, from: { id: chat, first_name: `Cli${chat}` }, date: 1, photo: [{ file_id: `dl-${chat}-${i}`, file_unique_id: `u${i}`, width: 1, height: 1 }] },
+}, null, { 'X-Telegram-Bot-Api-Secret-Token': SECRET });
+const before = tgCalls.filter((c) => c.method === 'getFile').length;
+for (let i = 0; i < 28; i++) await photo(9800, i);
+await until(async () => (await storedBy(9800)) >= 28);
+const baixados = tgCalls.filter((c) => c.method === 'getFile').length - before;
+check(baixados > 0 && baixados <= 20, `anexos baixados por minuto ficam limitados a 20 (baixou ${baixados} de 28)`);
+check((await storedBy(9800)) >= 28, 'as mensagens acima do limite continuam registradas, só sem o arquivo');
+
 sock.close();
 await db.end();
 console.log(fails ? `\n${fails} falha(s)` : '\nTodos os testes de flood passaram.');
