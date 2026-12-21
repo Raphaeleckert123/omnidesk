@@ -14,7 +14,7 @@ const STATUS_COLOR: Record<string, 'gray' | 'green' | 'yellow' | 'blue' | 'red' 
   offline: 'gray', available: 'green', paused: 'yellow', ringing: 'blue', oncall: 'red', wrapup: 'purple',
 };
 const CALL_LABEL: Record<string, string> = {
-  ivr: 'Na URA', queued: 'Na fila', ringing: 'Tocando', dialing: 'Chamando', answered: 'Em ligação', completed: 'Atendida',
+  ivr: 'Na URA', queued: 'Na fila', ringing: 'Tocando', dialing: 'Chamando', answered: 'Em ligação', survey: 'Na pesquisa', completed: 'Atendida',
   abandoned: 'Abandonada', unanswered: 'Sem atendimento', closed_hours: 'Fora do horário', failed: 'Não completada', callback: 'Pediu retorno',
 };
 const CALLBACK_LABEL: Record<VoiceCallbackRow['status'], string> = {
@@ -198,7 +198,8 @@ export default function VoicePage() {
               <tr key={c.id}>
                 <td className="py-2">{dateTime(c.startedAt)}</td>
                 <td>{c.direction === 'out' ? `↗ ${c.toNumber}` : c.fromNumber}</td>
-                <td>{CALL_LABEL[c.status] ?? c.status}{c.transfers ? ` · ${c.transfers} transf.` : ''}{c.recordingMediaId ? ' · 🎙️' : ''}</td>
+                <td>{CALL_LABEL[c.status] ?? c.status}{c.transfers ? ` · ${c.transfers} transf.` : ''}{c.recordingMediaId ? ' · 🎙️' : ''}{c.rating ? ` · nota ${c.rating}` : ''}
+                  {c.mos != null && c.mos < 3.5 ? <span className="ml-1 text-xs text-amber-700" title={`Qualidade do áudio estimada (MOS): ${c.mos}`}>· áudio ruim</span> : null}</td>
                 <td>{duration(c.waitSeconds)}</td>
                 <td>{duration(c.talkSeconds)}</td>
                 <td className="text-right">

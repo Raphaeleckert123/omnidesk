@@ -23,6 +23,8 @@ export function startMockAri({ port = 4020, password }) {
     agents: new Map(), // endpoint -> { registered, mode, delayMs, talkMs }
     originates: [], dials: [], customer: {}, reloads: 0, plays: [], answered: new Set(), mutes: [], mohs: [], rings: 0, unauthorized: 0,
     playMs: 30, longPlayMs: 60_000, seq: 0, modules: [], variables: [],
+    // Estatística de RTP devolvida para qualquer canal (tempos em segundos, como no Asterisk).
+    rtp: { rtt: 0.04, rxjitter: 0.003, txjitter: 0.002, rxploss: 5, rxcount: 995, txploss: 0, txcount: 1000 },
   };
   const emit = (e) => {
     const msg = JSON.stringify({ application: 'omnidesk', timestamp: new Date().toISOString(), ...e });
@@ -191,6 +193,7 @@ export function startMockAri({ port = 4020, password }) {
       if (!c) return send(404, { message: 'Channel not found' });
       if (m === 'GET' && !sub) return send(200, chanJson(c));
       if (m === 'DELETE' && !sub) { destroy(id, Number(q.get('reason_code') ?? 16)); return send(204); }
+      if (sub === 'rtp_statistics' && m === 'GET') return send(200, st.rtp);
       if (sub === 'answer' && m === 'POST') { c.state = 'Up'; st.answered.add(id); return send(204); }
       if (sub === 'ring') { if (m === 'POST') st.rings++; return send(204); }
       if (sub === 'mute') { st.mutes.push({ chan: id, on: m === 'POST', direction: q.get('direction') }); return send(204); }

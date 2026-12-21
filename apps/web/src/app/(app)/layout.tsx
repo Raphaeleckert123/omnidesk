@@ -132,7 +132,7 @@ function Shell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="flex h-full flex-col md:flex-row">
+    <div className="print-flow flex h-full flex-col md:flex-row">
       <header className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-3 py-2 md:hidden">
         <button type="button" onClick={() => setDrawer(true)} aria-label="Abrir menu" className="rounded-md p-1.5 text-xl leading-none text-slate-700 hover:bg-slate-100">☰</button>
         <div className="rgb-flow flex h-6 w-6 items-center justify-center rounded-md text-xs font-bold text-on-brand">O</div>
@@ -244,7 +244,7 @@ function Shell({ children }: { children: ReactNode }) {
           <button className="rounded bg-white/20 px-2 py-0.5 hover:bg-white/30" onClick={() => setSecurityAlert(null)}>Dispensar</button>
         </div>
       )}
-      <main className={cx('min-w-0 flex-1', pathname.startsWith('/inbox') || /^\/admin\/flows\/[^/]+/.test(pathname) ? 'overflow-hidden' : 'overflow-y-auto p-4 md:p-8')}>
+      <main className={cx('print-flow min-w-0 flex-1', pathname.startsWith('/inbox') || /^\/admin\/flows\/[^/]+/.test(pathname) ? 'overflow-hidden' : 'overflow-y-auto p-4 md:p-8')}>
         {children}
       </main>
       <IncidentBanner />

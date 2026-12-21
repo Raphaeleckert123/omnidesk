@@ -4,7 +4,7 @@ import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { readFile } from 'node:fs/promises';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
@@ -18,6 +18,7 @@ import { VoiceQueuesService } from './queues.service.js';
 import { InternalCallsService } from './internal-calls.service.js';
 import { VoiceService } from './voice.service.js';
 import { VoiceReportsService } from './voice-reports.service.js';
+import { VoiceReportScheduleService } from './report-schedule.service.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -60,6 +61,14 @@ class SkillDto {
 
 /** Interfone no navegador (página /interfone/CHAVE do painel): quem toca não tem login, como no webchat. */
 @Public()
+class ReportScheduleDto {
+  @IsBoolean() enabled: boolean;
+  @IsIn(['daily', 'weekly', 'monthly']) frequency: 'daily' | 'weekly' | 'monthly';
+  @IsInt() @Min(0) @Max(23) hour: number;
+  @IsArray() @ArrayMaxSize(10) @IsEmail({}, { each: true }) recipients: string[];
+  @ValidateIf((o: ReportScheduleDto) => o.channelId !== '') @IsUUID() channelId: string;
+}
+
 @Controller('public/interfone')
 export class IntercomController {
   constructor(private readonly voice: VoiceService) {}
@@ -79,6 +88,7 @@ export class VoiceController {
     private readonly voice: VoiceService,
     private readonly queues: VoiceQueuesService,
     private readonly reportsService: VoiceReportsService,
+    private readonly schedule: VoiceReportScheduleService,
     private readonly internal: InternalCallsService,
     private readonly audit: AuditService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
@@ -143,6 +153,25 @@ export class VoiceController {
     const csv = await this.reportsService.csv(user, String(from ?? ''), String(to ?? ''));
     res.setHeader('Content-Disposition', `attachment; filename="telefonia-${String(from).replace(/[^0-9-]/g, '')}-a-${String(to).replace(/[^0-9-]/g, '')}.csv"`);
     return '\ufeff' + csv;
+  }
+
+  /** Envio automático do relatório por e-mail. */
+  @Roles('admin')
+  @Get('reports/schedule')
+  reportSchedule(@CurrentUser() user: AuthUser) {
+    return this.schedule.get(user.tenantId);
+  }
+
+  @Roles('admin')
+  @Put('reports/schedule')
+  saveReportSchedule(@CurrentUser() user: AuthUser, @Body() dto: ReportScheduleDto, @ClientIp() ip: string) {
+    return this.schedule.save(user, dto, ip);
+  }
+
+  @Roles('admin')
+  @Post('reports/schedule/send')
+  sendReportNow(@CurrentUser() user: AuthUser, @ClientIp() ip: string) {
+    return this.schedule.sendNow(user, ip);
   }
 
   /** Histórico de chamadas (supervisor vê todas; atendente, as suas). */

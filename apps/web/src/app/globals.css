@@ -211,3 +211,11 @@ html.dark .login-aurora { opacity: 0.4; }
   .rgb-flow, .rgb-text, .rgb-line, .login-aurora, .login-aurora > span, .glow-border::before, .animate-float { animation: none !important; }
   .animate-fade-up, .animate-pop-in { animation: none !important; }
 }
+
+/* Impressão (relatórios em PDF pelo navegador): só o conteúdo, em fundo claro, sem cortar na altura da tela. */
+@media print {
+  .print-flow { display: block !important; height: auto !important; overflow: visible !important; }
+  .print-flow > :not(main), .no-print { display: none !important; }
+  html, body { height: auto !important; overflow: visible !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  @page { size: A4 landscape; margin: 12mm; }
+}

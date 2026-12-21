@@ -13,6 +13,7 @@ import { MessagingService } from '../conversations/messaging.service.js';
 import { Channel, Contact, Conversation, Customer, Department, DepartmentMember, Message, Tenant, User, VoiceCall, VoiceCallback } from '../entities/index.js';
 import type { OverflowAction } from '../entities/voice-queue.entity.js';
 import { VoiceQueuesService, type QueueRuntime } from './queues.service.js';
+import { VoiceMetricsService } from './voice-metrics.service.js';
 import type { CallStatus } from '../entities/voice-call.entity.js';
 import type { VoiceSettings } from '../entities/channel.entity.js';
 import { MediaService } from '../media/media.service.js';
@@ -37,6 +38,10 @@ const MAX_HOPS = 6;
 /** Tentativas de um retorno antes de desistir. */
 const CALLBACK_ATTEMPTS = 3;
 const CALLBACK_RETRY_MS = Number(process.env.VOIP_CALLBACK_RETRY_MS) || 10 * 60_000;
+/** De quanto em quanto tempo se mede a qualidade do áudio das chamadas em conversa. */
+const QUALITY_MS = Math.max(1_000, Number(process.env.VOIP_QUALITY_MS) || 10_000);
+/** Prazo para teclar a nota da pesquisa depois da pergunta. */
+const SURVEY_SECONDS = 10;
 type OverflowReason = 'timeout' | 'full' | 'empty' | 'closed';
 const OVERFLOW_LABEL: Record<OverflowReason, string> = {
   timeout: 'Tempo de espera esgotado', full: 'Fila cheia', empty: 'Ninguém logado na fila', closed: 'Fila fora do horário',
@@ -76,6 +81,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     private readonly transcription: TranscriptionService,
     private readonly reportsService: VoiceReportsService,
     private readonly queues: VoiceQueuesService,
+    private readonly metrics: VoiceMetricsService,
     @InjectRepository(Customer) private readonly customerRepo: Repository<Customer>,
     @InjectRepository(VoiceCallback) private readonly callbacks: Repository<VoiceCallback>,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
@@ -373,6 +379,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     if (!call) return;
     // Esperando na fila: tecla 1 pede retorno (se a fila oferecer).
     if (call.status === 'queued' && digit === '1') return this.requestCallback(call);
+    if (call.status === 'survey') return this.surveyAnswer(call, digit);
     if (call.status !== 'ivr') return;
     const channel = await this.channels.findOneBy({ id: call.channelId });
     if (call.step === 'doc') {
@@ -444,6 +451,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const patch = { queue: rt.id, visited, dept: rt.departmentId, qenq: now, enq, bprio, prio: bprio, preferred, announcedAt: 0 };
     await this.store.patchCall(call.id, { status: 'queued', ivrUntil: 0, ...patch });
     const fresh: LiveCall = { ...call, status: 'queued', ivrUntil: 0, ...patch };
+    if (!call.cb) await this.metrics.enterQueue(call.tenantId, call.id, rt.id);
 
     if (rt.queue.hours?.enabled && !isOpen(rt.queue.hours) && (await this.applyOverflow(fresh, rt, channel, 'closed'))) return;
     if (rt.queue.maxWaiting && (await this.store.queueSize(call.tenantId, rt.id)) >= rt.queue.maxWaiting && (await this.applyOverflow(fresh, rt, channel, 'full'))) return;
@@ -465,6 +473,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const action: OverflowAction | null = rules[reason] ?? (reason === 'empty' ? null : { type: 'announce' });
     if (!action) return false;
     await this.store.dequeue(call.tenantId, rt.id, call.id);
+    await this.metrics.leaveQueue(call.id, reason);
     if (action.type === 'queue') {
       const queues = await this.queues.runtime(call.tenantId);
       const seen = (call.visited ?? '').split(',').filter(Boolean);
@@ -559,6 +568,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     await this.store.dequeue(call.tenantId, rt.id, call.id);
     if (call.playback) await this.ari.quiet(call.node, 'DELETE', `/playbacks/${call.playback}`);
     await this.store.patchCall(call.id, { status: 'callback', playback: '' });
+    await this.metrics.leaveQueue(call.id, 'callback');
     await this.calls.update(call.id, { status: 'callback', callbackId: cb.id });
     const conv = await this.conversations.findOneByOrFail({ id: call.conv });
     await this.note(conv, `↩️ Cliente pediu retorno para ${number} (mantém o lugar na fila)`, { event: 'callback_requested', callId: call.id, callbackId: cb.id });
@@ -714,6 +724,10 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       // Fim do áudio da URA: a partir de agora o cliente tem o prazo para teclar.
       const v = this.settings(await this.channels.findOneBy({ id: call.channelId }));
       await this.store.patchCall(callId, { ivrUntil: Date.now() + (call.step === 'doc' ? DOC_SECONDS : v.ivrTimeoutSeconds) * 1000 });
+    }
+    else if (call.status === 'survey') {
+      if (call.step === 'done') await this.hangupCustomer(call, 'pesquisa respondida');
+      else await this.store.patchCall(callId, { ivrUntil: Date.now() + SURVEY_SECONDS * 1000 });
     }
     else if (call.status === 'closed_hours' || call.status === 'unanswered' || call.status === 'callback') await this.hangupCustomer(call, call.status === 'callback' ? 'pediu retorno' : call.status);
   }
@@ -927,6 +941,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       }
     }
     if (call.cb) return this.callbackConnect(call, agentChan);
+    await this.metrics.leaveQueue(call.id, 'answered', call.agent);
     const bridge = `omni-b-${call.id}-${call.transfers}`;
     try {
       await this.ari.request(call.node, 'POST', `/bridges/${bridge}`, { type: 'mixing', name: `call-${call.id}` });
@@ -1012,12 +1027,17 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       await this.backToQueue({ ...call, missed: call.missed + 1 }, true);
       return;
     }
-    if (call.status === 'answered') await this.finish(call, `atendente desligou${causeTxt ? ` (${causeTxt})` : ''}`);
+    if (call.status === 'answered') {
+      const why = `atendente desligou${causeTxt ? ` (${causeTxt})` : ''}`;
+      if (await this.startSurvey(call, why)) return;
+      await this.finish(call, why);
+    }
   }
 
   private async customerGone(callId: string, cause: string, code = 0) {
     const call = await this.store.getCall(callId);
     if (!call) return;
+    if (code) await this.calls.update(call.id, { causeCode: code });
     if (call.dir === 'out' && call.status !== 'answered') return this.finish(call, failureText(code, cause));
     await this.finish(call, call.dir === 'out' ? 'cliente desligou' : cause);
   }
@@ -1048,6 +1068,14 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
   private async finish(call: LiveCall, cause: string) {
     if (!(await this.store.claimEnd(call.id))) return;
     const now = Date.now();
+    if (call.status === 'survey') {
+      // A conversa já foi registrada quando o atendente desligou: só solta o cliente.
+      await this.store.dropCall(call);
+      await this.ari.quiet(call.node, 'DELETE', `/channels/${call.chan}`);
+      await this.store.forgetTenant(call.tenantId);
+      this.board(call.tenantId);
+      return;
+    }
     const out = call.dir === 'out';
     // Retorno que nem chegou a ligar para o cliente: não vira chamada no histórico.
     const virtual = !!call.cb && (call.status === 'queued' || call.status === 'ringing');
@@ -1066,13 +1094,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
 
     if (call.agent) {
       if (call.status === 'answered') {
-        const wrap = await this.wrapUpFor(call);
-        if (wrap > 0) {
-          await this.store.setAgent({ userId: call.agent, tenantId: call.tenantId }, 'wrapup', { endedCall: true, expect: ['oncall'] });
-          await this.store.scheduleWrapUp(call.agent, now + wrap * 1000);
-        } else {
-          await this.store.setAgent({ userId: call.agent, tenantId: call.tenantId }, 'available', { endedCall: true, expect: ['oncall'] });
-        }
+        await this.wrapUp(call);
       } else if (out && !(call.cb && call.status === 'ringing')) {
         // Ligação de saída que não completou: o atendente volta para onde estava (livre ou na pausa).
         const back = call.prev === 'paused' ? 'paused' : 'available';
@@ -1090,11 +1112,37 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       if (call.agent) await this.dispatch(call.tenantId);
       return;
     }
+    if (!call.cb) {
+      await this.metrics.leaveQueue(call.id, final === 'completed' ? 'answered' : final === 'callback' ? 'callback' : final === 'unanswered' ? 'timeout' : final === 'closed_hours' ? 'closed' : 'abandoned');
+    }
+    await this.recordEnd(call, final, cause, now);
+    await this.store.forgetTenant(call.tenantId);
+    this.board(call.tenantId);
+    // Atendente liberado (sem pós-atendimento) ou oferta desfeita: a próxima da fila já pode ir para alguém.
+    if (call.agent || call.status === 'queued') await this.dispatch(call.tenantId);
+  }
+
+  private async wrapUp(call: LiveCall) {
+    const wrap = await this.wrapUpFor(call);
+    const agent = { userId: call.agent, tenantId: call.tenantId };
+    if (wrap > 0) {
+      await this.store.setAgent(agent, 'wrapup', { endedCall: true, expect: ['oncall'] });
+      await this.store.scheduleWrapUp(call.agent, Date.now() + wrap * 1000);
+    } else {
+      await this.store.setAgent(agent, 'available', { endedCall: true, expect: ['oncall'] });
+    }
+  }
+
+  /** Grava o fim da chamada no histórico e na conversa (que é encerrada). */
+  private async recordEnd(call: LiveCall, final: CallStatus, cause: string, now: number) {
+    const out = call.dir === 'out';
     const talk = call.answered ? Math.round((now - call.answered) / 1000) : null;
     const waited = call.enq ? Math.round(((call.answered || now) - call.enq) / 1000) : null;
+    const hold = (call.holdMs ?? 0) + (call.held ? now - call.held : 0);
     await this.calls.update(call.id, {
       status: final, endedAt: new Date(now), talkSeconds: talk, ...(call.answered ? {} : { waitSeconds: waited }),
-      hangupCause: cause.slice(0, 60),
+      hangupCause: cause.slice(0, 60), holdSeconds: Math.round(hold / 1000),
+      ...(call.qmos ? { rtt: call.qrtt, jitter: call.qjit, loss: call.qloss, mos: call.qmos } : {}),
     });
     const conv = await this.conversations.findOneBy({ id: call.conv });
     if (conv) {
@@ -1108,10 +1156,55 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       await this.conversations.update(conv.id, { status: 'closed', closedAt: new Date(now), ...(conv.departmentId || !call.dept ? {} : { departmentId: call.dept }) });
       await this.messaging.emitConversation(conv.id);
     }
-    await this.store.forgetTenant(call.tenantId);
+  }
+
+  // ---------------- Pesquisa ao fim da ligação ----------------
+
+  /** Atendente desligou e a fila tem pesquisa: a conversa termina e o cliente fica para dar a nota. */
+  private async startSurvey(call: LiveCall, cause: string): Promise<boolean> {
+    if (call.status !== 'answered' || call.dir === 'out') return false;
+    const rt = (await this.queues.runtime(call.tenantId)).get(call.queue ?? '');
+    if (!rt?.queue.survey || !(await this.hasPrompt(call.channelId, 'pesquisa'))) return false;
+    await this.sampleQuality(call); // última medida, ainda com os dois lados na ponte
+    const fresh = await this.store.getCall(call.id);
+    if (!fresh || fresh.status !== 'answered') return false;
+    await this.stopPlayback(fresh);
+    await this.ari.quiet(call.node, 'DELETE', `/channels/${call.achan}`);
+    if (call.bridge) await this.ari.quiet(call.node, 'DELETE', `/bridges/${call.bridge}`);
+    if (fresh.held) {
+      await this.ari.quiet(call.node, 'DELETE', `/channels/${call.chan}/moh`);
+      await this.ari.quiet(call.node, 'DELETE', `/channels/${call.chan}/mute`, { direction: 'in' });
+    }
+    const patch = { status: 'survey' as CallStatus, agent: '', achan: '', bridge: '', held: 0, step: '' as const, ivrUntil: Date.now() + 60_000 };
+    await this.store.patchCall(call.id, patch);
+    await this.wrapUp(fresh);
+    this.emitAgent(fresh.agent);
+    await this.recordEnd(fresh, 'completed', cause, Date.now());
+    const survey: LiveCall = { ...fresh, ...patch };
+    if (!(await this.play(survey, 'pesquisa'))) await this.hangupCustomer(survey, cause);
     this.board(call.tenantId);
-    // Atendente liberado (sem pós-atendimento) ou oferta desfeita: a próxima da fila já pode ir para alguém.
-    if (call.agent || call.status === 'queued') await this.dispatch(call.tenantId);
+    await this.dispatch(call.tenantId);
+    return true;
+  }
+
+  private async surveyAnswer(call: LiveCall, digit: string) {
+    if (call.step === 'done' || !/^[1-5]$/.test(digit)) return;
+    const rating = Number(digit);
+    const now = new Date();
+    await this.stopPlayback(call);
+    await this.store.patchCall(call.id, { step: 'done', ivrUntil: Date.now() + 30_000 });
+    await this.calls.update(call.id, { rating });
+    // Mesma nota da pesquisa de satisfação do chat: entra nos relatórios de satisfação.
+    await this.conversations.update(call.conv, { csatScore: rating, csatAskedAt: now, csatAnsweredAt: now });
+    const conv = await this.conversations.findOneBy({ id: call.conv });
+    if (conv) await this.note(conv, `⭐ Cliente deu nota ${rating} de 5 ao atendimento por telefone`, { event: 'rating', callId: call.id, rating }, true);
+    const fresh: LiveCall = { ...call, step: 'done', playback: '' };
+    if (!(await this.play(fresh, 'pesquisa_obrigado'))) await this.hangupCustomer(fresh, 'pesquisa respondida');
+  }
+
+  private async sampleQuality(call: LiveCall) {
+    const q = await this.metrics.sample(call.node, call.chan);
+    await this.store.patchCall(call.id, { sampledAt: Date.now(), ...(q ? { qrtt: q.rtt, qjit: q.jitter, qloss: q.loss, qmos: q.mos } : {}) });
   }
 
   private async hangupCustomer(call: LiveCall, cause: string) {
@@ -1182,6 +1275,11 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
           const v = this.settings(channel);
           const rt = queues.get(c.queue ?? '');
           if (c.status === 'queued' && rt?.queue.agingSeconds) await this.age(c, rt);
+          if (c.status === 'survey') {
+            if (c.ivrUntil && now > c.ivrUntil) void this.run(c.chan, () => this.hangupCustomer(c, 'pesquisa sem resposta'));
+            continue;
+          }
+          if (c.status === 'answered' && now - (c.sampledAt || c.answered) >= QUALITY_MS) void this.run(c.chan, () => this.sampleQuality(c));
           if (c.cb && c.status === 'queued') {
             if (now - c.started > 24 * 3600_000) void this.run(c.chan, () => this.finish(c, 'retorno expirado'));
             continue;
@@ -1618,7 +1716,12 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
 
   async hangup(user: AuthUser, callId: string) {
     const call = await this.accessibleCall(user, callId);
-    await this.run(call.chan, () => this.hangupCustomer(call, `desligada por ${user.name}`));
+    await this.run(call.chan, async () => {
+      const why = `desligada por ${user.name}`;
+      // O próprio atendente encerrando vale como desligar o telefone: o cliente ainda responde a pesquisa.
+      if (call.agent === user.id && (await this.startSurvey(call, why))) return;
+      await this.hangupCustomer(call, why);
+    });
     return { ok: true };
   }
 
@@ -1632,7 +1735,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       await this.store.patchCall(call.id, { held: Date.now() });
       await this.holdAudio({ ...call, held: Date.now() });
     } else {
-      await this.store.patchCall(call.id, { held: 0 });
+      await this.store.patchCall(call.id, { held: 0, holdMs: (call.holdMs ?? 0) + (call.held ? Date.now() - call.held : 0) });
       if (call.playback) await this.ari.quiet(call.node, 'DELETE', `/playbacks/${call.playback}`);
       await this.ari.quiet(call.node, 'DELETE', `/channels/${call.chan}/moh`);
       await this.ari.quiet(call.node, 'DELETE', `/channels/${call.achan}/mute`, { direction: 'in' });
@@ -1699,6 +1802,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       await this.note(conv, `${user.name} transferiu a chamada para ${targetUser ? targetUser.name : where}`, { event: 'transfer', callId: cur.id }, true);
       const fresh = (await this.store.getCall(cur.id))!;
       await this.store.enqueue(fresh);
+      await this.metrics.enterQueue(user.tenantId, cur.id, rt.id);
       await this.queueAudio(fresh, rt);
       await this.messaging.emitConversation(conv.id);
     });

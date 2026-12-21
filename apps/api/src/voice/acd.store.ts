@@ -53,7 +53,7 @@ export interface LiveCall {
   transfers: number;
   missed: number;
   /** URA: 'doc' = digitando o CPF/CNPJ. */
-  step?: 'doc' | '';
+  step?: 'doc' | '' | 'done';
   /** Dígitos teclados na etapa do documento. */
   digits?: string;
   /** Atendente específico para quem a chamada foi transferida (vazio = qualquer um do setor). */
@@ -82,6 +82,13 @@ export interface LiveCall {
   announcedAt?: number;
   /** Reprodução do aviso de entrada da fila (o anúncio de posição não a interrompe). */
   intro?: string;
+  /** Total em espera (hold), em ms; e a última amostra de qualidade do áudio. */
+  holdMs?: number;
+  qrtt?: number;
+  qjit?: number;
+  qloss?: number;
+  qmos?: number;
+  sampledAt?: number;
   /** Pedido de retorno (a chamada é virtual até o atendente atender). */
   cb?: string;
 }
@@ -97,7 +104,7 @@ export interface AgentState {
   lastEnd: number;
 }
 
-const NUM = new Set(['node', 'prio', 'enq', 'started', 'answered', 'ivrUntil', 'ringAt', 'held', 'transfers', 'missed', 'qenq', 'overflows', 'bprio', 'announcedAt']);
+const NUM = new Set(['node', 'prio', 'enq', 'started', 'answered', 'ivrUntil', 'ringAt', 'held', 'transfers', 'missed', 'qenq', 'overflows', 'bprio', 'announcedAt', 'holdMs', 'qrtt', 'qjit', 'qloss', 'qmos', 'sampledAt']);
 const DAY = 86_400;
 
 /** Score da fila: prioridade (0-9, maior primeiro) e depois chegada. */
@@ -267,6 +274,9 @@ export class AcdStore {
     });
   }
 
+  /** Avisado a cada mudança de estado aceita (histórico para os relatórios). */
+  onAgentStatus?: (tenantId: string, userId: string, status: AgentVoiceStatus, reason: string) => void;
+
   /**
    * Muda o estado do atendente. `expect`: só muda se o estado atual for um destes (evita corrida entre instâncias).
    * Mantém o conjunto de livres em dia. Devolve false se o estado atual não era o esperado.
@@ -300,7 +310,9 @@ export class AcdStore {
       4, key, `v:avail:${a.tenantId}`, `v:agents:${a.tenantId}`, 'v:wrap',
       (opts.expect ?? []).join(','), status, String(now), a.userId, ...fields,
     );
-    return res === 1;
+    if (res !== 1) return false;
+    this.onAgentStatus?.(a.tenantId, a.userId, status, opts.reason ?? '');
+    return true;
   }
 
   /** Atendentes livres (do que espera há mais tempo para o mais recente). */

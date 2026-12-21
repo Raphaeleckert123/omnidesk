@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import type { AuthUser } from '../common/types.js';
 import { Channel, Department, Tenant, User, VoiceCall } from '../entities/index.js';
+import { VoiceAnalyticsService } from './voice-analytics.service.js';
 
 /**
  * Relatórios de telefonia (período, por dia/hora/setor/atendente, CSV) e a meta de nível de serviço do canal.
@@ -16,6 +17,7 @@ export class VoiceReportsService {
     @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(VoiceCall) private readonly calls: Repository<VoiceCall>,
+    private readonly analytics: VoiceAnalyticsService,
   ) {}
 
   async slaSeconds(tenantId: string) {
@@ -73,7 +75,19 @@ export class VoiceReportsService {
     };
     const dn = new Map(depts.map((d) => [d.id, d.name]));
     const un = new Map(users.map((u) => [u.id, u.name]));
+    const more = await this.analytics.build({ tenantId, from: fromDay, to: toDay, tz, slaSeconds: sla });
+    // TMO: conversa média + pós-atendimento médio (o tempo que cada ligação ocupa o atendente).
+    const wrap = (list: typeof more.agentTime) => {
+      const count = list.reduce((n, a) => n + a.wrapups, 0);
+      return count ? Math.round(list.reduce((n, a) => n + a.wrapupSeconds, 0) / count) : 0;
+    };
     return {
+      ...more,
+      agentTime: more.agentTime.map((a) => {
+        const talk = Number(byAgent.find((r) => r.key === a.userId)?.averageTalkSeconds ?? 0);
+        return { ...a, averageTalkSeconds: talk, averageHandleSeconds: talk ? talk + wrap([a]) : 0 };
+      }),
+      averageHandleSeconds: Number(total!.averageTalkSeconds) ? Number(total!.averageTalkSeconds) + wrap(more.agentTime) : 0,
       from: fromDay, to: toDay, timezone: tz, slaSeconds: sla,
       total: finish(total!),
       byDay: byDay.map((r) => finish({ ...r, day: r.key })),
@@ -95,12 +109,22 @@ export class VoiceReportsService {
       return /[";\n,]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
     };
     const line = (kind: string, item: unknown, row: Record<string, unknown>) => [kind, item, ...cols.map((c) => row[c])].map(cell).join(',');
+    const table = (title: string[], rows: unknown[][]) => (rows.length ? ['', title.join(','), ...rows.map((x) => x.map(cell).join(','))] : []);
     return [
       head.join(','),
       line('total', `${r.from} a ${r.to}`, r.total),
       ...r.byDay.map((x) => line('dia', x.day, x)),
       ...r.byDepartment.map((x) => line('setor', x.name, x)),
       ...r.byAgent.map((x) => line('atendente', x.name, x)),
+      ...table(['fila', 'entradas', 'atendidas', 'abandonadas', 'estouro_de_tempo', 'fila_cheia', 'sem_atendente', 'fora_horario', 'retorno', 'transferidas', 'nivel_servico_%', 'meta_%', 'meta_s', 'tme_s', 'maior_espera_s'],
+        r.byQueue.map((x) => { const q = x as Record<string, unknown>; return ['name', 'entries', 'answered', 'abandoned', 'timeout', 'full', 'empty', 'closed', 'callback', 'transfer', 'serviceLevel', 'slaTarget', 'slaSeconds', 'averageWaitSeconds', 'longestWaitSeconds'].map((k) => q[k]); })),
+      ...table(['tempo_do_atendente', 'conectado_s', 'livre_s', 'tocando_s', 'em_ligacao_s', 'pos_atendimento_s', 'pausa_s', 'pausas', 'nao_atendidas', 'ocupacao_%', 'utilizacao_%', 'tma_s', 'tmo_s'],
+        r.agentTime.map((a) => [a.name, a.loggedSeconds, a.availableSeconds, a.ringingSeconds, a.oncallSeconds, a.wrapupSeconds, a.pausedSeconds, a.pauses, a.missed, a.occupancy, a.utilization, a.averageTalkSeconds, a.averageHandleSeconds])),
+      ...table(['motivo_de_pausa', 'tempo_s', 'vezes'], r.pauses.map((x) => [x.reason, x.seconds, x.times])),
+      ...table(['espera_de_s', 'espera_ate_s', 'atendidas', 'abandonadas'], r.waitBands.map((b) => [b.from, b.to, b.answered, b.abandoned])),
+      ...table(['linha', 'recebidas', 'feitas', 'completadas', 'asr_%', 'ner_%', 'pico_simultaneas', 'pico_por_segundo', 'mos', 'perda_%'],
+        r.trunks.map((t) => [t.name, t.received, t.attempts, t.connected, t.asr, t.ner, t.peakConcurrent, t.peakPerSecond, t.mos, t.lossPct])),
+      ...table(['ddd', 'recebidas', 'feitas', 'atendidas'], r.areas.map((a) => [a.area, a.received, a.outbound, a.answered])),
     ].join('\r\n') + '\r\n';
   }
 }

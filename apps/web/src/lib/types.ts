@@ -120,6 +120,7 @@ export interface VoiceQueueRow {
   strategy: 'skill' | 'longest_idle' | 'round_robin' | 'fewest_calls' | 'ring_all'; membership: 'department' | 'custom';
   ringSeconds: number | null; wrapUpSeconds: number | null; maxWaitSeconds: number | null; maxWaiting: number | null;
   tierDelaySeconds: number; agingSeconds: number; stickySeconds: number; announceSeconds: number; callback: boolean;
+  survey: boolean; slaSeconds: number | null; slaTarget: number;
   hours: { enabled: boolean; timezone: string; days: Record<string, { start: string; end: string }[]>; holidays: string[]; offHoursMessage: string } | null;
   overflow: Partial<Record<'timeout' | 'full' | 'empty' | 'closed', { type: 'queue'; queueId: string } | { type: 'announce' }>>;
   prompts: Record<string, string>;
@@ -135,6 +136,7 @@ export interface VoiceCallRow {
   id: string; conversationId: string; direction: 'in' | 'out'; fromNumber: string; toNumber: string; departmentId: string | null; agentUserId: string | null;
   status: string; startedAt: string; answeredAt: string | null; endedAt: string | null;
   waitSeconds: number | null; talkSeconds: number | null; transfers: number; recordingMediaId: string | null; hangupCause: string | null;
+  rating: number | null; mos: number | null; holdSeconds: number;
 }
 
 export interface UserRow {

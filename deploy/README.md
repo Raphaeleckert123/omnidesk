@@ -451,6 +451,23 @@ Com *Oferecer retorno*, quem está esperando tecla 1, desliga e a central liga d
 (até 3 tentativas, a cada 10 min; `VOIP_CALLBACK_RETRY_MS` muda o intervalo). Exige **ligações de saída** ligadas na
 linha e respeita os mesmos limites e bloqueios. Os pedidos aparecem em *Telefone*, onde o supervisor pode cancelar.
 
+### Indicadores, pesquisa e relatório por e-mail
+
+*Telefone → Relatórios* traz, além do volume por dia/hora/setor/atendente: cada **fila** com o seu nível de serviço
+e a meta dela, faixas de espera (atendidas × abandonadas), mapa de calor dia × hora, **ocupação e utilização** de cada
+atendente, TMA e TMO, **pausas por motivo**, resolução no primeiro contato, satisfação, **qualidade do áudio** (atraso,
+variação, perda e MOS estimado), ASR/NER e pico de chamadas por linha, motivos de encerramento e DDD. *Imprimir /
+salvar PDF* gera o documento pelo próprio navegador. Os indicadores por fila e por atendente começam a contar a partir
+da versão que os registra: períodos anteriores aparecem só com os totais.
+
+- **Pesquisa ao fim da ligação:** ligue na fila e envie o áudio *pesquisa* (e, se quiser, *pesquisa_obrigado*) na
+  linha. Quando o atendente desliga, o cliente tecla de 1 a 5; a nota entra na satisfação da conversa. Se quem desliga
+  primeiro é o cliente, não há pesquisa.
+- **Por e-mail:** o administrador escolhe frequência (dia, semana ou mês), hora, destinos (até 10) e um canal de
+  e-mail já cadastrado. Vai o resumo no texto e a planilha anexa.
+- **Qualidade do áudio:** é medida no trecho entre a central e a operadora. Não enxerga o trecho entre a central e o
+  navegador do atendente.
+
 ### Capacidade e crescimento
 
 Medido com o teste de carga do repositório (`tests/voz-carga.mjs`, Asterisk simulado, 1 instância da API, 1 Postgres,

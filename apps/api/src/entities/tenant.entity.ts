@@ -165,6 +165,21 @@ export interface IncidentSettings {
   resolutionMessage: string;
 }
 
+/** Envio automático do relatório de telefonia por e-mail. */
+export interface VoiceReportSchedule {
+  enabled: boolean;
+  /** Diário (dia anterior), semanal (segunda a domingo anteriores) ou mensal (mês anterior). */
+  frequency: 'daily' | 'weekly' | 'monthly';
+  /** Hora do envio no fuso da empresa. */
+  hour: number;
+  recipients: string[];
+  /** Canal de e-mail usado para enviar. */
+  channelId: string;
+  /** Último período já enviado. */
+  lastSent?: string;
+  lastError?: string;
+}
+
 export interface TenantSettings {
   incident?: IncidentSettings;
   flood?: FloodSettings;
@@ -176,6 +191,7 @@ export interface TenantSettings {
   csat?: CsatSettings;
   ai?: AiSettings;
   transcription?: TranscriptionSettings;
+  voiceReport?: VoiceReportSchedule;
 }
 
 /** Empresa (cliente do SaaS). Todos os dados são isolados por tenantId. */

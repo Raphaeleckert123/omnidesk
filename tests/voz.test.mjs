@@ -119,7 +119,8 @@ check(readFileSync(join(CONF_DIR, 'pjsip_omnidesk.conf'), 'utf8').includes('pass
 // Áudios da URA
 check((await upload(CH, 'saudacao', Buffer.from('não é wav'), A)).status === 400, 'áudio que não é WAV recusado');
 const r44 = await upload(CH, 'saudacao', wav({ rate: 44100, channels: 2 }), A);
-check(r44.status === 400 && /8 ?kHz|8000/.test(r44.data.message), 'WAV fora do padrão de telefonia recusado com explicação');
+const saved44 = readFileSync(join(SOUNDS_DIR, CH, 'saudacao.wav'));
+check(r44.status === 201 && saved44.readUInt32LE(24) === 8000 && saved44.readUInt16LE(22) === 1, 'WAV de estúdio (44,1 kHz estéreo) aceito e convertido para telefonia (8 kHz mono)');
 check((await upload(CH, 'saudacao', wav(), ana.accessToken)).status === 403, 'atendente não envia áudio da URA');
 check((await upload(CH, '..%2Fetc', wav(), A)).status >= 400, 'nome de áudio inválido recusado');
 for (const n of ['saudacao', 'menu', 'espera', 'sem_atendimento']) check((await upload(CH, n, wav(), A)).status === 201, `áudio "${n}" enviado`);

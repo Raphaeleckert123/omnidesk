@@ -42,5 +42,16 @@ export class VoiceCall {
   /** Ligação de retorno pedida pelo cliente. */
   @Column({ type: 'uuid', nullable: true }) callbackId: string | null;
   @Column({ type: 'varchar', length: 60, nullable: true }) hangupCause: string | null;
+  /** Código de desligamento da operadora (Q.850: 16 normal, 17 ocupado, 19 não atendeu...). */
+  @Column({ type: 'smallint', nullable: true }) causeCode: number | null;
+  /** Tempo em que o atendente deixou o cliente em espera (incluído no tempo de conversa). */
+  @Column({ type: 'int', default: 0 }) holdSeconds: number;
+  /** Nota da pesquisa ao fim da ligação (1 a 5). */
+  @Column({ type: 'smallint', nullable: true }) rating: number | null;
+  /** Qualidade do áudio com a operadora: atraso de ida e volta e variação (ms), perda (%) e nota MOS estimada. */
+  @Column({ type: 'real', nullable: true }) rtt: number | null;
+  @Column({ type: 'real', nullable: true }) jitter: number | null;
+  @Column({ type: 'real', nullable: true }) loss: number | null;
+  @Column({ type: 'real', nullable: true }) mos: number | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
 }

@@ -70,7 +70,10 @@ import { AsteriskConfigService } from './voice/asterisk-config.service.js';
 import { IntercomController, VoiceController } from './voice/voice.controller.js';
 import { VoiceService } from './voice/voice.service.js';
 import { VoiceReportsService } from './voice/voice-reports.service.js';
+import { VoiceReportScheduleService } from './voice/report-schedule.service.js';
 import { VoiceQueuesService } from './voice/queues.service.js';
+import { VoiceMetricsService } from './voice/voice-metrics.service.js';
+import { VoiceAnalyticsService } from './voice/voice-analytics.service.js';
 import { VoiceQueuesController } from './voice/queues.controller.js';
 import { InternalCallsService } from './voice/internal-calls.service.js';
 import { ConversationCustomerController, CustomersController, TagsController } from './customers/customers.controller.js';
@@ -107,7 +110,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     RedisService, AbuseGuardService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, InboundGuardService, FloodGuardService, IncidentService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, UnansweredService, BackupsService, BackupCloudService,
-    AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, VoiceQueuesService, InternalCallsService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
+    AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, VoiceReportScheduleService, VoiceQueuesService, VoiceMetricsService, VoiceAnalyticsService, InternalCallsService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],
 })
 export class AppModule {}

@@ -89,6 +89,16 @@ export class EmailService {
     return out;
   }
 
+  /** Envia um relatório (fora de qualquer conversa) pelo SMTP de um canal de e-mail da empresa. */
+  async sendReport(channelId: string, to: string[], subject: string, text: string, file: { name: string; content: string }) {
+    const { channel, s, password } = await this.load(channelId);
+    await this.smtp(s, password).sendMail({
+      from: { name: s.fromName || channel.name, address: s.address! }, to, subject, text,
+      attachments: [{ filename: file.name, content: file.content, contentType: 'text/csv; charset=utf-8' }],
+      headers: { 'Auto-Submitted': 'auto-generated' },
+    });
+  }
+
   /** Envia a resposta do atendente, na mesma conversa de e-mail do cliente. Devolve o Message-ID. */
   async send(conv: Conversation, to: string, m: { body: string; senderName: string | null; attachment?: { buffer: Buffer; mimeType: string; fileName: string } | null }, protocol: string): Promise<string> {
     const { channel, s, password } = await this.load(conv.channelId);

@@ -26,6 +26,8 @@ export const PROMPTS = {
   posicao_mais: 'Depois da 10ª (ex.: "Há mais de dez pessoas na sua frente")',
   oferta_retorno: 'Oferta de retorno (ex.: "Para receber nossa ligação sem perder o lugar, tecle 1")',
   retorno_ok: 'Confirmação do retorno (ex.: "Pronto, vamos ligar para você. Obrigado!")',
+  pesquisa: 'Pesquisa ao fim da ligação (ex.: "De 1 a 5, como foi o atendimento?")',
+  pesquisa_obrigado: 'Agradecimento da pesquisa',
 } as const;
 export type PromptName = keyof typeof PROMPTS;
 export const isPromptName = (n: string): n is PromptName => Object.hasOwn(PROMPTS, n);
