@@ -45,6 +45,9 @@ const ymd = (daysAgo = 0) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 const pct = (v: number | null) => (v == null ? '—' : `${v}%`);
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** Tempo médio sem nenhuma ligação atendida não é zero: não existe. */
+const average = (s: number) => (s ? duration(s) : '—');
 const num = (v: number | null, unit = '') => (v == null ? '—' : `${v.toLocaleString('pt-BR')}${unit}`);
 
 function Grid({ title, hint, head, rows }: { title: string; hint?: string; head: string[]; rows: ReactNode[][] }) {
@@ -134,16 +137,16 @@ export default function VoiceReportsPage() {
       {data && t && (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Stat label="Recebidas" value={t.received} detail={`${t.answered} atendidas · ${t.closedHours} fora do horário`} />
-            <Stat label="Abandono" value={pct(t.abandonRate)} detail={`${t.abandoned} chamadas · maior espera ${duration(t.longestWaitSeconds)}`} />
+            <Stat label="Recebidas" value={t.received} detail={`${count(t.answered, 'atendida', 'atendidas')} · ${t.closedHours} fora do horário`} />
+            <Stat label="Abandono" value={pct(t.abandonRate)} detail={`${count(t.abandoned, 'chamada', 'chamadas')} · maior espera ${duration(t.longestWaitSeconds)}`} />
             <Stat label={`Nível de serviço (${data.slaSeconds} s)`} value={pct(t.serviceLevel)} detail={`espera média ${duration(t.averageWaitSeconds)}`} />
-            <Stat label="Ligações feitas" value={t.outbound} detail={`${t.outboundConnected} completadas · conversa ${duration(t.averageOutboundTalkSeconds)}`} />
+            <Stat label="Ligações feitas" value={t.outbound} detail={`${count(t.outboundConnected, 'completada', 'completadas')} · conversa ${duration(t.averageOutboundTalkSeconds)}`} />
             <Stat label="Tempo de operação (TMO)" value={duration(data.averageHandleSeconds)} detail={`conversa ${duration(t.averageTalkSeconds)} + pós-atendimento`} />
-            <Stat label="Resolvidas no 1º contato" value={pct(data.repeat.firstCallResolution)} detail={`${data.repeat.within24h} ligaram de novo em 24 h · ${data.repeat.within7d} em 7 dias`} />
+            <Stat label="Resolvidas no 1º contato" value={pct(data.repeat.firstCallResolution)} detail={`${count(data.repeat.within24h, 'ligou', 'ligaram')} de novo em 24 h · ${data.repeat.within7d} em 7 dias`} />
             <Stat label="Satisfação" value={data.rating.average == null ? '—' : `${num(data.rating.average)} de 5`}
-              detail={data.rating.count ? `${data.rating.count} notas · ${pct(data.rating.satisfiedRate)} deram 4 ou 5` : 'ligue a pesquisa na fila'} />
+              detail={data.rating.count ? `${count(data.rating.count, 'nota', 'notas')} · ${pct(data.rating.satisfiedRate)} com 4 ou 5` : 'ligue a pesquisa na fila'} />
             <Stat label="Qualidade do áudio (MOS)" value={num(data.quality.mos)}
-              detail={data.quality.measured ? `${data.quality.poor} ruins de ${data.quality.measured} · perda ${num(data.quality.lossPct, '%')} · atraso ${num(data.quality.rttMs, ' ms')}` : 'sem medições no período'} />
+              detail={data.quality.measured ? `${count(data.quality.poor, 'ruim', 'ruins')} de ${data.quality.measured} · perda ${num(data.quality.lossPct, '%')} · atraso ${num(data.quality.rttMs, ' ms')}` : 'sem medições no período'} />
           </div>
           <Grid title="Filas" hint="Cada passagem pela fila conta: uma chamada transbordada aparece nas duas."
             head={['Fila', 'Entradas', 'Atendidas', 'Abandonadas', 'Saíram sem atendimento', 'Retorno', 'Nível de serviço', 'Espera média', 'Maior espera']}
@@ -152,7 +155,7 @@ export default function VoiceReportsPage() {
               <span key="x" title={`Tempo esgotado ${q.timeout} · fila cheia ${q.full} · sem atendente ${q.empty} · fora do horário ${q.closed} · transferidas ${q.transfer}`}>{q.timeout + q.full + q.empty + q.closed}</span>,
               q.callback,
               <span key="s" className="flex items-center gap-2">{pct(q.serviceLevel)}
-                {q.metTarget != null && <Badge color={q.metTarget ? 'green' : 'red'}>{q.metTarget ? 'na meta' : 'abaixo'} ({q.slaTarget}% em {q.slaSeconds} s)</Badge>}</span>,
+                {q.metTarget != null && <span className="whitespace-nowrap"><Badge color={q.metTarget ? 'green' : 'red'}>{q.metTarget ? 'na meta' : 'abaixo'} ({q.slaTarget}% em {q.slaSeconds} s)</Badge></span>}</span>,
               duration(q.averageWaitSeconds), duration(q.longestWaitSeconds),
             ])} />
           <WaitBands bands={data.waitBands} />
@@ -162,7 +165,7 @@ export default function VoiceReportsPage() {
             rows={data.agentTime.map((a) => {
               const r = data.rating.byAgent.find((x) => x.userId === a.userId);
               return [a.name, duration(a.loggedSeconds), pct(a.occupancy), pct(a.utilization), duration(a.oncallSeconds), duration(a.wrapupSeconds),
-                duration(a.pausedSeconds), a.pauses, a.missed, duration(a.averageTalkSeconds), duration(a.averageHandleSeconds), r ? `${num(r.average)} (${r.count})` : '—'];
+                duration(a.pausedSeconds), a.pauses, a.missed, average(a.averageTalkSeconds), average(a.averageHandleSeconds), r ? `${num(r.average)} (${r.count})` : '—'];
             })} />
           <Grid title="Pausas por motivo" head={['Motivo', 'Tempo', 'Vezes', 'Média']}
             rows={data.pauses.map((p) => [p.reason, duration(p.seconds), p.times, duration(p.times ? Math.round(p.seconds / p.times) : 0)])} />

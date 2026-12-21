@@ -267,7 +267,11 @@ export class VoiceAnalyticsService {
 
   private async causes(p: Period) {
     const rows = await this.sql(p, `
-      SELECT coalesce(nullif(regexp_replace("hangupCause", '^(desligada por|Pausado por) .*', '\\1 atendente/supervisão'), ''), 'não informado') AS cause, count(*)::int AS calls
+      SELECT CASE
+          WHEN "hangupCause" IN ('StasisEnd', 'ChannelDestroyed', 'Normal Clearing') THEN 'cliente desligou'
+          WHEN "hangupCause" LIKE 'desligada por %' THEN 'desligada por atendente/supervisão'
+          WHEN "hangupCause" LIKE 'atendente desligou%' THEN 'atendente desligou'
+          ELSE coalesce(nullif("hangupCause", ''), 'não informado') END AS cause, count(*)::int AS calls
       FROM voice_calls WHERE "tenantId" = $1 AND "endedAt" IS NOT NULL AND ${this.range('"startedAt"')}
       GROUP BY 1 ORDER BY 2 DESC LIMIT 15`);
     return rows.map((r) => ({ cause: String(r.cause), calls: num(r.calls) }));

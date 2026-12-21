@@ -214,8 +214,12 @@ html.dark .login-aurora { opacity: 0.4; }
 
 /* Impressão (relatórios em PDF pelo navegador): só o conteúdo, em fundo claro, sem cortar na altura da tela. */
 @media print {
-  .print-flow { display: block !important; height: auto !important; overflow: visible !important; }
-  .print-flow > :not(main), .no-print { display: none !important; }
-  html, body { height: auto !important; overflow: visible !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .print-shell, .print-main { display: block !important; height: auto !important; overflow: visible !important; }
+  .print-shell > :not(main), .no-print { display: none !important; }
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .print-main { padding: 0 !important; }
+  .print-main table { font-size: 11px; }
+  .print-main th, .print-main td { padding-left: 6px !important; padding-right: 6px !important; }
+  .print-main tr { break-inside: avoid; }
   @page { size: A4 landscape; margin: 12mm; }
 }

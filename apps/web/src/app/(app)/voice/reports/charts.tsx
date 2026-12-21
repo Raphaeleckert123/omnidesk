@@ -1,7 +1,6 @@
 'use client';
 
 import { Card, cx } from '@/components/ui';
-import { duration } from '@/lib/format';
 
 /** Cores das séries (conferidas para daltonismo no fundo claro e no escuro). */
 const ANSWERED = 'bg-[#257de0] dark:bg-[#338ced]';
@@ -10,16 +9,20 @@ const ABANDONED = 'bg-[#f47230] dark:bg-[#e76624]';
 export interface Band { from: number; to: number | null; answered: number; abandoned: number }
 export interface HeatCell { day: number; hour: number; calls: number }
 
-const bandLabel = (b: Band) => (b.to == null ? `${duration(b.from)} ou mais` : `${duration(b.from)} a ${duration(b.to)}`);
+const short = (s: number) => (s < 60 ? `${s} s` : `${s / 60} min`);
+const bandLabel = (b: Band) => (b.to == null ? `${short(b.from)} ou mais` : `${short(b.from)} a ${short(b.to)}`);
 
 /** Quanto se esperou na fila até ser atendido ou desistir: barras por faixa, com o número em cada uma. */
-export function WaitBands({ bands }: { bands: Band[] }) {
+export function WaitBands({ bands: all }: { bands: Band[] }) {
+  const last = all.reduce((n, b, i) => (b.answered || b.abandoned ? i : n), -1);
+  if (last < 0) return null;
+  // Sem as faixas vazias do fim (mantém pelo menos quatro, para dar a escala).
+  const bands = all.slice(0, Math.max(4, last + 1));
   const max = Math.max(1, ...bands.flatMap((b) => [b.answered, b.abandoned]));
-  if (!bands.some((b) => b.answered || b.abandoned)) return null;
   const bar = (value: number, color: string, label: string) => (
-    <div className="flex items-center gap-2" title={`${label}: ${value}`}>
+    <div className="flex h-4 items-center gap-2" title={`${label}: ${value}`}>
       <div className={cx('h-3 rounded-r', color)} style={{ width: `${(value / max) * 85}%`, minWidth: value ? 3 : 0 }} />
-      <span className="text-xs tabular-nums text-slate-600">{value}</span>
+      {value > 0 ? <span className="text-xs tabular-nums text-slate-600">{value}</span> : <span className="sr-only">0</span>}
     </div>
   );
   return (
