@@ -17,7 +17,7 @@ jobs:
     name: Compilação e dependências
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -42,7 +42,7 @@ jobs:
     name: Segurança do proxy SIP
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Kamailio
         run: sudo apt-get update -qq && sudo apt-get install -y -qq kamailio kamailio-extra-modules kamailio-autheph-modules kamailio-websocket-modules kamailio-tls-modules
       - name: Ataques e ligações legítimas
@@ -68,7 +68,7 @@ jobs:
       DATABASE_URL: postgres://omni:omni-ci@localhost:5432/omni_ci
       REDIS_URL: redis://localhost:6379
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
