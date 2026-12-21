@@ -168,14 +168,21 @@ export class CodeCallService {
   async start(armed: Armed, channel: Channel, node: number, chan: AriChannel, from: string) {
     const c: Capture = {
       id: randomUUID(), tenantId: armed.tenantId, channelId: channel.id, line: channel.name, from, at: Date.now(), userId: armed.userId,
-      node, chan: chan.id, achan: '', bridge: '', status: 'recording', duration: 0, restore: false,
+      node, chan: chan.id, achan: '', bridge: '', status: 'ringing', duration: 0, restore: false,
     };
+    // Na mesma fila dos desligamentos: se quem ligou desistir agora, isso só é tratado com a captura já montada.
+    return this.serial(c.id, () => this.open(c, node));
+  }
+
+  private async open(c: Capture, node: number) {
+    // Os dados entram junto com a lista: uma consulta no meio não pode achar um item sem dados (e apagá-lo).
     await this.r.multi()
-      .set(`v:code:chan:${chan.id}`, `c:${c.id}`, 'EX', KEEP_SECONDS)
+      .set(`v:code:cap:${c.id}`, JSON.stringify(c), 'EX', KEEP_SECONDS)
+      .set(`v:code:chan:${c.chan}`, `c:${c.id}`, 'EX', KEEP_SECONDS)
       .zadd(`v:code:caps:${c.tenantId}`, c.at, c.id)
       .expire(`v:code:caps:${c.tenantId}`, KEEP_SECONDS)
       .exec();
-    await this.audit.log({ tenantId: c.tenantId, userId: c.userId, action: 'voice.code_received', entity: 'channel', entityId: c.channelId, meta: { from } });
+    await this.audit.log({ tenantId: c.tenantId, userId: c.userId, action: 'voice.code_received', entity: 'channel', entityId: c.channelId, meta: { from: c.from } });
 
     const state = await this.store.getAgent(c.userId);
     const busy = state && ['ringing', 'oncall'].includes(state.status);
@@ -185,7 +192,6 @@ export class CodeCallService {
       c.restore = !!(await this.store.setAgent({ userId: c.userId, tenantId: c.tenantId }, 'paused', { reason: PAUSE_REASON, expect: ['available'] }));
       if (c.restore) this.onAgent?.(c.tenantId, c.userId);
     }
-    c.status = 'ringing';
     c.achan = `omni-code-${c.id}`;
     await this.r.set(`v:code:chan:${c.achan}`, `a:${c.id}`, 'EX', KEEP_SECONDS);
     await this.save(c);
@@ -194,7 +200,7 @@ export class CodeCallService {
     try {
       await this.ari.request(node, 'POST', `/channels/${c.achan}`, {
         endpoint: config.voice.agentDial.replace('{endpoint}', agentEndpoint(c.userId)), app: config.voice.app, appArgs: `code,${c.id}`,
-        timeout: RING_SECONDS, callerId: `"Código de acesso" <${from.replace(/[^0-9+]/g, '') || '0'}>`,
+        timeout: RING_SECONDS, callerId: `"Código de acesso" <${c.from.replace(/[^0-9+]/g, '') || '0'}>`,
       });
     } catch (err) {
       this.logger.warn(`Código de acesso: ramal não tocou (${(err as Error).message}); gravando`);

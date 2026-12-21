@@ -85,7 +85,11 @@ const status = async (token = A) => (await http('GET', '/api/voice/code-call', n
 const arm = (minutes = 5, token = A, channelId = CH) => http('POST', '/api/voice/code-call', { channelId, minutes }, token);
 const line = async () => (await status()).lines.find((l) => l.channelId === CH);
 const capture = async (from) => (await status()).captures.find((c) => c.from === from);
-const captureIs = (from, st) => until(async () => { const c = await capture(from); return c?.status === st ? c : null; }, `captura ${st}`);
+const captureIs = async (from, st) => {
+  const found = await until(async () => { const c = await capture(from); return c?.status === st ? c : null; }, `captura ${st}`, 8000, 200);
+  if (!found) console.log('     ', JSON.stringify(await status()));
+  return found;
+};
 
 // ---------------- Permissão e validação ----------------
 for (const [who, token] of [['atendente', ana.accessToken], ['supervisor', sup.accessToken]]) {

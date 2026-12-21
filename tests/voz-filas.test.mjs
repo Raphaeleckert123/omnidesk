@@ -225,6 +225,7 @@ await hang(w1);
 await http('PATCH', `/api/voice/queues/${V}`, { maxWaitSeconds: null, overflow: {} }, A);
 
 // ---------------- Anúncio de posição e retorno ----------------
+await ctl('config', { customer: {} }); // o cliente do simulador atende (outro teste pode ter mudado)
 await http('PATCH', `/api/voice/queues/${V}`, { announceSeconds: 1, callback: true }, A);
 const p1 = await ring('5511911110070', '5');
 await until(async () => (await ctl('state')).plays.some((p) => p.chan === p1.chan && p.media.includes('posicao_1')), 'anúncio', 6000);

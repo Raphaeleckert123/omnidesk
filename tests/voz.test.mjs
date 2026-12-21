@@ -416,6 +416,7 @@ const o2 = await raw('POST', '/api/voice/calls/outbound', { conversationId: conv
 const f2 = await until(async () => { const c = await callBy(o2.data?.callId); return c?.status === 'failed' ? c : null; }, 'ocupado');
 check(f2?.hangupCause === 'ocupado', 'cliente ocupado: ligação não completada com o motivo');
 check((await until(async () => (await meStatus(bruno.accessToken)).status === 'available', 'Bruno livre')) === true, 'atendente volta a ficar livre depois de ligação não completada');
+await ctl('config', { customer: {} }); // o simulador é o mesmo para os testes seguintes
 
 // Atendente recusa no próprio ramal.
 await ctl('agent', { endpoint: ep(bruno.user.id), registered: true, mode: 'reject', delayMs: 30 });
