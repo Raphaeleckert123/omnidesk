@@ -12,6 +12,9 @@ export const FLOOD_NOTICE = 'Estamos com um volume muito alto de atendimentos ag
 const MUTE_MIN = 30;
 const MUTE_AFTER_DROPS = 200; // descartes em 10 minutos
 const CACHE_MS = 5_000;
+const MEDIA_PER_CONTACT_MIN = 20; // anexos baixados por cliente por minuto
+const MEDIA_PER_CHANNEL_MIN = 300; // e por canal
+export const MAX_ITEMS_PER_WEBHOOK = 100;
 
 export function floodOf(s?: TenantSettings): FloodSettings {
   const f = s?.flood;
@@ -49,6 +52,18 @@ export class FloodGuardService {
   }
 
   forget(tenantId: string) { this.cache.delete(tenantId); }
+
+  /** Vale a pena baixar o anexo? Falso antes de gastar rede, memória e disco com quem está sendo contido ou mandando arquivos demais. */
+  async allowDownload(channel: Channel, contact: Contact): Promise<boolean> {
+    try {
+      const cfg = await this.settings(channel.tenantId);
+      if (!cfg.enabled) return true;
+      if (await this.redis.client.exists(`fl:mute:${contact.id}`)) return false;
+      if ((await this.redis.hit(`fl:dl:${contact.id}`, 60)) > MEDIA_PER_CONTACT_MIN) return false;
+      if ((await this.redis.hit(`fl:dlc:${channel.id}`, 60)) > MEDIA_PER_CHANNEL_MIN) return false;
+      return true;
+    } catch { return true; }
+  }
 
   /** A mensagem pode seguir? Falso = descartada (cliente contido, em silêncio ou com aviso). Nunca derruba o atendimento se o Redis cair. */
   async admit(channel: Channel, contact: Contact): Promise<boolean> {

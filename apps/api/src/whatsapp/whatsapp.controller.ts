@@ -1,4 +1,5 @@
 import { type BeforeApplicationShutdown, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Param, Post, Query, Req } from '@nestjs/common';
+import { FloodGuardService, MAX_ITEMS_PER_WEBHOOK } from '../security/flood-guard.service.js';
 import { SkipThrottle } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { RawBodyRequest } from '@nestjs/common';
@@ -36,6 +37,7 @@ export class WhatsAppController implements BeforeApplicationShutdown {
     private readonly campaigns: CampaignsService,
     private readonly realtime: RealtimeService,
     private readonly waCalls: WhatsAppCallsService,
+    private readonly flood: FloodGuardService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
@@ -79,17 +81,17 @@ export class WhatsAppController implements BeforeApplicationShutdown {
           continue;
         }
 
-        for (const m of value.messages ?? []) {
+        for (const m of (value.messages ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) {
           // Sem telefone nem texto no log (dados pessoais): o conteúdo fica só no banco, cifrado.
           this.logger.log(`Mensagem recebida no canal "${channel.name}": ${m.type} ${m.id}`);
           this.enqueue(`${channel.id}:${m.from}`, `mensagem WhatsApp ${m.id}`, () => this.handleMessage(channel, m, value.contacts ?? []));
         }
         // Ligações (Calling API): connect = cliente ligando; terminate = chamada encerrada.
-        for (const c of value.calls ?? []) {
+        for (const c of (value.calls ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) {
           this.logger.log(`Ligação no canal "${channel.name}": ${c.event} ${c.id}`);
           this.enqueue(`${channel.id}:call:${c.id}`, `ligação WhatsApp ${c.id}`, () => this.waCalls.handleEvent(channel, c, value.contacts ?? []));
         }
-        for (const s of value.statuses ?? []) this.enqueue(`${channel.id}:status:${s.id}`, `status WhatsApp ${s.id}`, () => this.handleStatus(channel, s));
+        for (const s of (value.statuses ?? []).slice(0, MAX_ITEMS_PER_WEBHOOK)) this.enqueue(`${channel.id}:status:${s.id}`, `status WhatsApp ${s.id}`, () => this.handleStatus(channel, s));
       }
     }
     return 'ok';
@@ -130,6 +132,7 @@ export class WhatsAppController implements BeforeApplicationShutdown {
       case 'image': case 'audio': case 'voice': case 'video': case 'document': case 'sticker':
         text = mediaPart?.caption ?? '';
         try {
+          if (!(await this.flood.allowDownload(channel, contact))) throw new Error('limite de anexos atingido');
           const file = await this.client.downloadMedia(channel.id, mediaPart!.id);
           attachment = { ...file, fileName: m.document?.filename };
         } catch (err) {

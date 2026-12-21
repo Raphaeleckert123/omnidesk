@@ -12,6 +12,7 @@ import type { DeliveryStatus } from '../entities/message.entity.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { channelWithSecrets, safeEqual, upsertContact } from './channel-common.js';
 import { MetaMessagingClient, type MetaSecrets } from './meta-messaging.client.js';
+import { FloodGuardService } from '../security/flood-guard.service.js';
 
 type MetaType = 'messenger' | 'instagram';
 interface MetaAttachment { type: string; payload?: { url?: string; title?: string; coordinates?: { lat: number; long: number } } }
@@ -37,6 +38,7 @@ export class MetaMessagingController {
   constructor(
     private readonly client: MetaMessagingClient,
     private readonly conversations: ConversationsService,
+    private readonly flood: FloodGuardService,
     private readonly realtime: RealtimeService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
@@ -112,7 +114,7 @@ export class MetaMessagingController {
 
     const parts = m.attachments ?? [];
     let text = m.text ?? '';
-    const files = parts.filter((a) => ['image', 'audio', 'video', 'file'].includes(a.type) && a.payload?.url);
+    const files = parts.slice(0, 10).filter((a) => ['image', 'audio', 'video', 'file'].includes(a.type) && a.payload?.url);
     for (const a of parts) {
       if (a.type === 'location' && a.payload?.coordinates) text = `📍 Localização: https://maps.google.com/?q=${a.payload.coordinates.lat},${a.payload.coordinates.long}`;
       else if (['share', 'story_mention', 'ig_reel', 'reel', 'fallback'].includes(a.type)) text = `${text}${text ? '\n' : ''}🔗 ${a.type === 'story_mention' ? 'Mencionou você no story' : 'Compartilhou'}: ${a.payload?.url ?? a.payload?.title ?? ''}`.trim();
@@ -126,6 +128,7 @@ export class MetaMessagingController {
       let attachment: { buffer: Buffer; mimeType: string; fileName?: string } | null = null;
       let body = i === 0 ? text : '';
       try {
+        if (!(await this.flood.allowDownload(channel, contact))) throw new Error('limite de anexos atingido');
         const f = await this.client.download(a.payload!.url!);
         attachment = { ...f, fileName: a.type === 'file' ? (a.payload?.title ?? 'arquivo') : undefined };
       } catch (err) {

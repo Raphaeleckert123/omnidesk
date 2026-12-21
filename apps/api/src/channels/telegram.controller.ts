@@ -1,4 +1,5 @@
 import { Body, Controller, ForbiddenException, Headers, HttpCode, Logger, NotFoundException, Param, Post } from '@nestjs/common';
+import { FloodGuardService } from '../security/flood-guard.service.js';
 import { SkipThrottle } from '@nestjs/throttler';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -29,6 +30,7 @@ export class TelegramController {
   constructor(
     private readonly client: TelegramClient,
     private readonly conversations: ConversationsService,
+    private readonly flood: FloodGuardService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
@@ -77,6 +79,7 @@ export class TelegramController {
       : null;
     if (file) {
       try {
+        if (!(await this.flood.allowDownload(channel, contact))) throw new Error('limite de anexos atingido');
         const buffer = await this.client.download(channel.id, file.f.file_id);
         const sniffed = m.photo?.length ? sniffImage(buffer) : null;
         attachment = { buffer, mimeType: sniffed ?? file.mime, fileName: sniffed === 'image/png' ? 'foto.png' : file.name };
