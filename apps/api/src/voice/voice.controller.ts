@@ -18,6 +18,7 @@ import { VoiceQueuesService } from './queues.service.js';
 import { InternalCallsService } from './internal-calls.service.js';
 import { VoiceService } from './voice.service.js';
 import { MONITOR_MODES, type MonitorMode } from './monitor.service.js';
+import { CodeCallService } from './code-call.service.js';
 import { VoiceReportsService } from './voice-reports.service.js';
 import { VoiceReportScheduleService } from './report-schedule.service.js';
 
@@ -45,6 +46,11 @@ class MonitorDto {
 
 class MoveDto {
   @IsUUID() queueId: string;
+}
+
+class CodeCallDto {
+  @IsUUID() channelId: string;
+  @IsInt() @Min(2) @Max(15) minutes: number;
 }
 
 class TransferDto {
@@ -99,6 +105,7 @@ export class VoiceController {
     private readonly reportsService: VoiceReportsService,
     private readonly schedule: VoiceReportScheduleService,
     private readonly internal: InternalCallsService,
+    private readonly codes: CodeCallService,
     private readonly audit: AuditService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(DepartmentMember) private readonly members: Repository<DepartmentMember>,
@@ -146,6 +153,38 @@ export class VoiceController {
   outbound(@CurrentUser() user: AuthUser, @Body() dto: OutboundDto) {
     if (!dto.conversationId && !dto.number) throw new BadRequestException('Informe a conversa ou o número');
     return this.voice.dial(user, dto);
+  }
+
+  /** Receber ligação com código de acesso: a próxima ligação da linha pula URA, IA e fila. */
+  @Can('voice.code')
+  @Get('code-call')
+  codeStatus(@CurrentUser() user: AuthUser) {
+    return this.codes.status(user);
+  }
+
+  @Can('voice.code')
+  @Post('code-call')
+  codeArm(@CurrentUser() user: AuthUser, @Body() dto: CodeCallDto, @ClientIp() ip: string) {
+    return this.codes.arm(user, dto.channelId, dto.minutes, ip);
+  }
+
+  @Can('voice.code')
+  @Delete('code-call/:channelId')
+  codeCancel(@CurrentUser() user: AuthUser, @Param('channelId', ParseUUIDPipe) channelId: string, @ClientIp() ip: string) {
+    return this.codes.disarm(user, channelId, ip);
+  }
+
+  @Can('voice.code')
+  @Get('code-call/:id/audio')
+  @Header('Cache-Control', 'no-store')
+  async codeAudio(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @ClientIp() ip: string) {
+    return new StreamableFile(await this.codes.audio(user, id, ip), { type: 'audio/wav' });
+  }
+
+  @Can('voice.code')
+  @Delete('code-call/:id/audio')
+  codeRemove(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @ClientIp() ip: string) {
+    return this.codes.remove(user, id, ip);
   }
 
   /** Monitoria: ouvir, sussurrar ao atendente ou entrar na ligação (o telefone do supervisor toca e atende). */

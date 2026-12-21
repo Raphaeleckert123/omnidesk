@@ -41,6 +41,8 @@ export function startMockAri({ port = 4020, password }) {
     for (const [pid, p] of st.playbacks) if (p.chan === id) { clearTimeout(p.timer); st.playbacks.delete(pid); }
     if (c.inStasis) emit({ type: 'StasisEnd', channel: chanJson(c) });
     emit({ type: 'ChannelDestroyed', cause, cause_txt: causeTxt, channel: chanJson(c) });
+    // Gravação de um canal termina quando ele cai (como no Asterisk).
+    for (const rec of [...st.recordings.values()]) if (rec.chan === id) finishRecording(rec);
     // O canal espião morre junto com o canal espionado.
     for (const [sid, s] of [...st.channels]) if (s.snoopOf === id) destroy(sid, cause, causeTxt);
     return true;
@@ -196,6 +198,11 @@ export function startMockAri({ port = 4020, password }) {
       if (m === 'GET' && !sub) return send(200, chanJson(c));
       if (m === 'DELETE' && !sub) { destroy(id, Number(q.get('reason_code') ?? 16)); return send(204); }
       if (sub === 'rtp_statistics' && m === 'GET') return send(200, st.rtp);
+      if (sub === 'record' && m === 'POST') {
+        const name = q.get('name');
+        st.recordings.set(name, { name, chan: id, started: Date.now() });
+        return send(201, { name, format: 'wav', state: 'recording', target_uri: `channel:${id}` });
+      }
       if (sub === 'snoop' && m === 'POST') {
         const sid = sub2 ?? randomUUID();
         const s = { id: sid, name: `Snoop/${id}-${(++st.seq).toString(16)}`, state: 'Up', kind: 'n', snoopOf: id,

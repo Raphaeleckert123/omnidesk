@@ -9,6 +9,7 @@ import {
 } from '@/components/icons';
 import { PhoneDock, PhoneStatusButton } from '@/components/PhoneWidget';
 import { WaCallDock } from '@/components/WaCallDock';
+import { CodeCallCenter } from '@/components/code-call';
 import { SoundAlerts } from '@/components/sound-alerts';
 import { Avatar, cx } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -251,6 +252,7 @@ function Shell({ children }: { children: ReactNode }) {
       <AiBreakerBanner canReset={user.role === 'admin' || user.role === 'supervisor'} />
       <PhoneDock />
       <WaCallDock />
+      <CodeCallCenter />
     </div>
   );
 }

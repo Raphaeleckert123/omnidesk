@@ -5,12 +5,13 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Button, cx, ErrorText, Field, Input, Modal, Select } from '@/components/ui';
 import {
-  IconGear, IconGrip, IconKeypad, IconMic, IconMicOff, IconMinimize, IconPause, IconPhone, IconPhoneOff, IconSignal, IconTransfer, IconVolume,
+  IconGear, IconGrip, IconLock, IconKeypad, IconMic, IconMicOff, IconMinimize, IconPause, IconPhone, IconPhoneOff, IconSignal, IconTransfer, IconVolume,
 } from '@/components/icons';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { duration } from '@/lib/format';
 import { micConstraints, requestOpenConversation, usePhone, type CallQuality } from '@/lib/phone';
+import { openCodeCall, useCanReceiveCode } from '@/components/code-call';
 import { VOICE_STATUS_LABEL, type UserRow, type VoiceQueueRow } from '@/lib/types';
 
 const DOT: Record<string, string> = {
@@ -65,6 +66,7 @@ export function PhoneDock() {
   const [dialing, setDialing] = useState(false);
   const [dtmf, setDtmf] = useState('');
   const box = useRef<HTMLDivElement>(null);
+  const canCode = useCanReceiveCode();
   const me = phone?.me;
   const call = me?.call ?? null;
   const internal = phone?.internal ?? null;
@@ -294,6 +296,11 @@ export function PhoneDock() {
           )}
           {live && !inCall && <Button variant="ghost" className="py-1.5 text-xs" disabled={phone.busy} onClick={phone.leave}>Sair</Button>}
         </div>
+        {canCode && (
+          <button type="button" onClick={openCodeCall} className="flex w-full items-center justify-center gap-1.5 rounded-lg py-1 text-xs text-slate-600 hover:bg-slate-100">
+            <IconLock size={13} /> Receber código por ligação
+          </button>
+        )}
         {phone.error && <div className="text-xs"><ErrorText>{phone.error}</ErrorText></div>}
       </div>
 

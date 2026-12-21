@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
+import { openCodeCall, useCanReceiveCode } from '@/components/code-call';
+import { IconLock } from '@/components/icons';
 import { Badge, Button, Card, ErrorText, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -35,6 +37,7 @@ const secondsSince = (ms: number | null) => (ms ? Math.max(0, Math.round((Date.n
 export default function VoicePage() {
   const { user } = useAuth();
   const sup = isSupervisor(user?.role);
+  const canCode = useCanReceiveCode();
   const [board, setBoard] = useState<VoiceBoard | null>(null);
   const [history, setHistory] = useState<VoiceCallRow[]>([]);
   const [internal, setInternal] = useState<InternalCallRow[]>([]);
@@ -79,12 +82,13 @@ export default function VoicePage() {
   return (
     <div className="max-w-6xl space-y-6">
       <PageHeader title="Telefone" description={sup ? 'Filas, atendentes e chamadas em tempo real.' : 'Suas chamadas recentes. Entre no telefone pela barra lateral.'}
-        actions={sup ? (
-          <div className="flex gap-2">
-            <Link href="/voice/wallboard"><Button>Painel ao vivo</Button></Link>
-            <Link href="/voice/reports"><Button variant="secondary">Relatórios</Button></Link>
+        actions={(
+          <div className="flex flex-wrap gap-2">
+            {(sup || user?.permissions?.includes('voice.monitor')) && <Link href="/voice/wallboard"><Button>Painel ao vivo</Button></Link>}
+            {sup && <Link href="/voice/reports"><Button variant="secondary">Relatórios</Button></Link>}
+            {canCode && <Button variant="secondary" onClick={openCodeCall}><IconLock size={15} /> Receber código</Button>}
           </div>
-        ) : user?.permissions?.includes('voice.monitor') ? <Link href="/voice/wallboard"><Button>Painel ao vivo</Button></Link> : undefined} />
+        )} />
       <ErrorText>{error}</ErrorText>
 
       {sup && board && (

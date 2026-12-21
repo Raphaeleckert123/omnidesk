@@ -15,6 +15,7 @@ import type { OverflowAction } from '../entities/voice-queue.entity.js';
 import { VoiceQueuesService, type QueueRuntime } from './queues.service.js';
 import { VoiceMetricsService } from './voice-metrics.service.js';
 import { VoiceMonitorService, type MonitorMode } from './monitor.service.js';
+import { CODE_PREFIX, CodeCallService } from './code-call.service.js';
 import type { CallStatus } from '../entities/voice-call.entity.js';
 import type { VoiceSettings } from '../entities/channel.entity.js';
 import { MediaService } from '../media/media.service.js';
@@ -84,6 +85,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     private readonly queues: VoiceQueuesService,
     private readonly metrics: VoiceMetricsService,
     private readonly monitors: VoiceMonitorService,
+    private readonly codes: CodeCallService,
     @InjectRepository(Customer) private readonly customerRepo: Repository<Customer>,
     @InjectRepository(VoiceCallback) private readonly callbacks: Repository<VoiceCallback>,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
@@ -99,6 +101,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
 
   onApplicationBootstrap() {
     this.monitors.onChange = (tenantId, userId) => { this.emitAgent(userId); this.board(tenantId); };
+    this.codes.onAgent = (tenantId, userId) => { this.emitAgent(userId); this.board(tenantId); };
     if (!this.ari.enabled) return;
     this.ari.onEvent((e) => this.onEvent(e));
     // Asterisk reconectado ou nova instância líder: confere as chamadas guardadas (eventos podem ter se perdido).
@@ -195,6 +198,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         if (!chan) return;
         if (e.args?.[0] === 'monitor' && e.args[1]) return this.run(`m:${e.args[1]}`, () => this.monitors.answered(e.args![1]!, chan.id));
         if (e.args?.[0] === 'snoop' && e.args[1]) return this.run(`m:${e.args[1]}`, () => this.monitors.snoopEntered(e.args![1]!, chan.id));
+        if (e.args?.[0] === 'code' && e.args[1]) return this.codes.answered(e.args[1], chan.id);
         if (['in', 'out', 'outc', 'agent'].includes(e.args?.[0] ?? '') && chan.dialplan?.exten !== 'h') void this.smoothAudio(e.node, chan.id);
         // "h" = extensão de fim de chamada do Asterisk: nunca é uma chamada nova.
         if (e.args?.[0] === 'int' && e.args[1] && chan.dialplan?.exten !== 'h') return this.run(chan.id, () => this.internal.start(e.node, chan, e.args![1]!));
@@ -226,6 +230,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       case 'StasisEnd': {
         if (!chan) return;
         if (await this.monitors.channelGone(chan.id)) return;
+        if (await this.codes.channelGone(chan.id)) return;
         const internalId = await this.internal.byChannel(chan.id);
         if (internalId) return this.run(`i:${internalId}`, () => this.internal.channelGone(internalId, e.cause ?? 0));
         const ref = await this.store.byChannel(chan.id);
@@ -245,6 +250,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       case 'RecordingFinished': {
         const name = e.recording?.name;
         if (name?.startsWith('omni_i_')) { void this.internal.saveRecording(e.node, name); return; }
+        if (name?.startsWith(CODE_PREFIX)) { void this.codes.saveRecording(e.node, name, e.recording?.duration ?? 0); return; }
         if (name?.startsWith('omni_')) void this.saveRecording(e.node, name, e.recording?.duration ?? 0);
         return;
       }
@@ -262,6 +268,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       }
     };
     await this.monitors.reconcile(node, exists);
+    await this.codes.reconcile(node, exists);
     for (const tenantId of await this.store.tenantsWithCalls()) {
       for (const c of await this.store.getCalls(await this.store.activeCallIds(tenantId))) {
         if (c.node !== node) continue;
@@ -311,6 +318,10 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const v = this.settings(channel);
     const from = cleanNumber(chan.caller?.number);
     const to = cleanNumber(chan.dialplan?.exten);
+
+    // Alguém pediu para receber um código nesta linha: esta ligação não passa por URA, IA nem fila.
+    const code = await this.codes.take(channel.id);
+    if (code) return this.codes.start(code, channel, node, chan, from);
 
     let contact = await this.contacts.findOneBy({ tenantId, channelType: 'voice', externalId: from });
     if (!contact && from !== 'anonimo') {

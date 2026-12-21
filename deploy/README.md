@@ -468,6 +468,23 @@ da versão que os registra: períodos anteriores aparecem só com os totais.
 - **Qualidade do áudio:** é medida no trecho entre a central e a operadora. Não enxerga o trecho entre a central e o
   navegador do atendente.
 
+### Receber um código por ligação (WhatsApp, banco etc.)
+
+Na verificação por voz, quem liga é um robô que fala o código logo que a ligação é atendida: se cair na URA ou na IA, o
+código se perde. O administrador abre **Receber código por ligação** (no telefone flutuante ou na tela Telefone),
+escolhe a linha e o prazo (2 a 15 minutos) e só então pede o código. A **próxima** ligação daquela linha:
+
+- não passa por URA, IA, fila nem horário de atendimento, e não vira atendimento nem histórico;
+- toca no ramal do administrador que pediu; sem ramal conectado, ou sem atender em 20 segundos, a central atende e
+  grava (até 90 segundos);
+- fica para ouvir ali mesmo por **1 hora** e depois é apagada (o áudio fica só na memória: não entra em backup nem no
+  armazenamento de gravações).
+
+As ligações seguintes voltam ao atendimento normal. Quem tem esse código consegue entrar na conta que está sendo
+verificada: por isso a permissão **Receber ligação com código de acesso** é só do administrador (libere com cuidado) e
+cada pedido, ligação e reprodução fica na auditoria. Verificações que exigem teclar um número só funcionam atendendo no
+ramal.
+
 ### Painel ao vivo e monitoria
 
 **Telefone → Painel ao vivo** mostra, por fila, quem está esperando, há quanto tempo, quantos atendentes estão livres,

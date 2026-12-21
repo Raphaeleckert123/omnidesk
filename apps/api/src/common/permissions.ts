@@ -14,6 +14,7 @@ export const PERMISSIONS = {
   'suppliers.delete': { label: 'Excluir fornecedores', roles: ['admin'] },
   'automation.manage': { label: 'Gerenciar automações', roles: ['admin', 'supervisor'] },
   'tags.manage': { label: 'Gerenciar etiquetas', roles: ['admin', 'supervisor'] },
+  'voice.code': { label: 'Receber ligação com código de acesso (WhatsApp, banco...)', roles: ['admin'] },
   'audit.view': { label: 'Ver a auditoria', roles: ['admin'] },
 } as const satisfies Record<string, { label: string; roles: readonly Role[] }>;
 
