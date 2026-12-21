@@ -1,7 +1,6 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, createHmac, hkdfSync } from 'node:crypto';
-import { lookup } from 'node:dns/promises';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
@@ -11,6 +10,7 @@ import { sel } from '../common/types.js';
 import { config } from '../config.js';
 import { Channel, User } from '../entities/index.js';
 import { AriClient } from './ari.client.js';
+import { isForbiddenAddress, resolveHost, tooBroad } from './trunk-rules.js';
 
 export const CONFIG_FILE = 'pjsip_omnidesk.conf';
 export const DIALPLAN_FILE = 'extensions_omnidesk.conf';
@@ -102,16 +102,6 @@ export function isIpOrCidr(value: string): boolean {
   if (bits === undefined) return true;
   if (!/^\d{1,3}$/.test(bits)) return false;
   return Number(bits) <= (v === 4 ? 32 : 128);
-}
-
-/** Endereços IP de um host (o próprio IP, se já for um). Falha de DNS = nenhum (o tronco fica sem entrada até resolver). */
-async function resolveHost(host: string): Promise<string[]> {
-  if (isIP(host)) return [host];
-  try {
-    return [...new Set((await lookup(host, { all: true })).map((a) => a.address))];
-  } catch {
-    return [];
-  }
 }
 
 /**
@@ -264,8 +254,9 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       // operadora pelo transporte configurado (inclusive TLS).
       const transport = proxy ? 'transport-udp' : tls ? 'transport-tls' : t.transport === 'tcp' ? 'transport-tcp' : 'transport-udp';
       const uriParams = tls ? ';transport=tls' : t.transport === 'tcp' ? ';transport=tcp' : '';
-      const extra = (t.allowedIps ?? []).filter(isIpOrCidr);
-      const hostIps = await resolveHost(t.host);
+      // Cadastros antigos com faixa aberta ou endereço do próprio servidor são ignorados aqui também.
+      const extra = (t.allowedIps ?? []).filter((ip) => isIpOrCidr(ip) && !tooBroad(ip) && !isForbiddenAddress(ip));
+      const hostIps = (await resolveHost(t.host)).filter((ip) => !isForbiddenAddress(ip) || config.voice.trunkAllow.includes(ip));
       for (const ip of [...hostIps, ...extra]) operators.add(ip);
       if (!proxy) for (const ip of [...hostIps, ...extra]) permit.add(ip);
       const viaProxy = proxy ? [`outbound_proxy=sip:${proxy}\\;lr`] : [];

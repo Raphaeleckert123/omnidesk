@@ -316,7 +316,10 @@ No `.env`:
 | `ASTERISK_EXTERNAL_IP` | IP público do servidor, **se ele estiver atrás de NAT** (nuvem com IP privado, servidor na empresa atrás do roteador). Vazio se o IP público está na própria máquina |
 | `RTP_START`, `RTP_END` | faixa UDP do áudio. Cada chamada usa até 4 portas (cliente + atendente); `10000-20000` sobra |
 | `F2B_IGNORE_IPS` | IPs que nunca são bloqueados: os da operadora e o IP fixo da empresa, separados por espaço |
-| `VOIP_SIP_TRUSTED_NETS` | redes internas que também podem falar SIP com o Asterisk. Padrão `127.0.0.0/8,172.16.0.0/12` (serve na instalação normal) |
+| `VOIP_SIP_TRUSTED_NETS` | redes internas que também podem falar SIP com o Asterisk. Padrão `127.0.0.0/8,172.16.0.0/12` (serve na instalação normal). Com Kamailio e sem preencher, o Asterisk aceita só o proxy |
+| `VOIP_TRUNK_ALLOW` | só com mais de uma empresa na instalação: operadora/gateway em rede local, ou a mesma operadora em duas empresas |
+| `VOIP_TRUNK_MAX_CALLS`, `VOIP_MAX_CALLS_PER_TENANT`, `VOIP_MAX_CALLS` | teto de chamadas recebidas ao mesmo tempo por linha (100), por empresa (1000) e no servidor (2000). O limite do canal, no painel, vale por cima do da linha |
+| `VOIP_CALLS_PER_NUMBER` | ligações do mesmo número aceitas a cada 10 minutos (30) |
 | `ASTERISK_TLS_VERIFY` | `yes` (padrão): confere o certificado da operadora no SIP sobre TLS. `no` só se ela usar certificado próprio |
 
 ```sh

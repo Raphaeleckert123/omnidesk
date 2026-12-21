@@ -111,6 +111,15 @@ export const config = {
      */
     /** Grava as ligações entre ramais (padrão: sim). VOIP_RECORD_INTERNAL=false desliga. */
     recordInternal: process.env.VOIP_RECORD_INTERNAL !== 'false',
+    /** Hosts/IPs de operadora que o administrador do servidor libera (rede local em instalação compartilhada, ou
+     *  a mesma operadora em duas empresas). */
+    trunkAllow: (process.env.VOIP_TRUNK_ALLOW || '').split(/[\s,]+/).filter(Boolean),
+    /** Chamadas recebidas ao mesmo tempo: por linha (quando o canal não diz), por empresa e na instalação. */
+    maxCallsPerTrunk: Number(process.env.VOIP_TRUNK_MAX_CALLS) || 100,
+    maxCallsPerTenant: Number(process.env.VOIP_MAX_CALLS_PER_TENANT) || 1000,
+    maxCalls: Number(process.env.VOIP_MAX_CALLS) || 2000,
+    /** Ligações do mesmo número na mesma linha a cada 10 minutos. */
+    callsPerNumber: Number(process.env.VOIP_CALLS_PER_NUMBER) || 30,
     /** Com Kamailio e sem redes informadas pelo operador, só o próprio proxy fala SIP com o Asterisk. */
     trustedNetsSet: !!process.env.VOIP_SIP_TRUSTED_NETS?.trim(),
     trustedNets: (process.env.VOIP_SIP_TRUSTED_NETS || '127.0.0.0/8,172.16.0.0/12').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean),

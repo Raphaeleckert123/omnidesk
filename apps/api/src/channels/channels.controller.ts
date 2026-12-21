@@ -3,18 +3,19 @@ import { BadRequestException, Body, Controller, Get, NotFoundException, Param, P
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsHexColor, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { decrypt, encrypt, randomToken } from '../common/crypto.js';
 import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
-import { Channel, Department, Flow, Tag, VoiceQueue } from '../entities/index.js';
+import { Channel, Department, Flow, Tag, Tenant, VoiceQueue } from '../entities/index.js';
 import type { ChannelSettings, ChannelType } from '../entities/channel.entity.js';
 import { WhatsAppClient, type WhatsAppSecrets } from '../whatsapp/whatsapp.client.js';
 import { TelegramClient, type TelegramSecrets } from './telegram.client.js';
 import { EmailService, type EmailSecrets } from './email.service.js';
 import { AsteriskConfigService, isIpOrCidr, SAFE_CONF_VALUE } from '../voice/asterisk-config.service.js';
+import { tooBroad, trunkProblem } from '../voice/trunk-rules.js';
 import { PROMPTS } from '../voice/prompts.js';
 import { lookup } from 'node:dns/promises';
 import { hostsFromEnv, isBlockedAddress } from '../common/safe-fetch.js';
@@ -390,10 +391,21 @@ export class ChannelsController {
     if (s?.trunk?.srtp && s.trunk.transport !== 'tls') throw new BadRequestException('Áudio cifrado (SRTP) exige o transporte TLS');
     if (s?.trunk?.allowedIps?.some((ip) => !isIpOrCidr(ip))) throw new BadRequestException('IPs da operadora: informe IPs ou faixas válidas (ex.: 200.0.0.10 ou 200.0.0.0/24)');
     // Faixa larga demais abriria o PABX da instalação inteira (e as senhas dos ramais de todas as empresas) para a internet.
-    if (s?.trunk?.allowedIps?.some((ip) => { const m = /\/(\d+)$/.exec(ip); return ip.includes(':') ? !!m && Number(m[1]) < 48 : (!m ? ip === '0.0.0.0' : Number(m[1]) < 24); })) throw new BadRequestException('IPs da operadora: use um IP ou uma faixa estreita (no mínimo /24)');
+    if (s?.trunk?.allowedIps?.some(tooBroad)) throw new BadRequestException('IPs da operadora: use um IP ou uma faixa estreita (no mínimo /24)');
+    if (s?.trunk?.host) await this.assertTrunk(tenantId, s.trunk);
     if (s?.voice?.outbound?.dialFormat === 'csp' && !s.voice.outbound.csp) throw new BadRequestException('Informe o código da operadora (CSP) para discar com ele');
     const digits = (s?.voice?.ivr ?? []).map((o) => o.digit);
     if (new Set(digits).size !== digits.length) throw new BadRequestException('Cada tecla da URA só pode aparecer uma vez');
+  }
+
+  /** O tronco não pode apontar para o servidor nem tomar o endereço da operadora de outra empresa. */
+  private async assertTrunk(tenantId: string, trunk: { host?: string; allowedIps?: string[] }) {
+    // Consulta entre empresas de propósito: o endereço do tronco vale para a instalação inteira.
+    const others = (await this.repo.find({ where: { type: 'voice', tenantId: Not(tenantId) } }))
+      .flatMap((c) => (c.settings?.trunk?.host ? [c.settings.trunk] : []));
+    const shared = (await this.repo.manager.count(Tenant)) > 1;
+    const problem = await trunkProblem(trunk, others, shared, config.voice.trunkAllow);
+    if (problem) throw new BadRequestException(problem);
   }
 
   /** Configuração de voz atual (para mesclar sem perder os áudios já enviados). */

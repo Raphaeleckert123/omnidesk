@@ -75,6 +75,11 @@ services:
       VOIP_RECORD_INTERNAL: ${VOIP_RECORD_INTERNAL:-true}
       # Redes internas que podem falar SIP com o Asterisk além das operadoras (ver deploy/README.md, seção 9).
       VOIP_SIP_TRUSTED_NETS: ${VOIP_SIP_TRUSTED_NETS:-}
+      VOIP_TRUNK_ALLOW: ${VOIP_TRUNK_ALLOW:-}
+      VOIP_TRUNK_MAX_CALLS: ${VOIP_TRUNK_MAX_CALLS:-}
+      VOIP_MAX_CALLS_PER_TENANT: ${VOIP_MAX_CALLS_PER_TENANT:-}
+      VOIP_MAX_CALLS: ${VOIP_MAX_CALLS:-}
+      VOIP_CALLS_PER_NUMBER: ${VOIP_CALLS_PER_NUMBER:-}
       # Kamailio na frente dos Asterisk (opcional, ver deploy/kamailio).
       VOIP_SIP_PROXY: ${VOIP_SIP_PROXY:-}
       VOIP_CALLBACK_RETRY_MS: ${VOIP_CALLBACK_RETRY_MS:-}

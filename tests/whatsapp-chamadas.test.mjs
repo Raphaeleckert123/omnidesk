@@ -167,6 +167,9 @@ await sleep(800);
 check(!(await row('wacid.T7')) && metaFor('wacid.T7').map((x) => x.action).join() === 'reject', 'chamadas desligadas: ligação recusada na hora, sem tocar');
 await http('PUT', `/api/whatsapp-calls/channels/${wa.id}/calling`, { enabled: true }, admin);
 
+// O registro das ligações ("recebida", "perdida"...) é da equipe: nada disso vira mensagem para o cliente.
+check(!metaCalls.some((c) => /\/messages$/.test(c.path) && /Liga[çc]|Liga\\u00e7/.test(c.body)), 'registro de ligação não é enviado ao cliente pelo WhatsApp');
+
 // ---- Auditoria e limpeza
 const acts = (await db.query(`SELECT action FROM audit_logs WHERE action LIKE 'wa_call.%'`)).rows.map((r) => r.action);
 check(['wa_call.accept', 'wa_call.settings'].every((x) => acts.includes(x)), 'atendimento da ligação e mudança de configuração ficam na auditoria');

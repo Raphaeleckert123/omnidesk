@@ -4,6 +4,7 @@ import { DataSource, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { findWhatsAppContact } from '../channels/channel-common.js';
 import { isSupervisor, type AuthUser } from '../common/types.js';
+import { config } from '../config.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { protocolOf } from '../conversations/conversation-view.js';
 import { MessagingService } from '../conversations/messaging.service.js';
@@ -77,6 +78,7 @@ export class WhatsAppCallsService implements OnModuleInit, OnModuleDestroy {
       await this.client.callAction(channel.id, ev.id, 'reject').catch((e: Error) => this.logger.warn(`reject: ${e.message}`));
     };
     if (channel.settings?.callingEnabled === false) return refuse('chamadas desligadas no canal');
+    if ((await this.calls.countBy({ tenantId: channel.tenantId, channelId: channel.id, status: 'ringing' })) >= config.voice.maxCallsPerTrunk) return refuse('muitas ligações tocando');
 
     const dept = await this.pickDepartment(channel);
     if (!dept) return refuse('sem setor configurado');

@@ -174,6 +174,9 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
   // =====================================================================================
 
   /** Eventos da mesma chamada são tratados em ordem; chamadas diferentes, em paralelo. */
+  private admission: Promise<unknown> = Promise.resolve();
+  private readonly admitting = new Map<string, { tenantId: string; channelId: string }>();
+
   private run(key: string, fn: () => Promise<void>) {
     const prev = this.serial.get(key) ?? Promise.resolve();
     const next = prev.then(fn).catch((err) => this.logger.error(`Chamada ${key}: ${(err as Error).message}`));
@@ -307,14 +310,45 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       await this.ari.quiet(node, 'DELETE', `/channels/${chan.id}`, { reason_code: '21' });
       return;
     }
-    const tenantId = channel.tenantId;
-    const maxCalls = channel.settings?.intercom ? 1 : channel.settings?.trunk?.maxCalls;
-    if (maxCalls && (await this.activeOnChannel(tenantId, channel.id)) >= maxCalls) {
-      // Limite do tronco: protege contra inundação de chamadas e mantém a central dentro do que ela aguenta.
-      this.logger.warn(`Canal ${channel.name}: ${maxCalls} chamadas simultâneas (limite); chamada recusada`);
+    const full = await this.admit(channel, chan);
+    if (full) {
+      // Teto de chamadas: protege contra inundação e mantém a central dentro do que ela aguenta.
+      this.logger.warn(`Canal ${channel.name}: chamada recusada (${full})`);
       await this.ari.quiet(node, 'DELETE', `/channels/${chan.id}`, { reason_code: '34' });
       return;
     }
+    try {
+      await this.accept(node, chan, channel);
+    } finally {
+      this.admitting.delete(chan.id);
+    }
+  }
+
+  /**
+   * Vaga para mais uma chamada? Uma por vez, para várias chegando juntas não passarem todas: quem entra fica
+   * reservado em `admitting` até estar guardado na central. Devolve o motivo da recusa, ou null.
+   */
+  private admit(channel: Channel, chan: AriChannel): Promise<string | null> {
+    const next = this.admission.then(async () => {
+      const number = cleanNumber(chan.caller?.number);
+      // Número escondido é dividido por vários clientes: folga maior.
+      const limit = config.voice.callsPerNumber * (number === 'anonimo' ? 3 : 1);
+      if (!channel.settings?.intercom && (await this.store.hit(`v:rl:in:${channel.id}:${number}`, 600)) > limit) return 'muitas ligações do mesmo número';
+
+      const max = channel.settings?.intercom ? 1 : channel.settings?.trunk?.maxCalls ?? config.voice.maxCallsPerTrunk;
+      const pending = [...this.admitting.values()];
+      if ((await this.activeOnChannel(channel.tenantId, channel.id)) + pending.filter((p) => p.channelId === channel.id).length >= max) return `${max} ao mesmo tempo na linha`;
+      if ((await this.activeCalls(channel.tenantId)) + pending.filter((p) => p.tenantId === channel.tenantId).length >= config.voice.maxCallsPerTenant) return 'limite da empresa';
+      if ((await this.store.totalActiveCalls()) + pending.length >= config.voice.maxCalls) return 'limite do servidor';
+      this.admitting.set(chan.id, { tenantId: channel.tenantId, channelId: channel.id });
+      return null;
+    });
+    this.admission = next.catch(() => undefined);
+    return next;
+  }
+
+  private async accept(node: number, chan: AriChannel, channel: Channel) {
+    const tenantId = channel.tenantId;
     const v = this.settings(channel);
     const from = cleanNumber(chan.caller?.number);
     const to = cleanNumber(chan.dialplan?.exten);
@@ -346,6 +380,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       ivrUntil: 0, ringAt: 0, playback: '', held: 0, transfers: 0, missed: 0, target: '',
     };
     await this.store.createCall(call);
+    this.admitting.delete(chan.id); // a partir daqui ela já conta como chamada ativa
     await this.calls.insert({
       id: call.id, tenantId, channelId: channel.id, conversationId: conv.id, contactId: contact.id, direction: 'in',
       fromNumber: from, toNumber: to, status: 'ivr', startedAt: now,
@@ -1992,6 +2027,10 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     } catch {
       return '';
     }
+  }
+
+  private async activeCalls(tenantId: string) {
+    return (await this.store.getCalls(await this.store.activeCallIds(tenantId))).filter((c) => !this.isWaitingCallback(c)).length;
   }
 
   private async activeOnChannel(tenantId: string, channelId: string) {

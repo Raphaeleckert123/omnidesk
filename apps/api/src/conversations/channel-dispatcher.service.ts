@@ -53,6 +53,12 @@ export class ChannelDispatcher {
 
   async deliver(conversation: Conversation, message: Message): Promise<void> {
     if (message.internal) return;
+    // Registro de ligação ("recebida", "perdida", "recusada") é histórico da equipe: nunca vira mensagem ao cliente.
+    if (message.senderType === 'system' && message.type === 'call') {
+      await this.messages.update(message.id, { deliveryStatus: 'sent' });
+      message.deliveryStatus = 'sent';
+      return;
+    }
     const channel = await this.channels.findOneBy({ id: conversation.channelId });
     if (!channel) return;
 

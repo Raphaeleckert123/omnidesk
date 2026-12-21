@@ -173,6 +173,20 @@ export class AcdStore {
     return this.r.smembers(`v:calls:${tenantId}`);
   }
 
+  /** Chamadas ativas na instalação inteira. */
+  async totalActiveCalls() {
+    let n = 0;
+    for (const t of await this.r.smembers('v:tenants')) n += await this.r.scard(`v:calls:${t}`);
+    return n;
+  }
+
+  /** Conta mais uma ocorrência dentro de uma janela de tempo; devolve quantas já houve. */
+  async hit(key: string, seconds: number) {
+    const n = await this.r.incr(key);
+    if (n === 1) await this.r.expire(key, seconds);
+    return n;
+  }
+
   async tenantsWithCalls() {
     return this.r.smembers('v:tenants');
   }

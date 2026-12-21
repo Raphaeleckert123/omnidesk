@@ -66,7 +66,7 @@ for (let i = 0; i < AGENTS; i++) {
 }
 const ch = await api('POST', '/api/channels', {
   type: 'voice', name: 'Central de carga',
-  settings: { trunk: { host: 'carga.operadora.test' }, defaultDepartmentId: dept, voice: { ringSeconds: 10, wrapUpSeconds: 0, maxWaitSeconds: 900, record: true } },
+  settings: { trunk: { host: 'carga.operadora.test', maxCalls: 5000 }, defaultDepartmentId: dept, voice: { ringSeconds: 10, wrapUpSeconds: 0, maxWaitSeconds: 900, record: true } },
 }, admin.accessToken, '127.0.9.1');
 check(ch.status === 201, 'canal de voz da carga criado');
 const TRUNK = `t_${ch.data.id.replace(/-/g, '')}`;
