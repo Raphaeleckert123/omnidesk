@@ -468,6 +468,22 @@ da versão que os registra: períodos anteriores aparecem só com os totais.
 - **Qualidade do áudio:** é medida no trecho entre a central e a operadora. Não enxerga o trecho entre a central e o
   navegador do atendente.
 
+### Painel ao vivo e monitoria
+
+**Telefone → Painel ao vivo** mostra, por fila, quem está esperando, há quanto tempo, quantos atendentes estão livres,
+ocupados ou em pausa e o nível de serviço de hoje, com botão de tela cheia para deixar numa TV. Os alertas aparecem
+quando há gente esperando e ninguém no telefone, quando a espera passa do limite da fila (“Alertar no painel com espera
+de”) ou quando o nível de serviço cai abaixo da meta; o aviso sonoro é opcional.
+
+Quem tem a permissão **Monitorar ligações** (supervisor e administrador, por padrão) pode:
+
+- **Ouvir** uma ligação sem ser ouvido, **Sussurrar** (só o atendente escuta) ou **Entrar** na conversa. O telefone do
+  painel do supervisor toca e atende sozinho; ele não precisa estar em nenhuma fila.
+- **Mover** para outra fila uma ligação que está esperando.
+
+Cada escuta, troca de modo e mudança de fila fica na auditoria. A empresa deve informar os atendentes (e, quando for o
+caso, os clientes) de que as ligações podem ser monitoradas: isso é exigência da LGPD, não opção.
+
 ### Capacidade e crescimento
 
 Medido com o teste de carga do repositório (`tests/voz-carga.mjs`, Asterisk simulado, 1 instância da API, 1 Postgres,

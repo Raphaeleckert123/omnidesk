@@ -100,15 +100,25 @@ export interface VoiceCallView {
 
 export interface VoiceMe {
   enabled: boolean; connected: boolean; status: VoiceAgentStatus; since: number | null; reason: string; call: VoiceCallView | null;
+  /** Ligação que este usuário está monitorando agora. */
+  monitoring: { callId: string; mode: MonitorMode; contactName: string; agentName: string; connected: boolean } | null;
 }
+
+export type MonitorMode = 'listen' | 'whisper' | 'barge';
+export const MONITOR_LABEL: Record<MonitorMode, string> = { listen: 'Ouvir', whisper: 'Sussurrar', barge: 'Entrar' };
 
 export interface Extension { userId: string; name: string; number: string; online: boolean }
 
 export interface VoiceBoard {
   enabled: boolean; connected: boolean;
-  agents: { userId: string; name: string; status: VoiceAgentStatus; since: number | null; reason: string; callId: string | null; departmentIds: string[]; queueIds: string[] }[];
-  queues: { queueId: string; departmentId: string; name: string; waiting: number; callbacks: number; longestWaitSeconds: number; agentsAvailable: number }[];
-  calls: VoiceCallView[];
+  agents: { userId: string; name: string; status: VoiceAgentStatus; since: number | null; reason: string; callId: string | null; departmentIds: string[]; queueIds: string[]; answeredToday: number }[];
+  queues: {
+    queueId: string; departmentId: string; name: string; waiting: number; callbacks: number; longestWaitSeconds: number; agentsAvailable: number;
+    agentsBusy: number; agentsPaused: number; agentsOnline: number; oldestQueuedAt: number | null;
+    slaSeconds: number; slaTarget: number; alertWaitSeconds: number | null;
+    today: { answered: number; abandoned: number; serviceLevel: number | null };
+  }[];
+  calls: (VoiceCallView & { agentName: string; queueId: string | null; callback: boolean; monitors: { userId: string; name: string; mode: MonitorMode }[] })[];
   today: {
     received: number; answered: number; abandoned: number; averageWaitSeconds: number; averageTalkSeconds: number; serviceLevel: number | null;
     slaSeconds: number; outbound: number; outboundConnected: number; averageOutboundTalkSeconds: number;
@@ -120,7 +130,7 @@ export interface VoiceQueueRow {
   strategy: 'skill' | 'longest_idle' | 'round_robin' | 'fewest_calls' | 'ring_all'; membership: 'department' | 'custom';
   ringSeconds: number | null; wrapUpSeconds: number | null; maxWaitSeconds: number | null; maxWaiting: number | null;
   tierDelaySeconds: number; agingSeconds: number; stickySeconds: number; announceSeconds: number; callback: boolean;
-  survey: boolean; slaSeconds: number | null; slaTarget: number;
+  survey: boolean; slaSeconds: number | null; slaTarget: number; alertWaitSeconds: number | null;
   hours: { enabled: boolean; timezone: string; days: Record<string, { start: string; end: string }[]>; holidays: string[]; offHoursMessage: string } | null;
   overflow: Partial<Record<'timeout' | 'full' | 'empty' | 'closed', { type: 'queue'; queueId: string } | { type: 'announce' }>>;
   prompts: Record<string, string>;

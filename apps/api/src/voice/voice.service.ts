@@ -14,6 +14,7 @@ import { Channel, Contact, Conversation, Customer, Department, DepartmentMember,
 import type { OverflowAction } from '../entities/voice-queue.entity.js';
 import { VoiceQueuesService, type QueueRuntime } from './queues.service.js';
 import { VoiceMetricsService } from './voice-metrics.service.js';
+import { VoiceMonitorService, type MonitorMode } from './monitor.service.js';
 import type { CallStatus } from '../entities/voice-call.entity.js';
 import type { VoiceSettings } from '../entities/channel.entity.js';
 import { MediaService } from '../media/media.service.js';
@@ -82,6 +83,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     private readonly reportsService: VoiceReportsService,
     private readonly queues: VoiceQueuesService,
     private readonly metrics: VoiceMetricsService,
+    private readonly monitors: VoiceMonitorService,
     @InjectRepository(Customer) private readonly customerRepo: Repository<Customer>,
     @InjectRepository(VoiceCallback) private readonly callbacks: Repository<VoiceCallback>,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
@@ -96,6 +98,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
   ) {}
 
   onApplicationBootstrap() {
+    this.monitors.onChange = (tenantId, userId) => { this.emitAgent(userId); this.board(tenantId); };
     if (!this.ari.enabled) return;
     this.ari.onEvent((e) => this.onEvent(e));
     // Asterisk reconectado ou nova instância líder: confere as chamadas guardadas (eventos podem ter se perdido).
@@ -190,6 +193,8 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     switch (e.type) {
       case 'StasisStart': {
         if (!chan) return;
+        if (e.args?.[0] === 'monitor' && e.args[1]) return this.run(`m:${e.args[1]}`, () => this.monitors.answered(e.args![1]!, chan.id));
+        if (e.args?.[0] === 'snoop' && e.args[1]) return this.run(`m:${e.args[1]}`, () => this.monitors.snoopEntered(e.args![1]!, chan.id));
         if (['in', 'out', 'outc', 'agent'].includes(e.args?.[0] ?? '') && chan.dialplan?.exten !== 'h') void this.smoothAudio(e.node, chan.id);
         // "h" = extensão de fim de chamada do Asterisk: nunca é uma chamada nova.
         if (e.args?.[0] === 'int' && e.args[1] && chan.dialplan?.exten !== 'h') return this.run(chan.id, () => this.internal.start(e.node, chan, e.args![1]!));
@@ -220,6 +225,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       case 'ChannelDestroyed':
       case 'StasisEnd': {
         if (!chan) return;
+        if (await this.monitors.channelGone(chan.id)) return;
         const internalId = await this.internal.byChannel(chan.id);
         if (internalId) return this.run(`i:${internalId}`, () => this.internal.channelGone(internalId, e.cause ?? 0));
         const ref = await this.store.byChannel(chan.id);
@@ -255,6 +261,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         return !(err instanceof AriError && err.status === 404);
       }
     };
+    await this.monitors.reconcile(node, exists);
     for (const tenantId of await this.store.tenantsWithCalls()) {
       for (const c of await this.store.getCalls(await this.store.activeCallIds(tenantId))) {
         if (c.node !== node) continue;
@@ -1076,6 +1083,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       this.board(call.tenantId);
       return;
     }
+    await this.monitors.endForCall(call.id);
     const out = call.dir === 'out';
     // Retorno que nem chegou a ligar para o cliente: não vira chamada no histórico.
     const virtual = !!call.cb && (call.status === 'queued' || call.status === 'ringing');
@@ -1169,6 +1177,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const fresh = await this.store.getCall(call.id);
     if (!fresh || fresh.status !== 'answered') return false;
     await this.stopPlayback(fresh);
+    await this.monitors.endForCall(call.id);
     await this.ari.quiet(call.node, 'DELETE', `/channels/${call.achan}`);
     if (call.bridge) await this.ari.quiet(call.node, 'DELETE', `/bridges/${call.bridge}`);
     if (fresh.held) {
@@ -1421,8 +1430,12 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const a = await this.store.getAgent(user.id);
     const call = a?.call ? await this.store.getCall(a.call) : null;
     const dept = call?.dept ? await this.departments.findOneBy({ id: call.dept }) : null;
+    const mon = await this.monitors.current(user.id);
+    const watched = mon ? await this.store.getCall(mon.callId) : null;
+    const watchedAgent = watched?.agent ? await this.users.findOne({ where: { id: watched.agent }, select: { id: true, name: true } }) : null;
     return {
       enabled: this.ari.enabled, connected: await this.ari.connected(),
+      monitoring: mon ? { ...mon, contactName: watched?.contactName ?? '', agentName: watchedAgent?.name ?? '' } : null,
       status: a?.status ?? 'offline', since: a?.since ?? null, reason: a?.reason ?? '',
       call: call && !['completed', 'abandoned'].includes(call.status) ? this.callView(call, dept?.name) : null,
     };
@@ -1703,12 +1716,45 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     return this.members.existsBy({ departmentId: conv.departmentId, userId: user.id });
   }
 
+  async monitor(user: AuthUser, callId: string, mode: MonitorMode, ip: string) {
+    const call = await this.store.getCall(callId);
+    if (!call || call.tenantId !== user.tenantId) throw new NotFoundException('Chamada não encontrada');
+    return this.monitors.start(user, call, mode, ip);
+  }
+
+  stopMonitor(user: AuthUser) {
+    return this.monitors.stop(user);
+  }
+
+  /** Supervisor passa uma chamada que está esperando para outra fila (mantém o tempo de chegada). */
+  async moveQueued(user: AuthUser, callId: string, queueId: string, ip: string) {
+    const call = await this.store.getCall(callId);
+    if (!call || call.tenantId !== user.tenantId) throw new NotFoundException('Chamada não encontrada');
+    if (!(await this.queues.runtime(user.tenantId)).has(queueId)) throw new NotFoundException('Fila não encontrada');
+    let moved = false;
+    await this.run(call.chan, async () => {
+      const cur = await this.store.getCall(call.id);
+      if (!cur || cur.status !== 'queued' || cur.cb || (cur.queue || cur.dept) === queueId) return;
+      await this.store.dequeue(user.tenantId, cur.queue || cur.dept, cur.id);
+      await this.metrics.leaveQueue(cur.id, 'transfer');
+      await this.stopPlayback(cur);
+      await this.store.patchCall(cur.id, { visited: '' });
+      await this.toQueue(cur.id, queueId, cur.bprio ?? cur.prio, `${user.name} mudou de fila`);
+      moved = true;
+    });
+    if (!moved) throw new ConflictException('A chamada não está mais esperando nesta fila');
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'voice.move', entity: 'voice_call', entityId: call.id, meta: { queueId }, ip });
+    this.board(user.tenantId);
+    return { ok: true };
+  }
+
   /** Supervisor tira um atendente da fila (pausa) ou do PABX. */
-  async setAgentBySupervisor(sup: AuthUser, userId: string, status: 'paused' | 'offline') {
+  async setAgentBySupervisor(sup: AuthUser, userId: string, status: 'available' | 'paused' | 'offline') {
     const u = await this.users.findOneBy({ id: userId, tenantId: sup.tenantId });
     if (!u) throw new NotFoundException('Atendente não encontrado');
     const cur = await this.store.getAgent(userId);
     if (cur && ['ringing', 'oncall'].includes(cur.status)) throw new ConflictException('O atendente está em chamada');
+    if (status === 'available' && cur?.status !== 'paused') throw new ConflictException('O atendente não está em pausa');
     await this.setAgentStatus(sup.tenantId, userId, status, status === 'paused' ? `Pausado por ${sup.name}` : '');
     await this.audit.log({ tenantId: sup.tenantId, userId: sup.id, action: 'voice.agent_state', entity: 'user', entityId: userId, meta: { status } });
     return { ok: true };
@@ -1784,6 +1830,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       const prio = Math.min(9, (cur.bprio ?? cur.prio) + 1);
       const moved = { dept: rt.departmentId, queue: rt.id, visited: rt.id, qenq: Date.now(), prio, bprio: prio, preferred: '', announcedAt: 0, cb: '' };
       await this.store.patchCall(cur.id, { status: 'queued', agent: '', achan: '', bridge: '', rec: '', transfers: cur.transfers + 1, target, held: 0, playback: '', dir: '', enq: cur.enq || Date.now(), ...moved });
+      await this.monitors.endForCall(cur.id);
       await this.ari.quiet(cur.node, 'POST', `/bridges/${cur.bridge}/removeChannel`, { channel: cur.chan });
       await this.ari.quiet(cur.node, 'DELETE', `/channels/${oldChan}`);
       await this.ari.quiet(cur.node, 'DELETE', `/bridges/${cur.bridge}`);
@@ -1833,8 +1880,10 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       this.members.findBy({ tenantId }),
     ]);
     const names = new Map(users.map((u) => [u.id, u.name]));
-    const start = new Date(); start.setHours(0, 0, 0, 0);
-    const all = await this.calls.find({ where: { tenantId, startedAt: MoreThanOrEqual(start) }, select: { status: true, waitSeconds: true, talkSeconds: true, answeredAt: true, direction: true } });
+    // "Hoje" começa à meia-noite no fuso da empresa (o servidor costuma estar em UTC).
+    const tz = await this.reportsService.timezone(tenantId);
+    const [{ start }] = await this.calls.query(`SELECT date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1 AS start`, [tz]);
+    const all = await this.calls.find({ where: { tenantId, startedAt: MoreThanOrEqual(start as Date) }, select: { status: true, waitSeconds: true, talkSeconds: true, answeredAt: true, direction: true, agentUserId: true } });
     const today = all.filter((c) => c.direction === 'in');
     const outToday = all.filter((c) => c.direction === 'out');
     const answered = today.filter((c) => c.answeredAt);
@@ -1844,23 +1893,38 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const sla = await this.reportsService.slaSeconds(tenantId);
     const inSla = answered.filter((c) => (c.waitSeconds ?? 0) <= sla).length;
     const slaBase = answered.length + abandoned.filter((c) => (c.waitSeconds ?? 0) > 5).length;
+    const [perQueue, monitors] = await Promise.all([
+      this.metrics.todayByQueue(tenantId, tz, sla),
+      this.monitors.forCalls(calls.map((c) => c.id)),
+    ]);
     return {
       enabled: this.ari.enabled, connected: await this.ari.connected(),
       agents: agents.map((a) => ({
         userId: a.userId, name: names.get(a.userId) ?? a.name, status: a.status, since: a.since, reason: a.reason, callId: a.call || null,
+        answeredToday: answered.filter((c) => c.agentUserId === a.userId).length,
         departmentIds: members.filter((m) => m.userId === a.userId).map((m) => m.departmentId),
         queueIds: [...queues.values()].filter((q) => q.members.has(a.userId)).map((q) => q.id),
       })),
       queues: [...queues.values()].map((q) => {
         const waiting = calls.filter((c) => (c.queue || c.dept) === q.id && c.status === 'queued');
+        const holding = waiting.filter((c) => !c.cb); // quem pediu retorno não está esperando na linha
         return {
           queueId: q.id, departmentId: q.departmentId, name: q.name, waiting: waiting.length,
           callbacks: waiting.filter((c) => c.cb).length,
-          longestWaitSeconds: waiting.length ? Math.round((now - Math.min(...waiting.map((c) => c.enq))) / 1000) : 0,
+          longestWaitSeconds: holding.length ? Math.round((now - Math.min(...holding.map((c) => c.enq))) / 1000) : 0,
           agentsAvailable: agents.filter((a) => a.status === 'available' && q.members.has(a.userId)).length,
+          agentsBusy: agents.filter((a) => ['ringing', 'oncall', 'wrapup'].includes(a.status) && q.members.has(a.userId)).length,
+          agentsPaused: agents.filter((a) => a.status === 'paused' && q.members.has(a.userId)).length,
+          agentsOnline: agents.filter((a) => a.status !== 'offline' && q.members.has(a.userId)).length,
+          oldestQueuedAt: holding.length ? Math.min(...holding.map((c) => c.enq)) : null,
+          slaSeconds: q.queue.slaSeconds ?? sla, slaTarget: q.queue.slaTarget, alertWaitSeconds: q.queue.alertWaitSeconds,
+          today: perQueue.get(q.id) ?? { answered: 0, abandoned: 0, serviceLevel: null },
         };
       }),
-      calls: calls.map((c) => ({ ...this.callView(c, queues.get(c.queue ?? '')?.name ?? ''), agentName: c.agent ? names.get(c.agent) ?? '' : '' })),
+      calls: calls.map((c) => ({
+        ...this.callView(c, queues.get(c.queue ?? '')?.name ?? ''), agentName: c.agent ? names.get(c.agent) ?? '' : '',
+        queueId: c.queue || c.dept || null, callback: !!c.cb, monitors: monitors.get(c.id) ?? [],
+      })),
       today: {
         received: today.length, answered: answered.length, abandoned: abandoned.length,
         averageWaitSeconds: avg(answered.map((c) => c.waitSeconds ?? 0)),

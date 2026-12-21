@@ -4,6 +4,7 @@ import type { Role } from './types.js';
 export const PERMISSIONS = {
   'reports.view': { label: 'Ver painel e relatórios', roles: ['admin', 'supervisor'] },
   'reports.export': { label: 'Exportar relatórios (CSV)', roles: ['admin', 'supervisor'] },
+  'voice.monitor': { label: 'Monitorar ligações (ouvir, sussurrar, entrar e mover de fila)', roles: ['admin', 'supervisor'] },
   'campaigns.manage': { label: 'Gerenciar campanhas', roles: ['admin', 'supervisor'] },
   'customers.import': { label: 'Importar clientes (CSV)', roles: ['admin', 'supervisor'] },
   'customers.export': { label: 'Exportar clientes (CSV)', roles: ['admin', 'supervisor'] },

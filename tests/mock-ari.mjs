@@ -21,7 +21,7 @@ export function startMockAri({ port = 4020, password }) {
   const st = {
     channels: new Map(), bridges: new Map(), playbacks: new Map(), recordings: new Map(), stored: new Map(),
     agents: new Map(), // endpoint -> { registered, mode, delayMs, talkMs }
-    originates: [], dials: [], customer: {}, reloads: 0, plays: [], answered: new Set(), mutes: [], mohs: [], rings: 0, unauthorized: 0,
+    originates: [], snoops: [], dials: [], customer: {}, reloads: 0, plays: [], answered: new Set(), mutes: [], mohs: [], rings: 0, unauthorized: 0,
     playMs: 30, longPlayMs: 60_000, seq: 0, modules: [], variables: [],
     // Estatística de RTP devolvida para qualquer canal (tempos em segundos, como no Asterisk).
     rtp: { rtt: 0.04, rxjitter: 0.003, txjitter: 0.002, rxploss: 5, rxcount: 995, txploss: 0, txcount: 1000 },
@@ -41,6 +41,8 @@ export function startMockAri({ port = 4020, password }) {
     for (const [pid, p] of st.playbacks) if (p.chan === id) { clearTimeout(p.timer); st.playbacks.delete(pid); }
     if (c.inStasis) emit({ type: 'StasisEnd', channel: chanJson(c) });
     emit({ type: 'ChannelDestroyed', cause, cause_txt: causeTxt, channel: chanJson(c) });
+    // O canal espião morre junto com o canal espionado.
+    for (const [sid, s] of [...st.channels]) if (s.snoopOf === id) destroy(sid, cause, causeTxt);
     return true;
   }
 
@@ -161,7 +163,7 @@ export function startMockAri({ port = 4020, password }) {
         return send(200, {
           channels: [...st.channels.values()].map((c) => ({ id: c.id, kind: c.kind, endpoint: c.endpoint, bridge: c.bridge ?? null, state: c.state })),
           bridges: [...st.bridges.entries()].map(([id, br]) => ({ id, channels: [...br.channels], recording: br.recording ?? null })),
-          originates: st.originates, dials: st.dials, reloads: st.reloads, plays: st.plays, stored: [...st.stored.keys()], recordings: [...st.recordings.keys()],
+          originates: st.originates, snoops: st.snoops, dials: st.dials, reloads: st.reloads, plays: st.plays, stored: [...st.stored.keys()], recordings: [...st.recordings.keys()],
           mutes: st.mutes, mohs: st.mohs, variables: st.variables, rings: st.rings, unauthorized: st.unauthorized, sockets: sockets.size,
         });
       }
@@ -194,6 +196,19 @@ export function startMockAri({ port = 4020, password }) {
       if (m === 'GET' && !sub) return send(200, chanJson(c));
       if (m === 'DELETE' && !sub) { destroy(id, Number(q.get('reason_code') ?? 16)); return send(204); }
       if (sub === 'rtp_statistics' && m === 'GET') return send(200, st.rtp);
+      if (sub === 'snoop' && m === 'POST') {
+        const sid = sub2 ?? randomUUID();
+        const s = { id: sid, name: `Snoop/${id}-${(++st.seq).toString(16)}`, state: 'Up', kind: 'n', snoopOf: id,
+          caller: { name: '', number: '' }, dialplan: { context: 'omnidesk', exten: 's', priority: 1 }, inStasis: false };
+        st.channels.set(sid, s);
+        st.snoops.push({ id: sid, of: id, spy: q.get('spy'), whisper: q.get('whisper') });
+        setTimeout(() => {
+          if (!st.channels.has(sid)) return;
+          s.inStasis = true;
+          emit({ type: 'StasisStart', args: (q.get('appArgs') ?? '').split(','), channel: chanJson(s) });
+        }, 20);
+        return send(200, chanJson(s));
+      }
       if (sub === 'answer' && m === 'POST') { c.state = 'Up'; st.answered.add(id); return send(204); }
       if (sub === 'ring') { if (m === 'POST') st.rings++; return send(204); }
       if (sub === 'mute') { st.mutes.push({ chan: id, on: m === 'POST', direction: q.get('direction') }); return send(204); }

@@ -9,7 +9,7 @@ import type { UA } from 'jssip/lib/UA';
 import { api, ApiError } from './api';
 import { fixSdpAddress, sipSocketUrl } from './origin';
 import { useSocketEvent } from './socket';
-import type { Extension, VoiceMe } from './types';
+import type { Extension, MonitorMode, VoiceMe } from './types';
 
 interface Softphone { wsUrl: string; uri: string; username: string; authorizationUser?: string; password: string; displayName: string; iceServers: RTCIceServer[] }
 type Reg = 'off' | 'connecting' | 'registered';
@@ -71,6 +71,9 @@ interface PhoneCtx {
   transfer(dest: { departmentId?: string; queueId?: string; userId?: string }): Promise<void>;
   /** Liga para o contato de uma conversa ou para um número digitado. Devolve true se a ligação começou. */
   dial(target: { conversationId?: string; number?: string }): Promise<boolean>;
+  /** Supervisor: ouvir, sussurrar ou entrar numa ligação (liga o telefone sozinho, se preciso). */
+  monitor(callId: string, mode: MonitorMode): Promise<void>;
+  stopMonitor(): Promise<void>;
   clearError(): void;
   /** Ligação em curso no ramal (cliente ou interna): momento em que foi atendida. */
   liveSince: number | null;
@@ -138,6 +141,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   const audio = useRef<HTMLAudioElement>(null);
   /** Momento em que o atendente pediu para ligar: a central toca o ramal dele e o telefone atende sozinho. */
   const expectOut = useRef(0);
+  const pendingListen = useRef<((ready: boolean) => void) | null>(null);
   const pendingDial = useRef<{ target: { conversationId?: string; number?: string }; done(ok: boolean): void } | null>(null);
   const autoAnswer = useRef<(s: RTCSession) => void>(() => undefined);
   const ring = useRef(ringer());
@@ -192,7 +196,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
 
   // Ligação feita pelo atendente não é "chamada tocando": o ramal atende sozinho.
   const outbound = me?.call?.direction === 'out';
-  const incoming = !!session && !session.isEstablished() && !session.isEnded() && !outbound && session.direction === 'incoming';
+  const incoming = !!session && !session.isEstablished() && !session.isEnded() && !outbound && !me?.monitoring && session.direction === 'incoming';
   const peer = session?.remote_identity?.uri?.user ?? '';
   const internal: InternalCall | null = session && !session.isEnded() && !me?.call && EXTENSION.test(peer)
     ? {
@@ -314,9 +318,12 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
         setReg('registered');
         if (wantAvailable.current) {
           wantAvailable.current = false;
-          putState('available')
-            .then(() => { const p = pendingDial.current; pendingDial.current = null; if (p) void startDialLater(p.target).then(p.done); })
-            .catch((e) => { setError((e as Error).message); pendingDial.current?.done(false); pendingDial.current = null; });
+          // Entrando só para monitorar: fica em pausa, sem receber ligações da fila.
+          const listening = pendingListen.current;
+          pendingListen.current = null;
+          putState(listening ? 'paused' : 'available', listening ? 'Monitoria' : undefined)
+            .then(() => { listening?.(true); const p = pendingDial.current; pendingDial.current = null; if (p) void startDialLater(p.target).then(p.done); })
+            .catch((e) => { setError((e as Error).message); listening?.(false); pendingDial.current?.done(false); pendingDial.current = null; });
         }
       });
       agent.on('registrationFailed', (e) => {
@@ -325,6 +332,8 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
           return;
         }
         setError(`O ramal não conectou ao servidor de voz (${e.cause ?? 'erro'}).`);
+        pendingListen.current?.(false);
+        pendingListen.current = null;
       });
       agent.on('newRTCSession', (e) => {
         if (e.originator !== 'remote') return;
@@ -421,6 +430,25 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     });
   }, [join, me, reg, startDial]);
 
+  const monitor = useCallback(async (callId: string, mode: MonitorMode) => {
+    setError('');
+    if (!ua.current || reg !== 'registered') {
+      const ready = await new Promise<boolean>((resolve) => {
+        pendingListen.current = resolve;
+        void join().then(() => { if (!ua.current) { pendingListen.current = null; resolve(false); } });
+      });
+      if (!ready) throw new Error('Não foi possível ligar o seu telefone. Veja o aviso do telefone no canto da tela.');
+    }
+    // A central vai ligar para o seu ramal: o telefone atende sozinho.
+    expectOut.current = Date.now();
+    try { await api.post(`/voice/calls/${callId}/monitor`, { mode }); }
+    catch (e) { expectOut.current = 0; throw e; }
+  }, [join, reg]);
+
+  const stopMonitor = useCallback(async () => {
+    try { await api.del('/voice/monitor'); } catch (e) { setError((e as Error).message); }
+  }, []);
+
   const reject = useCallback(() => {
     try { session?.terminate({ status_code: 486, reason_phrase: 'Busy Here' }); } catch { /* já encerrada */ }
   }, [session]);
@@ -455,7 +483,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     hangup: () => callAction((id) => api.post(`/voice/calls/${id}/hangup`)),
     hold: (on) => callAction((id) => api.post(`/voice/calls/${id}/hold`, { on })),
     transfer: (dest) => callAction((id) => api.post(`/voice/calls/${id}/transfer`, dest)),
-    dial,
+    dial, monitor, stopMonitor,
     clearError: () => setError(''),
   };
   return (

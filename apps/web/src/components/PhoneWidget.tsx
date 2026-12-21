@@ -152,7 +152,7 @@ export function PhoneDock() {
         <button type="button" onClick={() => saveDock({ open: true })} className="flex items-center gap-2 rounded-full px-2 py-1 text-sm hover:bg-slate-100" title="Abrir o telefone">
           <span className={cx('h-2.5 w-2.5 rounded-full', DOT[status])} />
           <IconPhone size={15} />
-          <span className="max-w-40 truncate font-medium">{ringing ? `Chamando: ${peerName || 'chamada'}` : inCall ? peerName : VOICE_STATUS_LABEL[status]}</span>
+          <span className="max-w-40 truncate font-medium">{me.monitoring ? 'Monitorando' : ringing ? `Chamando: ${peerName || 'chamada'}` : inCall ? peerName : VOICE_STATUS_LABEL[status]}</span>
           {inCall && timer && <span className="tabular-nums text-slate-500">{timer}</span>}
         </button>
         {ringing && <Button className="rounded-full px-3 py-1 text-xs" onClick={phone.answer}>Atender</Button>}
@@ -189,6 +189,12 @@ export function PhoneDock() {
       </div>
 
       <div className="max-h-[70vh] space-y-3 overflow-y-auto p-3">
+        {me.monitoring && (
+          <div className="flex items-center justify-between gap-2 rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-900">
+            <span className="min-w-0 truncate font-medium">Monitorando{me.monitoring.agentName ? `: ${me.monitoring.agentName}` : ''}</span>
+            <Button variant="secondary" className="shrink-0 px-2 py-1 text-xs" onClick={() => void phone.stopMonitor()}>Sair</Button>
+          </div>
+        )}
         {ringing && (
           <div className="animate-fade-up space-y-2 rounded-xl bg-sky-50 p-3 text-center">
             <div className="mx-auto flex h-10 w-10 animate-pulse items-center justify-center rounded-full bg-sky-500 text-on-brand"><IconPhone size={18} /></div>

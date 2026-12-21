@@ -20,6 +20,12 @@ export class VoiceReportsService {
     private readonly analytics: VoiceAnalyticsService,
   ) {}
 
+  /** Fuso usado nos relatórios e nos números "de hoje". */
+  async timezone(tenantId: string) {
+    const t = await this.tenants.findOneBy({ id: tenantId });
+    return t?.settings?.businessHours?.timezone || 'America/Sao_Paulo';
+  }
+
   async slaSeconds(tenantId: string) {
     const ch = await this.channels.findOne({ where: { tenantId, type: 'voice' }, order: { createdAt: 'ASC' } });
     return ch?.settings?.voice?.slaSeconds ?? 20;
@@ -35,8 +41,7 @@ export class VoiceReportsService {
     const span = (Date.parse(toDay) - Date.parse(fromDay)) / 86_400_000;
     if (!(span >= 0) || span > 366) throw new BadRequestException('Período inválido (máximo de 1 ano)');
     const tenantId = user.tenantId;
-    const tenant = await this.tenants.findOneBy({ id: tenantId });
-    const tz = tenant?.settings?.businessHours?.timezone || 'America/Sao_Paulo';
+    const tz = await this.timezone(tenantId);
     const sla = await this.slaSeconds(tenantId);
     // Agregado no banco: um relatório de um ano de call center não cabe na memória linha a linha.
     const metrics = `

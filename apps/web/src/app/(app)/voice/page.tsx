@@ -79,7 +79,12 @@ export default function VoicePage() {
   return (
     <div className="max-w-6xl space-y-6">
       <PageHeader title="Telefone" description={sup ? 'Filas, atendentes e chamadas em tempo real.' : 'Suas chamadas recentes. Entre no telefone pela barra lateral.'}
-        actions={sup ? <Link href="/voice/reports"><Button variant="secondary">Relatórios</Button></Link> : undefined} />
+        actions={sup ? (
+          <div className="flex gap-2">
+            <Link href="/voice/wallboard"><Button>Painel ao vivo</Button></Link>
+            <Link href="/voice/reports"><Button variant="secondary">Relatórios</Button></Link>
+          </div>
+        ) : user?.permissions?.includes('voice.monitor') ? <Link href="/voice/wallboard"><Button>Painel ao vivo</Button></Link> : undefined} />
       <ErrorText>{error}</ErrorText>
 
       {sup && board && (

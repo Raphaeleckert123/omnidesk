@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { ForbiddenException, BadRequestException, Body, Controller, Delete, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -8,8 +8,8 @@ import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsS
 import { readFile } from 'node:fs/promises';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
-import { ClientIp, CurrentUser, Public, Roles } from '../common/decorators.js';
-import type { AuthUser } from '../common/types.js';
+import { Can, ClientIp, CurrentUser, Public, Roles } from '../common/decorators.js';
+import { isSupervisor, type AuthUser } from '../common/types.js';
 import { config } from '../config.js';
 import { Channel, DepartmentMember } from '../entities/index.js';
 import { isPromptName, isQueuePromptName, promptPath, PROMPTS, QUEUE_PROMPTS, queueSounds, removePrompt, savePrompt } from './prompts.js';
@@ -17,6 +17,7 @@ import { MAX_PROMPT_BYTES } from './wav.js';
 import { VoiceQueuesService } from './queues.service.js';
 import { InternalCallsService } from './internal-calls.service.js';
 import { VoiceService } from './voice.service.js';
+import { MONITOR_MODES, type MonitorMode } from './monitor.service.js';
 import { VoiceReportsService } from './voice-reports.service.js';
 import { VoiceReportScheduleService } from './report-schedule.service.js';
 
@@ -35,7 +36,15 @@ class StateDto {
 }
 
 class SupervisorStateDto {
-  @IsIn(['paused', 'offline']) status: 'paused' | 'offline';
+  @IsIn(['available', 'paused', 'offline']) status: 'available' | 'paused' | 'offline';
+}
+
+class MonitorDto {
+  @IsIn(MONITOR_MODES) mode: MonitorMode;
+}
+
+class MoveDto {
+  @IsUUID() queueId: string;
 }
 
 class TransferDto {
@@ -59,8 +68,6 @@ class SkillDto {
   @IsInt() @Min(1) @Max(10) skill: number;
 }
 
-/** Interfone no navegador (página /interfone/CHAVE do painel): quem toca não tem login, como no webchat. */
-@Public()
 class ReportScheduleDto {
   @IsBoolean() enabled: boolean;
   @IsIn(['daily', 'weekly', 'monthly']) frequency: 'daily' | 'weekly' | 'monthly';
@@ -69,6 +76,8 @@ class ReportScheduleDto {
   @ValidateIf((o: ReportScheduleDto) => o.channelId !== '') @IsUUID() channelId: string;
 }
 
+/** Interfone no navegador (página /interfone/CHAVE do painel): quem toca não tem login, como no webchat. */
+@Public()
 @Controller('public/interfone')
 export class IntercomController {
   constructor(private readonly voice: VoiceService) {}
@@ -139,6 +148,25 @@ export class VoiceController {
     return this.voice.dial(user, dto);
   }
 
+  /** Monitoria: ouvir, sussurrar ao atendente ou entrar na ligação (o telefone do supervisor toca e atende). */
+  @Can('voice.monitor')
+  @Post('calls/:id/monitor')
+  monitor(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MonitorDto, @ClientIp() ip: string) {
+    return this.voice.monitor(user, id, dto.mode, ip);
+  }
+
+  @Can('voice.monitor')
+  @Delete('monitor')
+  stopMonitor(@CurrentUser() user: AuthUser) {
+    return this.voice.stopMonitor(user);
+  }
+
+  @Can('voice.monitor')
+  @Post('calls/:id/move')
+  move(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MoveDto, @ClientIp() ip: string) {
+    return this.voice.moveQueued(user, id, dto.queueId, ip);
+  }
+
   /** Relatório de telefonia do período (datas AAAA-MM-DD no fuso da empresa). */
   @Roles('admin', 'supervisor')
   @Get('reports')
@@ -187,9 +215,9 @@ export class VoiceController {
   }
 
   /** Painel ao vivo: atendentes, filas, chamadas em curso e indicadores do dia. */
-  @Roles('admin', 'supervisor')
   @Get('board')
   board(@CurrentUser() user: AuthUser) {
+    if (!isSupervisor(user) && !user.permissions?.includes('voice.monitor')) throw new ForbiddenException('Sem permissão para esta ação');
     return this.voice.board(user.tenantId, true);
   }
 

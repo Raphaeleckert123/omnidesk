@@ -26,7 +26,7 @@ interface Form {
   id?: string; main: boolean; name: string; departmentId: string; strategy: VoiceQueueRow['strategy']; membership: 'department' | 'custom'; members: Member[];
   ringSeconds: string; wrapUpSeconds: string; maxWaitSeconds: string; maxWaiting: string;
   tierDelaySeconds: string; agingSeconds: string; stickySeconds: string; announceSeconds: string; callback: boolean;
-  survey: boolean; slaSeconds: string; slaTarget: string;
+  survey: boolean; slaSeconds: string; slaTarget: string; alertWaitSeconds: string;
   hours: Hours | null; overflow: Record<Reason, string>; prompts: Record<string, string>;
 }
 
@@ -45,7 +45,7 @@ function toForm(departments: Department[], q?: VoiceQueueRow): Form {
     membership: q?.membership ?? 'department', members: q?.members.map((m) => ({ ...m })) ?? [],
     ringSeconds: text(q?.ringSeconds), wrapUpSeconds: q?.wrapUpSeconds == null ? '' : String(q.wrapUpSeconds), maxWaitSeconds: text(q?.maxWaitSeconds), maxWaiting: text(q?.maxWaiting),
     tierDelaySeconds: text(q?.tierDelaySeconds), agingSeconds: text(q?.agingSeconds), stickySeconds: text(q?.stickySeconds), announceSeconds: text(q?.announceSeconds),
-    survey: !!q?.survey, slaSeconds: text(q?.slaSeconds), slaTarget: String(q?.slaTarget ?? 80),
+    survey: !!q?.survey, slaSeconds: text(q?.slaSeconds), slaTarget: String(q?.slaTarget ?? 80), alertWaitSeconds: text(q?.alertWaitSeconds),
     callback: !!q?.callback, hours: q?.hours ?? null, overflow: { timeout: action('timeout'), full: action('full'), empty: action('empty'), closed: action('closed') },
     prompts: q?.prompts ?? {},
   };
@@ -103,7 +103,7 @@ export function Queues({ departments, users, onChange }: { departments: Departme
       strategy: form.strategy, membership: form.membership, ringSeconds: optional(form.ringSeconds), wrapUpSeconds: optional(form.wrapUpSeconds),
       maxWaitSeconds: optional(form.maxWaitSeconds), maxWaiting: optional(form.maxWaiting), tierDelaySeconds: zero(form.tierDelaySeconds),
       agingSeconds: zero(form.agingSeconds), stickySeconds: zero(form.stickySeconds), announceSeconds: zero(form.announceSeconds), callback: form.callback,
-      survey: form.survey, slaSeconds: optional(form.slaSeconds), slaTarget: optional(form.slaTarget) ?? 80,
+      survey: form.survey, slaSeconds: optional(form.slaSeconds), slaTarget: optional(form.slaTarget) ?? 80, alertWaitSeconds: optional(form.alertWaitSeconds),
       hours: form.hours, overflow, ...(form.main ? {} : { name: form.name.trim(), departmentId: form.departmentId }),
     };
     try {
@@ -259,9 +259,10 @@ export function Queues({ departments, users, onChange }: { departments: Departme
             </label>
 
             <div className="text-sm font-semibold text-slate-700">Meta e satisfação</div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
               {numberField('Atender em até (s)', 'slaSeconds', 'Vazio = meta da linha', '20')}
               {numberField('Meta de nível de serviço (%)', 'slaTarget', 'Ex.: 80', '80')}
+              {numberField('Alertar no painel com espera de (s)', 'alertWaitSeconds', 'Vazio = sem alerta', '60')}
             </div>
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-0.5" checked={form.survey} onChange={(e) => set({ survey: e.target.checked })} />

@@ -69,6 +69,25 @@ export class VoiceMetricsService implements OnModuleInit {
     );
   }
 
+  /** Atendidas, abandonadas e dentro da meta de cada fila desde a meia-noite (no fuso da empresa). */
+  async todayByQueue(tenantId: string, tz: string, defaultSla: number) {
+    const rows: { queueId: string; answered: number; abandoned: number; inSla: number; late: number }[] = await this.entries.query(
+      `SELECT e."queueId" AS "queueId",
+         count(*) FILTER (WHERE e.outcome = 'answered')::int AS answered,
+         count(*) FILTER (WHERE e.outcome = 'abandoned')::int AS abandoned,
+         count(*) FILTER (WHERE e.outcome = 'answered' AND e."waitSeconds" <= coalesce(q."slaSeconds", $2::int))::int AS "inSla",
+         count(*) FILTER (WHERE e.outcome = 'abandoned' AND e."waitSeconds" > 5)::int AS late
+       FROM voice_queue_entries e LEFT JOIN voice_queues q ON q.id = e."queueId"
+       WHERE e."tenantId" = $1 AND e."enteredAt" >= (date_trunc('day', now() AT TIME ZONE $3) AT TIME ZONE $3)
+       GROUP BY 1`,
+      [tenantId, defaultSla, tz],
+    );
+    return new Map(rows.map((r) => {
+      const base = r.answered + r.late;
+      return [r.queueId, { answered: r.answered, abandoned: r.abandoned, serviceLevel: base ? Math.round((r.inSla / base) * 100) : null }];
+    }));
+  }
+
   /** Amostra da qualidade no trecho com a operadora; null se o Asterisk não tiver dados. */
   async sample(node: number, channel: string): Promise<Quality | null> {
     try {
