@@ -114,6 +114,8 @@ export interface IvrOption {
   /** Tecla (0-9). */
   digit: string;
   departmentId: string;
+  /** Fila extra do setor (sem isto, a fila principal). */
+  queueId?: string | null;
   /** Prioridade na fila (0 a 9; maior passa na frente). */
   priority?: number;
 }
@@ -148,7 +150,20 @@ export interface OutboundSettings {
   onlyBusinessHours?: boolean;
 }
 
+/** Quem passa na frente na fila do telefone. */
+export interface VoicePriorityRules {
+  /** Clientes com estas etiquetas entram com pelo menos esta prioridade. */
+  tags?: { tagId: string; priority: number }[];
+  /** +1 para quem desistiu de esperar nos últimos N minutos (0 = desligado). */
+  repeatMinutes?: number;
+  /** +1 para quem já tem um atendimento em andamento por qualquer canal. */
+  openConversation?: boolean;
+}
+
 export interface VoiceSettings {
+  /** Fila padrão quando não há URA ou nenhuma tecla (sem isto, o setor padrão do canal). */
+  defaultQueueId?: string | null;
+  priority?: VoicePriorityRules;
   /** Opções da URA. Sem opções (ou sem o áudio "menu"), a chamada vai direto para o setor padrão. */
   ivr?: IvrOption[];
   /** Segundos esperando a tecla da URA antes de seguir para o setor padrão. */

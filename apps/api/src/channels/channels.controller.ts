@@ -9,7 +9,7 @@ import { decrypt, encrypt, randomToken } from '../common/crypto.js';
 import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
-import { Channel, Department, Flow } from '../entities/index.js';
+import { Channel, Department, Flow, Tag, VoiceQueue } from '../entities/index.js';
 import type { ChannelSettings, ChannelType } from '../entities/channel.entity.js';
 import { WhatsAppClient, type WhatsAppSecrets } from '../whatsapp/whatsapp.client.js';
 import { TelegramClient, type TelegramSecrets } from './telegram.client.js';
@@ -44,7 +44,19 @@ class TrunkDto {
 class IvrOptionDto {
   @Matches(/^[0-9]$/, { message: 'Tecla da URA: um dígito de 0 a 9' }) digit: string;
   @IsUUID() departmentId: string;
+  @IsOptional() @IsUUID() queueId?: string | null;
   @IsOptional() @IsInt() @Min(0) @Max(9) priority?: number;
+}
+
+class PriorityTagDto {
+  @IsUUID() tagId: string;
+  @IsInt() @Min(1) @Max(9) priority: number;
+}
+
+class PriorityDto {
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => PriorityTagDto) tags?: PriorityTagDto[];
+  @IsOptional() @IsInt() @Min(0) @Max(10080) repeatMinutes?: number;
+  @IsOptional() @IsBoolean() openConversation?: boolean;
 }
 
 class OutboundDto {
@@ -65,6 +77,8 @@ class OutboundDto {
 }
 
 class VoiceDto {
+  @IsOptional() @IsUUID() defaultQueueId?: string | null;
+  @IsOptional() @ValidateNested() @Type(() => PriorityDto) priority?: PriorityDto;
   @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => IvrOptionDto) ivr?: IvrOptionDto[];
   @IsOptional() @IsInt() @Min(2) @Max(30) ivrTimeoutSeconds?: number;
   @IsOptional() @IsBoolean() identifyDocument?: boolean;
@@ -154,6 +168,8 @@ export class ChannelsController {
     @InjectRepository(Channel) private readonly repo: Repository<Channel>,
     @InjectRepository(Department) private readonly departments: Repository<Department>,
     @InjectRepository(Flow) private readonly flows: Repository<Flow>,
+    @InjectRepository(VoiceQueue) private readonly queues: Repository<VoiceQueue>,
+    @InjectRepository(Tag) private readonly tags: Repository<Tag>,
     private readonly whatsapp: WhatsAppClient,
     private readonly asterisk: AsteriskConfigService,
     private readonly telegram: TelegramClient,
@@ -363,6 +379,13 @@ export class ChannelsController {
     if ((s?.trunk || s?.voice || s?.intercom) && type !== 'voice') throw new BadRequestException('Tronco e URA só existem no canal de voz');
     for (const id of [...(s?.voice?.ivr ?? []).map((o) => o.departmentId), s?.voice?.overflowDepartmentId]) {
       if (id && !(await this.departments.existsBy({ id, tenantId }))) throw new BadRequestException('Setor da URA/transbordo inválido');
+    }
+    // Fila: a principal tem o id do setor (pode ainda não ter sido criada); as extras precisam existir.
+    for (const id of [...(s?.voice?.ivr ?? []).map((o) => o.queueId), s?.voice?.defaultQueueId]) {
+      if (id && !(await this.queues.existsBy({ id, tenantId })) && !(await this.departments.existsBy({ id, tenantId }))) throw new BadRequestException('Fila inválida');
+    }
+    for (const t of s?.voice?.priority?.tags ?? []) {
+      if (!(await this.tags.existsBy({ id: t.tagId, tenantId, scope: 'customer' }))) throw new BadRequestException('Etiqueta de prioridade inválida (use etiquetas de cliente)');
     }
     if (s?.trunk?.srtp && s.trunk.transport !== 'tls') throw new BadRequestException('Áudio cifrado (SRTP) exige o transporte TLS');
     if (s?.trunk?.allowedIps?.some((ip) => !isIpOrCidr(ip))) throw new BadRequestException('IPs da operadora: informe IPs ou faixas válidas (ex.: 200.0.0.10 ou 200.0.0.0/24)');

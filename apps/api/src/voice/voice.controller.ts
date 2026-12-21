@@ -1,24 +1,32 @@
-import { BadRequestException, Body, Controller, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Header, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
 import { ClientIp, CurrentUser, Public, Roles } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
 import { Channel, DepartmentMember } from '../entities/index.js';
-import { assertTelephonyWav, isPromptName, MAX_PROMPT_BYTES, PROMPTS } from './prompts.js';
+import { isPromptName, isQueuePromptName, promptPath, PROMPTS, QUEUE_PROMPTS, queueSounds, removePrompt, savePrompt } from './prompts.js';
+import { MAX_PROMPT_BYTES } from './wav.js';
+import { VoiceQueuesService } from './queues.service.js';
 import { InternalCallsService } from './internal-calls.service.js';
 import { VoiceService } from './voice.service.js';
 import { VoiceReportsService } from './voice-reports.service.js';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+
+async function wavFile(path: string) {
+  const audio = await readFile(path).catch(() => {
+    throw new NotFoundException('Áudio não enviado');
+  });
+  return new StreamableFile(audio, { type: 'audio/wav', disposition: 'inline', length: audio.length });
+}
 
 class StateDto {
   @IsIn(['available', 'paused', 'offline']) status: 'available' | 'paused' | 'offline';
@@ -31,6 +39,7 @@ class SupervisorStateDto {
 
 class TransferDto {
   @IsOptional() @IsUUID() departmentId?: string;
+  @IsOptional() @IsUUID() queueId?: string;
   @IsOptional() @IsUUID() userId?: string;
 }
 
@@ -68,6 +77,7 @@ export class IntercomController {
 export class VoiceController {
   constructor(
     private readonly voice: VoiceService,
+    private readonly queues: VoiceQueuesService,
     private readonly reportsService: VoiceReportsService,
     private readonly internal: InternalCallsService,
     private readonly audit: AuditService,
@@ -154,6 +164,19 @@ export class VoiceController {
     return this.voice.board(user.tenantId, true);
   }
 
+  /** Retornos pedidos pelos clientes (pendentes e os últimos concluídos). */
+  @Roles('admin', 'supervisor')
+  @Get('callbacks')
+  callbacks(@CurrentUser() user: AuthUser) {
+    return this.voice.listCallbacks(user.tenantId);
+  }
+
+  @Roles('admin', 'supervisor')
+  @Post('callbacks/:id/cancel')
+  cancelCallback(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.voice.cancelCallback(user, id);
+  }
+
   @Roles('admin', 'supervisor')
   @Put('agents/:userId/state')
   agentState(@CurrentUser() user: AuthUser, @Param('userId', ParseUUIDPipe) userId: string, @Body() dto: SupervisorStateDto) {
@@ -177,27 +200,86 @@ export class VoiceController {
     return PROMPTS;
   }
 
-  /** Envia um áudio da URA (WAV 8 kHz mono 16 bits). */
+  @Roles('admin')
+  @Get('queue-prompts')
+  queuePrompts() {
+    return QUEUE_PROMPTS;
+  }
+
+  /** Envia um áudio da URA: qualquer WAV (locutor, dublagem, aviso gravado pela equipe), convertido aqui. */
   @Roles('admin')
   @Post('channels/:id/prompts/:name')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_PROMPT_BYTES } }))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_PROMPT_BYTES, files: 1, fields: 2 } }))
   async uploadPrompt(
     @CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('name') name: string,
     @UploadedFile() file: { buffer: Buffer } | undefined, @ClientIp() ip: string,
   ) {
+    const ch = await this.promptChannel(user, id, name);
+    if (!file?.buffer) throw new BadRequestException('Envie o arquivo no campo "file"');
+    const audio = await savePrompt(ch.id, name, file.buffer);
+    const prompts = await this.markPrompt(ch, name, true);
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'voice.prompt', entity: 'channel', entityId: id, meta: { name, seconds: audio.seconds, source: audio.source }, ip });
+    return { ok: true, prompts, seconds: audio.seconds };
+  }
+
+  @Roles('admin')
+  @Delete('channels/:id/prompts/:name')
+  async deletePrompt(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('name') name: string, @ClientIp() ip: string) {
+    const ch = await this.promptChannel(user, id, name);
+    await removePrompt(ch.id, name);
+    const prompts = await this.markPrompt(ch, name, false);
+    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'voice.prompt_delete', entity: 'channel', entityId: id, meta: { name }, ip });
+    return { ok: true, prompts };
+  }
+
+  /** Ouvir o áudio como ficou depois de convertido (é o que o cliente escuta). */
+  @Roles('admin')
+  @Get('channels/:id/prompts/:name')
+  async listenPrompt(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('name') name: string) {
+    const ch = await this.promptChannel(user, id, name);
+    return wavFile(promptPath(ch.id, name));
+  }
+
+  @Roles('admin')
+  @Post('queues/:id/prompts/:name')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_PROMPT_BYTES, files: 1, fields: 2 } }))
+  uploadQueuePrompt(
+    @CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('name') name: string,
+    @UploadedFile() file: { buffer: Buffer } | undefined, @ClientIp() ip: string,
+  ) {
+    if (!isQueuePromptName(name)) throw new BadRequestException('Áudio desconhecido');
+    if (!file?.buffer) throw new BadRequestException('Envie o arquivo no campo "file"');
+    return this.queues.setPrompt(user, id, name, file.buffer, ip);
+  }
+
+  @Roles('admin')
+  @Delete('queues/:id/prompts/:name')
+  deleteQueuePrompt(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('name') name: string, @ClientIp() ip: string) {
+    if (!isQueuePromptName(name)) throw new BadRequestException('Áudio desconhecido');
+    return this.queues.setPrompt(user, id, name, null, ip);
+  }
+
+  @Roles('admin')
+  @Get('queues/:id/prompts/:name')
+  async listenQueuePrompt(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('name') name: string) {
+    if (!isQueuePromptName(name)) throw new BadRequestException('Áudio desconhecido');
+    const q = await this.queues.owned(user.tenantId, id);
+    return wavFile(promptPath(queueSounds(q.id), name));
+  }
+
+  private async promptChannel(user: AuthUser, id: string, name: string) {
     if (!isPromptName(name)) throw new BadRequestException('Áudio desconhecido');
     const ch = await this.channels.findOneBy({ id, tenantId: user.tenantId, type: 'voice' });
     if (!ch) throw new NotFoundException('Canal de voz não encontrado');
-    if (!file?.buffer) throw new BadRequestException('Envie o arquivo no campo "file"');
-    assertTelephonyWav(file.buffer);
-    const dir = join(config.voice.soundsDir, ch.id);
-    await mkdir(dir, { recursive: true });
-    const tmp = join(dir, `.${name}.${process.pid}.tmp`);
-    await writeFile(tmp, file.buffer, { mode: 0o640 });
-    await rename(tmp, join(dir, `${name}.wav`));
-    ch.settings = { ...ch.settings, voice: { ...ch.settings.voice, prompts: { ...ch.settings.voice?.prompts, [name]: new Date().toISOString() } } };
+    return ch;
+  }
+
+  private async markPrompt(ch: Channel, name: string, present: boolean) {
+    const prompts = { ...ch.settings.voice?.prompts };
+    if (present) prompts[name] = new Date().toISOString();
+    else delete prompts[name];
+    ch.settings = { ...ch.settings, voice: { ...ch.settings.voice, prompts } };
     await this.channels.save(ch);
-    await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'voice.prompt', entity: 'channel', entityId: id, meta: { name, size: file.buffer.length }, ip });
-    return { ok: true, prompts: ch.settings.voice?.prompts };
+    return prompts;
   }
 }

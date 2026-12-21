@@ -1,44 +1,57 @@
-import { BadRequestException } from '@nestjs/common';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { config } from '../config.js';
+import { toTelephonyWav } from './wav.js';
 
 /** Áudios que o administrador pode enviar para cada canal de voz. */
 export const PROMPTS = {
   saudacao: 'Saudação (toca ao atender; avise aqui se a chamada é gravada)',
+  aviso: 'Aviso temporário, logo após a saudação (ex.: instabilidade na região). Remova para desligar',
   documento: 'Pedido do documento (ex.: "Digite seu CPF ou CNPJ e tecle jogo da velha")',
   menu: 'Menu da URA (ex.: "Para financeiro, tecle 1...")',
   espera: 'Espera na fila (toca em repetição enquanto o cliente aguarda)',
   fora_horario: 'Fora do horário de atendimento',
   sem_atendimento: 'Tempo de espera esgotado / ninguém disponível',
+  // Posição na fila: frases completas, na mesma voz da URA (o Asterisk não traz números em português).
+  posicao_1: 'Posição 1 (ex.: "Você é o próximo a ser atendido")',
+  posicao_2: 'Posição 2 (ex.: "Você é o segundo da fila")',
+  posicao_3: 'Posição 3',
+  posicao_4: 'Posição 4',
+  posicao_5: 'Posição 5',
+  posicao_6: 'Posição 6',
+  posicao_7: 'Posição 7',
+  posicao_8: 'Posição 8',
+  posicao_9: 'Posição 9',
+  posicao_10: 'Posição 10',
+  posicao_mais: 'Depois da 10ª (ex.: "Há mais de dez pessoas na sua frente")',
+  oferta_retorno: 'Oferta de retorno (ex.: "Para receber nossa ligação sem perder o lugar, tecle 1")',
+  retorno_ok: 'Confirmação do retorno (ex.: "Pronto, vamos ligar para você. Obrigado!")',
 } as const;
 export type PromptName = keyof typeof PROMPTS;
 export const isPromptName = (n: string): n is PromptName => Object.hasOwn(PROMPTS, n);
 
-export const MAX_PROMPT_BYTES = 5 * 1024 * 1024;
+/** Áudios próprios de uma fila (valem no lugar dos do canal). */
+export const QUEUE_PROMPTS = {
+  aviso: 'Aviso ao entrar nesta fila (toca uma vez)',
+  espera: 'Espera desta fila (em repetição). Sem ele, vale o áudio de espera do canal',
+} as const;
+export type QueuePromptName = keyof typeof QUEUE_PROMPTS;
+export const isQueuePromptName = (n: string): n is QueuePromptName => Object.hasOwn(QUEUE_PROMPTS, n);
 
-/**
- * Aceita só WAV PCM 16 bits, mono, 8 kHz: é o formato que o Asterisk toca sem converter (mais leve, escala
- * melhor). Para converter: ffmpeg -i entrada.mp3 -ar 8000 -ac 1 -acodec pcm_s16le saida.wav
- */
-export function assertTelephonyWav(buf: Buffer) {
-  const hint = 'Envie WAV mono, 8000 Hz, 16 bits. Para converter: ffmpeg -i audio.mp3 -ar 8000 -ac 1 -acodec pcm_s16le audio.wav';
-  if (buf.length < 44 || buf.length > MAX_PROMPT_BYTES) throw new BadRequestException(`Áudio vazio ou maior que 5 MB. ${hint}`);
-  if (buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WAVE') throw new BadRequestException(`O arquivo não é WAV. ${hint}`);
-  // Procura o bloco "fmt " (pode haver outros blocos antes).
-  let off = 12;
-  while (off + 8 <= buf.length) {
-    const id = buf.toString('latin1', off, off + 4);
-    const size = buf.readUInt32LE(off + 4);
-    if (id === 'fmt ') {
-      if (off + 24 > buf.length) break;
-      const format = buf.readUInt16LE(off + 8);
-      const channels = buf.readUInt16LE(off + 10);
-      const rate = buf.readUInt32LE(off + 12);
-      const bits = buf.readUInt16LE(off + 22);
-      if (format !== 1 || channels !== 1 || rate !== 8000 || bits !== 16) {
-        throw new BadRequestException(`Formato do WAV: ${channels} canal(is), ${rate} Hz, ${bits} bits. ${hint}`);
-      }
-      return;
-    }
-    off += 8 + size + (size % 2);
-  }
-  throw new BadRequestException(`WAV sem cabeçalho de formato. ${hint}`);
+/** Pasta dos áudios de um canal (id) ou de uma fila (q_id), dentro do volume que o Asterisk lê. */
+export const queueSounds = (queueId: string) => `q_${queueId}`;
+export const promptPath = (folder: string, name: string) => join(config.voice.soundsDir, folder, `${name}.wav`);
+
+/** Converte para o formato de telefone e grava (troca o arquivo de uma vez, sem deixar pela metade). */
+export async function savePrompt(folder: string, name: string, upload: Buffer) {
+  const audio = await toTelephonyWav(upload);
+  const dir = join(config.voice.soundsDir, folder);
+  await mkdir(dir, { recursive: true });
+  const tmp = join(dir, `.${name}.${process.pid}.${Date.now()}.tmp`);
+  await writeFile(tmp, audio.wav, { mode: 0o640 });
+  await rename(tmp, promptPath(folder, name));
+  return audio;
 }
+
+export const removePrompt = (folder: string, name: string) => rm(promptPath(folder, name), { force: true });
+export const removeSounds = (folder: string) => rm(join(config.voice.soundsDir, folder), { recursive: true, force: true });

@@ -409,9 +409,8 @@ nada. Gravações antigas continuam no disco e funcionam normalmente. Faça back
 ### No painel
 
 1. **Configurações → Telefonia (PABX)** → *+ Linha de telefone*: servidor, usuário e senha da operadora, menu da URA
-   (tecla → setor, com prioridade), setor padrão, tempos e gravação.
-2. Envie os áudios (saudação, menu, espera, fora do horário, sem atendimento) em **WAV mono 8000 Hz 16 bits**:
-   `ffmpeg -i audio.mp3 -ar 8000 -ac 1 -acodec pcm_s16le audio.wav`. A música/mensagem de espera toca em repetição.
+   (tecla → fila, com prioridade), fila padrão, quem passa na frente, tempos e gravação.
+2. Envie os áudios (saudação, aviso, menu, espera, fora do horário, sem atendimento): ver *Áudios gravados* abaixo.
 3. Em *Habilidade por setor*, dê notas de 1 a 10: com várias pessoas livres, a chamada vai para a de maior nota.
 4. Cada atendente clica em **Entrar no telefone** na barra lateral (o navegador pede o microfone). Use fone com
    microfone. Pausas têm motivo; quem não atende ou recusa uma chamada é pausado sozinho e a chamada vai para o próximo.
@@ -426,6 +425,31 @@ anexos (seção 6), saem do Asterisk assim que são copiadas e só aparecem para
 **Atendentes fora da empresa:** o telefone do painel segue a mesma regra do painel (rede da empresa ou VPN). Pela
 VPN funciona sem nada a mais. Se o áudio não passar (atendente atrás de NAT restrito), configure um servidor TURN em
 `VOIP_ICE_SERVERS`, ex.: `[{"urls":"turn:turn.suaempresa.com.br:3478","username":"u","credential":"s"}]`.
+
+### Áudios gravados (URA dublada e avisos)
+
+Envie o **.wav como saiu da gravação** (locutor, estúdio ou celular; mono ou estéreo; qualquer taxa; até 30 MB e
+10 minutos). A central converte para o formato de telefone (8 kHz mono 16 bits) e você pode ouvir o resultado na
+própria tela. MP3 precisa ser salvo como WAV antes.
+
+- **Aviso**: toca logo depois da saudação (ex.: "Estamos com instabilidade em tal bairro"). Envie para ligar,
+  remova para desligar; não precisa reiniciar nada.
+- **Por fila**: cada fila pode ter o seu aviso de entrada e a sua espera (no lugar da espera da linha).
+- **Posição na fila**: grave frases completas ("Você é o segundo da fila"), de 1 a 10 e uma para "mais de dez". Sem
+  a frase daquela posição, nada é anunciado (o Asterisk não traz números em português).
+- **Retorno**: *oferta de retorno* ("tecle 1...") e *confirmação*.
+
+### Filas, transbordo e retorno
+
+Todo setor tem a sua fila principal; em *Filas* crie outras (VIP, plantão, retenção) e aponte as teclas da URA para
+elas. Cada fila tem a sua forma de distribuir (habilidade, livre há mais tempo, rodízio, menos chamadas, toca em
+todos), membros próprios com **titular e reserva** e escala por dia/horário, tempos e limite de espera, horário
+próprio e regras de **transbordo** (tempo esgotado, fila cheia, ninguém no telefone, fora do horário). Uma chamada
+nunca volta para uma fila por onde já passou.
+
+Com *Oferecer retorno*, quem está esperando tecla 1, desliga e a central liga de volta quando houver atendente
+(até 3 tentativas, a cada 10 min; `VOIP_CALLBACK_RETRY_MS` muda o intervalo). Exige **ligações de saída** ligadas na
+linha e respeita os mesmos limites e bloqueios. Os pedidos aparecem em *Telefone*, onde o supervisor pode cancelar.
 
 ### Capacidade e crescimento
 

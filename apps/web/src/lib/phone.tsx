@@ -68,7 +68,7 @@ interface PhoneCtx {
   reject(): void;
   hangup(): Promise<void>;
   hold(on: boolean): Promise<void>;
-  transfer(dest: { departmentId?: string; userId?: string }): Promise<void>;
+  transfer(dest: { departmentId?: string; queueId?: string; userId?: string }): Promise<void>;
   /** Liga para o contato de uma conversa ou para um número digitado. Devolve true se a ligação começou. */
   dial(target: { conversationId?: string; number?: string }): Promise<boolean>;
   clearError(): void;

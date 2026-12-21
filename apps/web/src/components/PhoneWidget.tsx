@@ -11,7 +11,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { duration } from '@/lib/format';
 import { micConstraints, requestOpenConversation, usePhone, type CallQuality } from '@/lib/phone';
-import { VOICE_STATUS_LABEL, type Department, type UserRow } from '@/lib/types';
+import { VOICE_STATUS_LABEL, type UserRow, type VoiceQueueRow } from '@/lib/types';
 
 const DOT: Record<string, string> = {
   offline: 'bg-slate-400', available: 'bg-emerald-500', paused: 'bg-amber-500', ringing: 'bg-sky-500 animate-pulse', oncall: 'bg-red-500', wrapup: 'bg-violet-500',
@@ -453,31 +453,31 @@ function AudioSettings() {
 function TransferCall({ onClose }: { onClose(): void }) {
   const phone = usePhone()!;
   const { user } = useAuth();
-  const [departments, setDepartments] = useState<Department[]>([]);
+  const [queues, setQueues] = useState<VoiceQueueRow[]>([]);
   const [users, setUsers] = useState<UserRow[]>([]);
   const [dest, setDest] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api.get<Department[]>('/departments').then(setDepartments).catch(() => {});
+    api.get<VoiceQueueRow[]>('/voice/queues').then(setQueues).catch(() => {});
     api.get<UserRow[]>('/users').then(setUsers).catch(() => {});
   }, []);
 
   async function go() {
     const [kind, id] = dest.split(':');
     if (!id) return setError('Escolha o destino');
-    await phone.transfer(kind === 'd' ? { departmentId: id } : { userId: id });
+    await phone.transfer(kind === 'q' ? { queueId: id } : { userId: id });
     onClose();
   }
 
   return (
     <Modal open title="Transferir chamada" onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button onClick={go}>Transferir</Button></>}>
-      <Field label="Para" hint="O cliente ouve a música de espera até alguém atender. Para setor, vai para a fila dele.">
+      <Field label="Para" hint="O cliente ouve a música de espera até alguém atender.">
         <Select value={dest} onChange={(e) => setDest(e.target.value)}>
           <option value="">Escolha...</option>
-          <optgroup label="Setor (fila)">
-            {departments.map((d) => <option key={d.id} value={`d:${d.id}`}>{d.name}</option>)}
+          <optgroup label="Fila">
+            {queues.map((q) => <option key={q.id} value={`q:${q.id}`}>{q.name}</option>)}
           </optgroup>
           <optgroup label="Atendente">
             {users.filter((u) => u.id !== user?.id && u.active !== false).map((u) => <option key={u.id} value={`u:${u.id}`}>{u.name}</option>)}

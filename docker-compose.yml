@@ -77,6 +77,7 @@ services:
       VOIP_SIP_TRUSTED_NETS: ${VOIP_SIP_TRUSTED_NETS:-}
       # Kamailio na frente dos Asterisk (opcional, ver deploy/kamailio).
       VOIP_SIP_PROXY: ${VOIP_SIP_PROXY:-}
+      VOIP_CALLBACK_RETRY_MS: ${VOIP_CALLBACK_RETRY_MS:-}
       VOIP_KAMAILIO_SECRET: ${VOIP_KAMAILIO_SECRET:-}
       # Gravações (ou todos os anexos) num armazenamento externo compatível com S3. Vazio = disco do servidor.
       MEDIA_S3_ENDPOINT: ${MEDIA_S3_ENDPOINT:-}

@@ -1,13 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select } from '@/components/ui';
 import { api } from '@/lib/api';
 import { ChannelAiFields, cleanChannelAi, DEFAULT_CHANNEL_AI, type ChannelAi } from '@/components/channel-ai';
-import { dateTime } from '@/lib/format';
-import type { Department, UserRow, VoiceMe } from '@/lib/types';
+import { AudioList } from '@/components/voice-audio';
+import { useTags } from '@/components/tags';
+import type { Department, UserRow, VoiceMe, VoiceQueueRow } from '@/lib/types';
+import { Queues } from './queues';
 
-interface IvrOption { digit: string; departmentId: string; priority?: number }
+interface IvrOption { digit: string; departmentId: string; queueId?: string; priority?: number }
+interface Priority { tags?: { tagId: string; priority: number }[]; repeatMinutes?: number; openConversation?: boolean }
 interface VoiceChannel {
   id: string; type: 'voice'; name: string; publicKey: string; active: boolean; hasSipPassword: boolean; prompts: Record<string, string>;
   settings: {
@@ -22,6 +25,7 @@ interface VoiceChannel {
       ivr?: IvrOption[]; ivrTimeoutSeconds?: number; identifyDocument?: boolean; record?: boolean; maxWaitSeconds?: number; overflowDepartmentId?: string | null;
       wrapUpSeconds?: number; ringSeconds?: number; prompts?: Record<string, string>; slaSeconds?: number; recordingRetentionDays?: number;
       outbound?: Outbound;
+      defaultQueueId?: string | null; priority?: Priority;
     };
   };
 }
@@ -41,8 +45,10 @@ interface Form {
   overflowDepartmentId: string; wrapUpSeconds: string; ringSeconds: string; slaSeconds: string; retention: string;
   out: Required<Pick<Outbound, 'enabled' | 'mobile' | 'landline' | 'tollFree' | 'international' | 'manualDial' | 'dialFormat' | 'onlyBusinessHours'>>;
   outCountries: string; outBlocked: string; outHour: string; outConcurrent: string; outDay: string; outCsp: string;
+  defaultQueueId: string; priorityTags: { tagId: string; priority: number }[]; repeatMinutes: string; openConversation: boolean;
 }
 
+const pick = (labels: Record<string, string>, keep: (name: string) => boolean) => Object.fromEntries(Object.entries(labels).filter(([n]) => keep(n)));
 const list = (s: string) => s.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
 
 const num = (s: string, fallback: number) => (s.trim() === '' || Number.isNaN(Number(s)) ? fallback : Math.round(Number(s)));
@@ -52,6 +58,8 @@ export default function VoiceAdminPage() {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [users, setUsers] = useState<UserRow[]>([]);
   const [status, setStatus] = useState<VoiceMe | null>(null);
+  const [queues, setQueues] = useState<VoiceQueueRow[]>([]);
+  const { tags } = useTags('customer');
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
@@ -61,10 +69,17 @@ export default function VoiceAdminPage() {
     api.get<Department[]>('/departments').then(setDepartments).catch(() => {});
     api.get<UserRow[]>('/users').then(setUsers).catch(() => {});
     api.get<VoiceMe>('/voice/me').then(setStatus).catch(() => setStatus(null));
+    api.get<VoiceQueueRow[]>('/voice/queues').then(setQueues).catch(() => {});
   }, []);
   useEffect(load, [load]);
 
   const deptName = (id?: string | null) => departments.find((d) => d.id === id)?.name ?? '—';
+  // A fila principal de um setor tem o mesmo id do setor; as extras têm id próprio.
+  const queueName = (id?: string | null) => queues.find((q) => q.id === id)?.name ?? (id ? deptName(id) : 'primeiro setor da lista');
+  const target = (id: string) => {
+    const q = queues.find((x) => x.id === id);
+    return { departmentId: q?.departmentId ?? id, queueId: q && !q.main ? q.id : undefined };
+  };
 
   function edit(c?: VoiceChannel) {
     setError('');
@@ -87,6 +102,8 @@ export default function VoiceAdminPage() {
       ai: c?.settings.ai ?? DEFAULT_CHANNEL_AI, defaultDepartmentId: c?.settings.defaultDepartmentId ?? '', ivr: v?.ivr ?? [],
       ivrTimeoutSeconds: String(v?.ivrTimeoutSeconds ?? 6), identifyDocument: !!v?.identifyDocument, record: v?.record ?? true, maxWaitSeconds: String(v?.maxWaitSeconds ?? 600),
       overflowDepartmentId: v?.overflowDepartmentId ?? '', wrapUpSeconds: String(v?.wrapUpSeconds ?? 10), ringSeconds: String(v?.ringSeconds ?? 20),
+      defaultQueueId: v?.defaultQueueId ?? '', priorityTags: v?.priority?.tags ?? [], repeatMinutes: v?.priority?.repeatMinutes ? String(v.priority.repeatMinutes) : '',
+      openConversation: !!v?.priority?.openConversation,
     });
   }
 
@@ -104,7 +121,11 @@ export default function VoiceAdminPage() {
         ...(form.maxCalls.trim() ? { maxCalls: num(form.maxCalls, 30) } : {}),
       } }),
       voice: {
-        ivr: form.ivr.filter((o) => o.departmentId).map((o) => ({ digit: o.digit, departmentId: o.departmentId, priority: o.priority ?? 0 })),
+        ivr: form.ivr.filter((o) => o.departmentId).map((o) => ({ digit: o.digit, departmentId: o.departmentId, ...(o.queueId ? { queueId: o.queueId } : {}), priority: o.priority ?? 0 })),
+        defaultQueueId: form.defaultQueueId || null,
+        priority: {
+          tags: form.priorityTags.filter((t) => t.tagId), repeatMinutes: num(form.repeatMinutes, 0), openConversation: form.openConversation,
+        },
         ivrTimeoutSeconds: num(form.ivrTimeoutSeconds, 6), identifyDocument: form.identifyDocument, record: form.record, maxWaitSeconds: num(form.maxWaitSeconds, 600),
         overflowDepartmentId: form.overflowDepartmentId || null, wrapUpSeconds: num(form.wrapUpSeconds, 10), ringSeconds: num(form.ringSeconds, 20),
         slaSeconds: num(form.slaSeconds, 20), recordingRetentionDays: num(form.retention, 0),
@@ -163,16 +184,27 @@ export default function VoiceAdminPage() {
             <div><b>Operadora:</b> {c.settings.trunk?.host ?? <span className="text-red-600">não configurada</span>}{c.settings.trunk?.port ? `:${c.settings.trunk.port}` : ''} ({c.settings.trunk?.transport ?? 'udp'})</div>
             <div><b>Usuário SIP:</b> {c.settings.trunk?.username || '—'} · <b>Senha:</b> {c.hasSipPassword ? 'configurada ✓' : 'não configurada'}</div>
             </>)}
-            <div><b>Setor padrão:</b> {deptName(c.settings.defaultDepartmentId)}</div>
+            <div><b>Fila padrão:</b> {queueName(c.settings.voice?.defaultQueueId || c.settings.defaultDepartmentId)}</div>
             <div><b>Transbordo:</b> {c.settings.voice?.overflowDepartmentId ? `${deptName(c.settings.voice.overflowDepartmentId)} após ${c.settings.voice.maxWaitSeconds ?? 600}s` : `encerra após ${c.settings.voice?.maxWaitSeconds ?? 600}s`}</div>
             <div className="md:col-span-2"><b>URA:</b> {c.settings.voice?.ivr?.length
-              ? c.settings.voice.ivr.map((o) => `${o.digit} → ${deptName(o.departmentId)}${o.priority ? ` (prioridade ${o.priority})` : ''}`).join(' · ')
-              : 'sem menu (vai direto para o setor padrão)'}</div>
+              ? c.settings.voice.ivr.map((o) => `${o.digit} → ${queueName(o.queueId || o.departmentId)}${o.priority ? ` (prioridade ${o.priority})` : ''}`).join(' · ')
+              : 'sem menu (vai direto para a fila padrão)'}</div>
           </div>
-          <Prompts channel={c} onDone={(m) => { setMsg(m); load(); }} />
+          <div className="space-y-2">
+            <div className="text-sm font-semibold text-slate-700">Áudios</div>
+            <AudioList base={`/voice/channels/${c.id}`} labels={pick(c.prompts, (n) => !n.startsWith('posicao_'))} sent={c.settings.voice?.prompts ?? {}} onChange={() => { setMsg(''); load(); }} />
+            <details>
+              <summary className="cursor-pointer text-sm text-slate-600">Posição na fila (opcional): frases gravadas de 1 a 10</summary>
+              <div className="mt-2">
+                <AudioList base={`/voice/channels/${c.id}`} labels={pick(c.prompts, (n) => n.startsWith('posicao_'))} sent={c.settings.voice?.prompts ?? {}} onChange={() => { setMsg(''); load(); }} />
+              </div>
+            </details>
+          </div>
         </Card>
       ))}
       {items.length === 0 && <p className="text-sm text-slate-500">Nenhuma linha de telefone ainda.</p>}
+
+      <Queues departments={departments} users={users} onChange={load} />
 
       <Skills departments={departments} users={users} onSaved={load} />
 
@@ -224,9 +256,9 @@ export default function VoiceAdminPage() {
                 <Select className="w-20" value={o.digit} onChange={(e) => setForm({ ...form, ivr: form.ivr.map((x, j) => (j === i ? { ...x, digit: e.target.value } : x)) })}>
                   {['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((d) => <option key={d} value={d} disabled={d !== o.digit && usedDigits.has(d)}>{d}</option>)}
                 </Select>
-                <Select value={o.departmentId} onChange={(e) => setForm({ ...form, ivr: form.ivr.map((x, j) => (j === i ? { ...x, departmentId: e.target.value } : x)) })}>
-                  <option value="">Setor...</option>
-                  {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                <Select value={o.queueId || o.departmentId} onChange={(e) => setForm({ ...form, ivr: form.ivr.map((x, j) => (j === i ? { ...x, ...target(e.target.value) } : x)) })}>
+                  <option value="">Fila...</option>
+                  {queues.map((q) => <option key={q.id} value={q.id}>{q.name}</option>)}
                 </Select>
                 <Select className="w-36" title="Prioridade na fila" value={String(o.priority ?? 0)}
                   onChange={(e) => setForm({ ...form, ivr: form.ivr.map((x, j) => (j === i ? { ...x, priority: Number(e.target.value) } : x)) })}>
@@ -237,10 +269,11 @@ export default function VoiceAdminPage() {
             ))}
             {nextDigit && <Button variant="secondary" onClick={() => setForm({ ...form, ivr: [...form.ivr, { digit: nextDigit, departmentId: '', priority: 0 }] })}>+ Opção</Button>}
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Setor padrão" hint="Sem tecla ou sem URA">
-                <Select value={form.defaultDepartmentId} onChange={(e) => setForm({ ...form, defaultDepartmentId: e.target.value })}>
+              <Field label="Fila padrão" hint="Sem tecla ou sem URA">
+                <Select value={form.defaultQueueId || form.defaultDepartmentId}
+                  onChange={(e) => { const t = target(e.target.value); setForm({ ...form, defaultDepartmentId: t.departmentId, defaultQueueId: t.queueId ?? '' }); }}>
                   <option value="">Primeiro setor da lista</option>
-                  {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  {queues.map((q) => <option key={q.id} value={q.id}>{q.name}</option>)}
                 </Select>
               </Field>
               <Field label="Espera pela tecla (s)"><Input value={form.ivrTimeoutSeconds} onChange={(e) => setForm({ ...form, ivrTimeoutSeconds: e.target.value })} /></Field>
@@ -253,7 +286,34 @@ export default function VoiceAdminPage() {
 
             <ChannelAiFields voice value={form.ai} onChange={(ai) => setForm({ ...form, ai })} />
 
-            <div className="text-sm font-semibold text-slate-700">Fila</div>
+            <div className="text-sm font-semibold text-slate-700">Quem passa na frente na fila</div>
+            {form.priorityTags.map((t, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <Select value={t.tagId} onChange={(e) => setForm({ ...form, priorityTags: form.priorityTags.map((x, j) => (j === i ? { ...x, tagId: e.target.value } : x)) })}>
+                  <option value="">Etiqueta de cliente...</option>
+                  {tags.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                </Select>
+                <div className="w-40 shrink-0">
+                  <Select aria-label="Prioridade" value={t.priority} onChange={(e) => setForm({ ...form, priorityTags: form.priorityTags.map((x, j) => (j === i ? { ...x, priority: Number(e.target.value) } : x)) })}>
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((p) => <option key={p} value={p}>Prioridade {p}</option>)}
+                  </Select>
+                </div>
+                <button className="text-xl text-slate-400 hover:text-red-600" aria-label="Remover" onClick={() => setForm({ ...form, priorityTags: form.priorityTags.filter((_, j) => j !== i) })}>×</button>
+              </div>
+            ))}
+            <Button variant="secondary" disabled={!tags.length} onClick={() => setForm({ ...form, priorityTags: [...form.priorityTags, { tagId: '', priority: 5 }] })}>
+              {tags.length ? '+ Etiqueta com prioridade' : 'Crie etiquetas de cliente para priorizar'}
+            </Button>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Voltou a ligar em até (min)" hint="Quem desistiu há pouco sobe um nível; 0 = não"><Input value={form.repeatMinutes} onChange={(e) => setForm({ ...form, repeatMinutes: e.target.value })} placeholder="0" /></Field>
+              <label className="flex items-center gap-2 self-end pb-2 text-sm">
+                <input type="checkbox" checked={form.openConversation} onChange={(e) => setForm({ ...form, openConversation: e.target.checked })} />
+                Sobe quem já tem atendimento aberto
+              </label>
+            </div>
+
+            <div className="text-sm font-semibold text-slate-700">Tempos da linha</div>
+            <p className="-mt-3 text-xs text-slate-500">Valem para as filas que não definirem os próprios.</p>
             <div className="grid grid-cols-3 gap-3">
               <Field label="Toque no ramal (s)" hint="Depois passa ao próximo"><Input value={form.ringSeconds} onChange={(e) => setForm({ ...form, ringSeconds: e.target.value })} /></Field>
               <Field label="Pós-atendimento (s)" hint="Antes da próxima"><Input value={form.wrapUpSeconds} onChange={(e) => setForm({ ...form, wrapUpSeconds: e.target.value })} /></Field>
@@ -332,52 +392,6 @@ export default function VoiceAdminPage() {
   );
 }
 
-/** Áudios da URA: WAV mono 8 kHz 16 bits (o formato que o Asterisk toca sem converter). */
-function Prompts({ channel, onDone }: { channel: VoiceChannel; onDone(msg: string): void }) {
-  const [busy, setBusy] = useState('');
-  const [error, setError] = useState('');
-  const input = useRef<HTMLInputElement>(null);
-  const target = useRef('');
-
-  async function send(file: File) {
-    setBusy(target.current);
-    setError('');
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      await api.upload(`/voice/channels/${channel.id}/prompts/${target.current}`, fd);
-      onDone('');
-    } catch (e) { setError((e as Error).message); } finally {
-      setBusy('');
-      if (input.current) input.current.value = '';
-    }
-  }
-
-  return (
-    <div className="space-y-2">
-      <div className="text-sm font-semibold text-slate-700">Áudios</div>
-      <ul className="divide-y divide-slate-100 text-sm">
-        {Object.entries(channel.prompts).map(([name, label]) => {
-          const sent = channel.settings.voice?.prompts?.[name];
-          return (
-            <li key={name} className="flex items-center justify-between gap-3 py-1.5">
-              <div className="min-w-0">
-                <div className="truncate">{label}</div>
-                <div className="text-xs text-slate-500">{sent ? `Enviado em ${dateTime(sent)}` : 'Não enviado (fica em silêncio)'}</div>
-              </div>
-              <Button variant="secondary" className="shrink-0 px-2 py-1 text-xs" disabled={!!busy}
-                onClick={() => { target.current = name; input.current?.click(); }}>{busy === name ? 'Enviando...' : sent ? 'Trocar' : 'Enviar'}</Button>
-            </li>
-          );
-        })}
-      </ul>
-      <input ref={input} type="file" accept=".wav,audio/wav" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void send(f); }} />
-      <p className="text-xs text-slate-500">Formato: WAV mono, 8000 Hz, 16 bits. Para converter: <code>ffmpeg -i audio.mp3 -ar 8000 -ac 1 -acodec pcm_s16le audio.wav</code></p>
-      <ErrorText>{error}</ErrorText>
-    </div>
-  );
-}
-
 /** Habilidade de cada atendente por setor: na fila, quem tem nota maior recebe a chamada primeiro. */
 function Skills({ departments, users, onSaved }: { departments: Department[]; users: UserRow[]; onSaved(): void }) {
   const [error, setError] = useState('');
@@ -392,7 +406,7 @@ function Skills({ departments, users, onSaved }: { departments: Department[]; us
     <Card className="space-y-3 p-5">
       <div>
         <h2 className="font-semibold">Habilidade por setor</h2>
-        <p className="text-xs text-slate-500">De 1 a 10. Com várias pessoas livres, a chamada vai para a de maior habilidade; no empate, para quem está livre há mais tempo. Os membros de cada setor são definidos em Setores.</p>
+        <p className="text-xs text-slate-500">De 1 a 10, usada pelas filas que distribuem por “maior habilidade” e seguem os membros do setor (definidos em Setores).</p>
       </div>
       {departments.map((d) => (
         <div key={d.id}>

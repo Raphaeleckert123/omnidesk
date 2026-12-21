@@ -8,8 +8,9 @@ import type { CallStatus } from '../entities/voice-call.entity.js';
  * Estado ao vivo do PABX no Redis (compartilhado por todas as instâncias da API).
  * - chamada:   v:call:<id>          hash com o estado da chamada
  * - canal:     v:chan:<ariId>       → id da chamada ("c:<id>" cliente, "a:<id>" perna do atendente)
- * - fila:      v:q:<tenant>:<setor> zset de chamadas; menor score = próxima (prioridade, depois ordem de chegada)
- * - setores com fila: v:qd:<tenant>
+ * - fila:      v:q:<tenant>:<fila> zset de chamadas; menor score = próxima (prioridade, depois ordem de chegada)
+ * - filas com chamadas: v:qd:<tenant>
+ * - rodízio:   v:rr:<fila>          último atendente escolhido (estratégia round_robin)
  * - atendente: v:agent:<userId>     hash (status, desde, motivo, chamada, último fim)
  * - livres:    v:avail:<tenant>     zset userId → desde quando está livre (quem espera mais recebe primeiro)
  * - ativos:    v:agents:<tenant>    set de atendentes logados no PABX
@@ -64,6 +65,25 @@ export interface LiveCall {
   /** Saída: estado do atendente antes de ligar (volta para ele se a ligação não completar). */
   prev?: string;
   prevReason?: string;
+  /** Fila em que está (o setor `dept` é o dono da fila). */
+  queue?: string;
+  /** Filas por onde já passou (evita laço de transbordo), separadas por vírgula. */
+  visited?: string;
+  /** Entrada na fila atual (ms): base do tempo máximo e dos níveis de reserva; `enq` mantém a chegada original. */
+  qenq?: number;
+  overflows?: number;
+  /** Prioridade de base (antes do envelhecimento na fila). */
+  bprio?: number;
+  /** Atendente da última ligação do cliente (fila com "atendente preferencial"). */
+  preferred?: string;
+  /** Toque em vários ramais ao mesmo tempo: JSON { canal ARI: atendente }. */
+  ringing?: string;
+  /** Último anúncio de posição (ms). */
+  announcedAt?: number;
+  /** Reprodução do aviso de entrada da fila (o anúncio de posição não a interrompe). */
+  intro?: string;
+  /** Pedido de retorno (a chamada é virtual até o atendente atender). */
+  cb?: string;
 }
 
 export interface AgentState {
@@ -77,7 +97,7 @@ export interface AgentState {
   lastEnd: number;
 }
 
-const NUM = new Set(['node', 'prio', 'enq', 'started', 'answered', 'ivrUntil', 'ringAt', 'held', 'transfers', 'missed']);
+const NUM = new Set(['node', 'prio', 'enq', 'started', 'answered', 'ivrUntil', 'ringAt', 'held', 'transfers', 'missed', 'qenq', 'overflows', 'bprio', 'announcedAt']);
 const DAY = 86_400;
 
 /** Score da fila: prioridade (0-9, maior primeiro) e depois chegada. */
@@ -127,7 +147,7 @@ export class AcdStore {
     await this.r.multi()
       .srem(`v:calls:${c.tenantId}`, c.id)
       .expire(`v:call:${c.id}`, 600)
-      .zrem(`v:q:${c.tenantId}:${c.dept}`, c.id)
+      .zrem(`v:q:${c.tenantId}:${c.queue || c.dept}`, c.id)
       .exec();
   }
 
@@ -156,46 +176,69 @@ export class AcdStore {
 
   // ---------------- Filas ----------------
 
-  async enqueue(c: Pick<LiveCall, 'id' | 'tenantId' | 'dept' | 'prio' | 'enq'>) {
+  async enqueue(c: Pick<LiveCall, 'id' | 'tenantId' | 'prio' | 'enq' | 'queue' | 'dept'>) {
+    const q = c.queue || c.dept;
     await this.r.multi()
-      .zadd(`v:q:${c.tenantId}:${c.dept}`, queueScore(c.prio, c.enq), c.id)
-      .sadd(`v:qd:${c.tenantId}`, c.dept)
+      .zadd(`v:q:${c.tenantId}:${q}`, queueScore(c.prio, c.enq), c.id)
+      .sadd(`v:qd:${c.tenantId}`, q)
       .exec();
   }
 
-  async dequeue(tenantId: string, dept: string, callId: string) {
-    return (await this.r.zrem(`v:q:${tenantId}:${dept}`, callId)) === 1;
+  async dequeue(tenantId: string, queue: string, callId: string) {
+    return (await this.r.zrem(`v:q:${tenantId}:${queue}`, callId)) === 1;
   }
 
-  /** Primeira chamada de cada setor com fila, já em ordem de quem deve ser atendido antes. */
-  async queueHeads(tenantId: string): Promise<{ dept: string; callId: string; score: number }[]> {
-    const depts = await this.r.smembers(`v:qd:${tenantId}`);
-    if (!depts.length) return [];
+  /** As primeiras chamadas de cada fila, juntas, na ordem de quem deve ser atendido antes. */
+  async queued(tenantId: string, perQueue: number): Promise<{ queue: string; callId: string; score: number }[]> {
+    const queues = await this.r.smembers(`v:qd:${tenantId}`);
+    if (!queues.length) return [];
     const p = this.r.pipeline();
-    for (const d of depts) p.zrange(`v:q:${tenantId}:${d}`, 0, 0, 'WITHSCORES');
+    for (const q of queues) p.zrange(`v:q:${tenantId}:${q}`, 0, perQueue - 1, 'WITHSCORES');
     const res = (await p.exec()) ?? [];
-    const heads: { dept: string; callId: string; score: number }[] = [];
+    const out: { queue: string; callId: string; score: number }[] = [];
     const empty: string[] = [];
     res.forEach(([, v], i) => {
       const arr = v as string[];
-      if (arr?.length) heads.push({ dept: depts[i]!, callId: arr[0]!, score: Number(arr[1]) });
-      else empty.push(depts[i]!);
+      if (!arr?.length) empty.push(queues[i]!);
+      for (let j = 0; j < (arr?.length ?? 0); j += 2) out.push({ queue: queues[i]!, callId: arr[j]!, score: Number(arr[j + 1]) });
     });
     if (empty.length) await this.r.srem(`v:qd:${tenantId}`, ...empty);
-    return heads.sort((a, b) => a.score - b.score);
+    return out.sort((a, b) => a.score - b.score);
   }
 
-  async queueSizes(tenantId: string): Promise<Map<string, number>> {
-    const depts = await this.r.smembers(`v:qd:${tenantId}`);
-    const p = this.r.pipeline();
-    for (const d of depts) p.zcard(`v:q:${tenantId}:${d}`);
-    const res = (await p.exec()) ?? [];
-    return new Map(depts.map((d, i) => [d, Number(res[i]?.[1] ?? 0)]));
+  async queueSize(tenantId: string, queue: string) {
+    return this.r.zcard(`v:q:${tenantId}:${queue}`);
   }
 
-  /** Chamadas de uma fila numa ordem (para achar uma que tenha atendente-alvo, por exemplo). */
-  async queueRange(tenantId: string, dept: string, n = 50) {
-    return this.r.zrange(`v:q:${tenantId}:${dept}`, 0, n - 1);
+  /** Muda a ordem de uma chamada que ainda está na fila (não recoloca quem já saiu). */
+  async rescore(tenantId: string, queue: string, callId: string, score: number) {
+    await this.r.zadd(`v:q:${tenantId}:${queue}`, 'XX', score, callId);
+  }
+
+  /** Posição na fila (1 = próxima); null se não está nela. */
+  async position(tenantId: string, queue: string, callId: string): Promise<number | null> {
+    const i = await this.r.zrank(`v:q:${tenantId}:${queue}`, callId);
+    return i === null ? null : i + 1;
+  }
+
+  async lastPicked(queue: string) {
+    return (await this.r.get(`v:rr:${queue}`)) ?? '';
+  }
+
+  async setLastPicked(queue: string, userId: string) {
+    await this.r.set(`v:rr:${queue}`, userId, 'EX', 7 * DAY);
+  }
+
+  /** Chamadas atendidas hoje por atendente (estratégia "menos chamadas"). */
+  async countAnswered(userId: string, day: string) {
+    const key = `v:ans:${day}:${userId}`;
+    await this.r.multi().incr(key).expire(key, 2 * DAY).exec();
+  }
+
+  async answeredToday(userIds: string[], day: string): Promise<Map<string, number>> {
+    if (!userIds.length) return new Map();
+    const vals = await this.r.mget(userIds.map((u) => `v:ans:${day}:${u}`));
+    return new Map(userIds.map((u, i) => [u, Number(vals[i] ?? 0)]));
   }
 
   // ---------------- Atendentes ----------------

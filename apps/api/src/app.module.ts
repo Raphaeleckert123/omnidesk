@@ -70,6 +70,8 @@ import { AsteriskConfigService } from './voice/asterisk-config.service.js';
 import { IntercomController, VoiceController } from './voice/voice.controller.js';
 import { VoiceService } from './voice/voice.service.js';
 import { VoiceReportsService } from './voice/voice-reports.service.js';
+import { VoiceQueuesService } from './voice/queues.service.js';
+import { VoiceQueuesController } from './voice/queues.controller.js';
 import { InternalCallsService } from './voice/internal-calls.service.js';
 import { ConversationCustomerController, CustomersController, TagsController } from './customers/customers.controller.js';
 import { CustomersService } from './customers/customers.service.js';
@@ -95,7 +97,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
   controllers: [
     HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, WhatsAppCallsController, SuppliersController, ReportsController, DashboardController, AuditController, WebchatController, WhatsAppController, TelegramController, MetaMessagingController,
-    FlowsController, SettingsController, MediaController, AiController, UnansweredController, AiBreakerController, IncidentController, AiToolsController, VoiceController, IntercomController, BackupsController,
+    FlowsController, SettingsController, MediaController, AiController, UnansweredController, AiBreakerController, IncidentController, AiToolsController, VoiceController, VoiceQueuesController, IntercomController, BackupsController,
     AutomationController, CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController, PrivacyPageController, IntegrationsController, PublicApiController,
   ],
   providers: [
@@ -105,7 +107,7 @@ import { PrivacyService } from './privacy/privacy.service.js';
     RedisService, AbuseGuardService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, InboundGuardService, FloodGuardService, IncidentService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, UnansweredService, BackupsService, BackupCloudService,
-    AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, InternalCallsService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
+    AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, VoiceQueuesService, InternalCallsService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],
 })
 export class AppModule {}

@@ -21,6 +21,8 @@ import { RefreshToken } from './refresh-token.entity.js';
 import { Tenant } from './tenant.entity.js';
 import { User } from './user.entity.js';
 import { VoiceCall } from './voice-call.entity.js';
+import { VoiceQueue, VoiceQueueMember } from './voice-queue.entity.js';
+import { VoiceCallback } from './voice-callback.entity.js';
 import { InternalCall } from './internal-call.entity.js';
 import { Tag } from './tag.entity.js';
 import { Customer } from './customer.entity.js';
@@ -28,8 +30,8 @@ import { AutomationRule, AutomationRun } from './automation.entity.js';
 import { Campaign, CampaignListRow, CampaignSend } from './campaign.entity.js';
 import { ApiKey, Webhook, WebhookDelivery } from './integration.entity.js';
 
-export { AiUsage, BackupRun, BackupSettings, KnowledgeArticle, UnansweredQuestion, Incident, IncidentSubscriber, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, CustomFieldDef, WhatsAppCall, ApiKey, Webhook, WebhookDelivery };
+export { AiUsage, BackupRun, BackupSettings, KnowledgeArticle, UnansweredQuestion, Incident, IncidentSubscriber, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, CustomFieldDef, WhatsAppCall, ApiKey, Webhook, WebhookDelivery, VoiceQueue, VoiceQueueMember, VoiceCallback };
 
 export const ENTITIES = [
-  AiUsage, BackupRun, BackupSettings, KnowledgeArticle, UnansweredQuestion, Incident, IncidentSubscriber, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, AutomationRule, AutomationRun, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, CustomFieldDef, WhatsAppCall, ApiKey, Webhook, WebhookDelivery,
+  AiUsage, BackupRun, BackupSettings, KnowledgeArticle, UnansweredQuestion, Incident, IncidentSubscriber, Flow, Media, AuditLog, Channel, Contact, Conversation, Department, DepartmentMember, Message, QuickReply, RefreshToken, Tenant, User, VoiceCall, InternalCall, Tag, Customer, AutomationRule, AutomationRun, Campaign, CampaignListRow, CampaignSend, ConversationReview, ConversationEvent, Supplier, CustomFieldDef, WhatsAppCall, ApiKey, Webhook, WebhookDelivery, VoiceQueue, VoiceQueueMember, VoiceCallback,
 ];

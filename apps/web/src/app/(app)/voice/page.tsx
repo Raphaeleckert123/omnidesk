@@ -8,14 +8,17 @@ import { useAuth } from '@/lib/auth';
 import { dateTime, duration } from '@/lib/format';
 import { requestOpenConversation } from '@/lib/phone';
 import { useSocketEvent } from '@/lib/socket';
-import { INTERNAL_CALL_LABEL, isSupervisor, VOICE_STATUS_LABEL, type InternalCallRow, type VoiceBoard, type VoiceCallRow, type VoiceCallView } from '@/lib/types';
+import { INTERNAL_CALL_LABEL, isSupervisor, VOICE_STATUS_LABEL, type InternalCallRow, type VoiceBoard, type VoiceCallbackRow, type VoiceCallRow, type VoiceCallView } from '@/lib/types';
 
 const STATUS_COLOR: Record<string, 'gray' | 'green' | 'yellow' | 'blue' | 'red' | 'purple'> = {
   offline: 'gray', available: 'green', paused: 'yellow', ringing: 'blue', oncall: 'red', wrapup: 'purple',
 };
 const CALL_LABEL: Record<string, string> = {
   ivr: 'Na URA', queued: 'Na fila', ringing: 'Tocando', dialing: 'Chamando', answered: 'Em ligação', completed: 'Atendida',
-  abandoned: 'Abandonada', unanswered: 'Sem atendimento', closed_hours: 'Fora do horário', failed: 'Não completada',
+  abandoned: 'Abandonada', unanswered: 'Sem atendimento', closed_hours: 'Fora do horário', failed: 'Não completada', callback: 'Pediu retorno',
+};
+const CALLBACK_LABEL: Record<VoiceCallbackRow['status'], string> = {
+  pending: 'Aguardando atendente', calling: 'Ligando', done: 'Retornado', failed: 'Não conseguiu', cancelled: 'Cancelado',
 };
 
 function Stat({ label, value, tone }: { label: string; value: string | number; tone?: string }) {
@@ -36,6 +39,7 @@ export default function VoicePage() {
   const [history, setHistory] = useState<VoiceCallRow[]>([]);
   const [internal, setInternal] = useState<InternalCallRow[]>([]);
   const [playing, setPlaying] = useState<string | null>(null);
+  const [callbacks, setCallbacks] = useState<VoiceCallbackRow[]>([]);
   const [error, setError] = useState('');
   const [, tick] = useState(0);
 
@@ -43,15 +47,18 @@ export default function VoicePage() {
     api.get<VoiceCallRow[]>('/voice/calls?limit=50').then(setHistory).catch(() => {});
     api.get<InternalCallRow[]>('/voice/internal-calls?limit=50').then(setInternal).catch(() => {});
   }, []);
-  const loadBoard = useCallback(() => { if (sup) api.get<VoiceBoard>('/voice/board').then(setBoard).catch((e) => setError((e as Error).message)); }, [sup]);
+  const loadCallbacks = useCallback(() => { if (sup) api.get<VoiceCallbackRow[]>('/voice/callbacks').then(setCallbacks).catch(() => {}); }, [sup]);
+  const loadBoard = useCallback(() => {
+    if (sup) api.get<VoiceBoard>('/voice/board').then(setBoard).catch((e) => setError((e as Error).message));
+  }, [sup]);
 
   useEffect(() => {
-    loadBoard(); loadHistory();
+    loadBoard(); loadHistory(); loadCallbacks();
     const t = setInterval(() => tick((n) => n + 1), 1000);
-    const h = setInterval(loadHistory, 30_000);
+    const h = setInterval(() => { loadHistory(); loadCallbacks(); }, 30_000);
     return () => { clearInterval(t); clearInterval(h); };
-  }, [loadBoard, loadHistory]);
-  useSocketEvent<VoiceBoard>('voice_board', useCallback((b) => setBoard(b), []));
+  }, [loadBoard, loadHistory, loadCallbacks]);
+  useSocketEvent<VoiceBoard>('voice_board', useCallback((b) => { setBoard(b); loadCallbacks(); }, [loadCallbacks]));
   useSocketEvent('connect', loadBoard);
   // Ligação interna terminou: a gravação chega logo depois.
   useSocketEvent<{ status: string }>('voice_internal', useCallback((e) => { if (e.status === 'ended') setTimeout(loadHistory, 1500); }, [loadHistory]));
@@ -59,6 +66,10 @@ export default function VoicePage() {
   async function agentState(userId: string, status: 'paused' | 'offline') {
     setError('');
     try { await api.put(`/voice/agents/${userId}/state`, { status }); loadBoard(); } catch (e) { setError((e as Error).message); }
+  }
+  async function cancelCallback(c: VoiceCallbackRow) {
+    if (!confirm(`Cancelar o retorno para ${c.contactName}? O cliente não receberá a ligação.`)) return;
+    try { await api.post(`/voice/callbacks/${c.id}/cancel`); loadCallbacks(); } catch (e) { setError((e as Error).message); }
   }
   async function hangup(c: VoiceCallView) {
     if (!confirm(`Encerrar a chamada de ${c.contactName || c.from}?`)) return;
@@ -92,12 +103,12 @@ export default function VoicePage() {
             <Card className="p-5">
               <h2 className="mb-3 font-semibold">Filas</h2>
               <table className="w-full text-sm">
-                <thead className="text-left text-xs text-slate-500"><tr><th className="pb-2">Setor</th><th>Esperando</th><th>Maior espera</th><th>Livres</th></tr></thead>
+                <thead className="text-left text-xs text-slate-500"><tr><th className="pb-2">Fila</th><th>Esperando</th><th>Maior espera</th><th>Livres</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {board.queues.map((q) => (
-                      <tr key={q.departmentId}>
+                      <tr key={q.queueId}>
                         <td className="py-2">{q.name}</td>
-                        <td className={q.waiting ? 'font-semibold text-amber-700' : ''}>{q.waiting}</td>
+                        <td className={q.waiting ? 'font-semibold text-amber-700' : ''}>{q.waiting}{q.callbacks ? <span className="ml-1 text-xs font-normal text-slate-500">({q.callbacks} retorno{q.callbacks > 1 ? 's' : ''})</span> : null}</td>
                         <td>{q.waiting ? duration(q.longestWaitSeconds) : '—'}</td>
                         <td className={!q.agentsAvailable && q.waiting ? 'font-semibold text-red-600' : ''}>{q.agentsAvailable}</td>
                       </tr>
@@ -154,6 +165,27 @@ export default function VoicePage() {
             </table>
           </Card>
         </>
+      )}
+
+      {sup && callbacks.length > 0 && (
+        <Card className="p-5">
+          <h2 className="mb-3 font-semibold">Retornos pedidos ({callbacks.filter((c) => c.status === 'pending').length} aguardando)</h2>
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-slate-500"><tr><th className="pb-2">Pedido em</th><th>Cliente</th><th>Fila</th><th>Situação</th><th>Tentativas</th><th /></tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              {callbacks.slice(0, 30).map((c) => (
+                <tr key={c.id}>
+                  <td className="py-2">{dateTime(c.requestedAt)}</td>
+                  <td>{c.contactName}<div className="text-xs text-slate-500">{c.number}</div></td>
+                  <td>{board?.queues.find((q) => q.queueId === c.queueId)?.name ?? '—'}</td>
+                  <td>{CALLBACK_LABEL[c.status]}{c.result && c.status !== 'done' ? <div className="text-xs text-slate-500">{c.result}</div> : null}</td>
+                  <td className="tabular-nums">{c.attempts}</td>
+                  <td className="text-right">{c.status === 'pending' && <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => cancelCallback(c)}>Cancelar</Button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
       )}
 
       <Card className="p-5">

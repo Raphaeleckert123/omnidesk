@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { ClientIp, CurrentUser, Roles } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
 import { RoutingService } from '../conversations/routing.service.js';
+import { VoiceQueuesService } from '../voice/queues.service.js';
 import { Conversation, Department, DepartmentMember } from '../entities/index.js';
 import type { Distribution } from '../entities/department.entity.js';
 
@@ -38,6 +39,7 @@ export class DepartmentsController {
   constructor(
     private readonly audit: AuditService,
     private readonly routing: RoutingService,
+    private readonly voiceQueues: VoiceQueuesService,
     @InjectRepository(Department) private readonly repo: Repository<Department>,
     @InjectRepository(DepartmentMember) private readonly members: Repository<DepartmentMember>,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
@@ -84,6 +86,7 @@ export class DepartmentsController {
     const active = await this.conversations.countBy({ tenantId: user.tenantId, departmentId: id, status: In(['bot', 'queued', 'open']) });
     if (active > 0) throw new ConflictException('Há atendimentos em andamento neste setor. Transfira-os antes de excluir.');
     await this.members.delete({ departmentId: id });
+    await this.voiceQueues.removeDepartment(user.tenantId, id);
     await this.repo.delete(id);
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'department.delete', entity: 'department', entityId: id, meta: { name: d.name }, ip });
   }

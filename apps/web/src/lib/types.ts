@@ -106,13 +106,29 @@ export interface Extension { userId: string; name: string; number: string; onlin
 
 export interface VoiceBoard {
   enabled: boolean; connected: boolean;
-  agents: { userId: string; name: string; status: VoiceAgentStatus; since: number | null; reason: string; callId: string | null; departmentIds: string[] }[];
-  queues: { departmentId: string; name: string; waiting: number; longestWaitSeconds: number; agentsAvailable: number }[];
+  agents: { userId: string; name: string; status: VoiceAgentStatus; since: number | null; reason: string; callId: string | null; departmentIds: string[]; queueIds: string[] }[];
+  queues: { queueId: string; departmentId: string; name: string; waiting: number; callbacks: number; longestWaitSeconds: number; agentsAvailable: number }[];
   calls: VoiceCallView[];
   today: {
     received: number; answered: number; abandoned: number; averageWaitSeconds: number; averageTalkSeconds: number; serviceLevel: number | null;
     slaSeconds: number; outbound: number; outboundConnected: number; averageOutboundTalkSeconds: number;
   };
+}
+
+export interface VoiceQueueRow {
+  id: string; departmentId: string; departmentName: string; name: string; main: boolean;
+  strategy: 'skill' | 'longest_idle' | 'round_robin' | 'fewest_calls' | 'ring_all'; membership: 'department' | 'custom';
+  ringSeconds: number | null; wrapUpSeconds: number | null; maxWaitSeconds: number | null; maxWaiting: number | null;
+  tierDelaySeconds: number; agingSeconds: number; stickySeconds: number; announceSeconds: number; callback: boolean;
+  hours: { enabled: boolean; timezone: string; days: Record<string, { start: string; end: string }[]>; holidays: string[]; offHoursMessage: string } | null;
+  overflow: Partial<Record<'timeout' | 'full' | 'empty' | 'closed', { type: 'queue'; queueId: string } | { type: 'announce' }>>;
+  prompts: Record<string, string>;
+  members: { userId: string; level: number; skill: number; hours: VoiceQueueRow['hours'] }[];
+}
+
+export interface VoiceCallbackRow {
+  id: string; queueId: string; number: string; contactName: string; status: 'pending' | 'calling' | 'done' | 'failed' | 'cancelled';
+  attempts: number; requestedAt: string; doneAt: string | null; result: string | null;
 }
 
 export interface VoiceCallRow {
