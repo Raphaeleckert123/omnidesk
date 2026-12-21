@@ -111,6 +111,8 @@ export const config = {
      */
     /** Grava as ligações entre ramais (padrão: sim). VOIP_RECORD_INTERNAL=false desliga. */
     recordInternal: process.env.VOIP_RECORD_INTERNAL !== 'false',
+    /** Com Kamailio e sem redes informadas pelo operador, só o próprio proxy fala SIP com o Asterisk. */
+    trustedNetsSet: !!process.env.VOIP_SIP_TRUSTED_NETS?.trim(),
     trustedNets: (process.env.VOIP_SIP_TRUSTED_NETS || '127.0.0.0/8,172.16.0.0/12').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean),
     /** Servidores STUN/TURN para o navegador (JSON). Na rede local/VPN normalmente não precisa. */
     iceServers: (() => { try { return JSON.parse(process.env.VOIP_ICE_SERVERS || '[]'); } catch { return []; } })() as unknown[],

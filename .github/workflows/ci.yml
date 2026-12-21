@@ -38,6 +38,16 @@ jobs:
       - name: Atualizador (deploy/update.sh)
         run: sh tests/atualizacao.test.sh
 
+  sip:
+    name: Segurança do proxy SIP
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kamailio
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq kamailio kamailio-extra-modules kamailio-autheph-modules kamailio-websocket-modules kamailio-tls-modules
+      - name: Ataques e ligações legítimas
+        run: sudo sh tests/kamailio.test.sh
+
   e2e:
     name: Testes de ponta a ponta
     runs-on: ubuntu-latest

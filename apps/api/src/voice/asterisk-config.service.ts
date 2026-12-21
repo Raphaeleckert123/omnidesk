@@ -18,6 +18,8 @@ export const DIALPLAN_FILE = 'extensions_omnidesk.conf';
 const FIRST_EXTENSION = 1001;
 
 /** Nome do ramal do atendente no Asterisk (só letras e números: vai em arquivo de configuração). */
+/** Nada de transferir por SIP (REFER) e ligação sem áudio nenhum por minutos cai sozinha. */
+const HARDENING = ['allow_transfer=no', 'rtp_timeout=120', 'rtp_timeout_hold=900'];
 export const agentEndpoint = (userId: string) => `a_${userId.replace(/-/g, '')}`;
 /** Nome do tronco SIP de um canal de voz no Asterisk. */
 export const trunkEndpoint = (channelId: string) => `t_${channelId.replace(/-/g, '')}`;
@@ -205,7 +207,7 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
   }
 
   /** Conteúdo dos arquivos (também usado nos testes). */
-  async render(): Promise<{ text: string; dialplan: string; endpoints: Set<string> }> {
+  async render(): Promise<{ text: string; dialplan: string; endpoints: Set<string>; operators: string[] }> {
     const voice = await this.channels.find({
       where: { type: 'voice', active: true },
       select: sel<Channel>('id', 'tenantId', 'name', 'publicKey', 'settings', 'secrets'),
@@ -235,9 +237,15 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
         'exten => h,1,NoOp(Fim da chamada)', '',
       );
     }
-    /** Quem pode falar SIP com o PABX: IPs das operadoras + redes internas. O resto é recusado (ACL). */
-    const permit = new Set<string>(config.voice.trustedNets.filter(isIpOrCidr));
+    /**
+     * Quem pode falar SIP com o PABX: IPs das operadoras + redes internas. O resto é recusado (ACL).
+     * Com Kamailio, o IP da operadora chega num cabeçalho: se qualquer máquina da rede interna pudesse falar com o
+     * Asterisk, forjaria o cabeçalho e passaria por qualquer tronco. Por isso entra só o proxy.
+     */
     const proxy = config.voice.sipProxy;
+    const trusted = proxy && !config.voice.trustedNetsSet ? ['127.0.0.1'] : config.voice.trustedNets;
+    const permit = new Set<string>(trusted.filter(isIpOrCidr));
+    const operators = new Set<string>(); // nunca banidas pelo firewall (um IP forjado derrubaria o telefone)
     if (proxy) {
       // O Kamailio é quem fala SIP com o Asterisk: precisa estar na ACL (rede interna ou o IP dele).
       const host = proxy.replace(/:\d+$/, '');
@@ -258,6 +266,7 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       const uriParams = tls ? ';transport=tls' : t.transport === 'tcp' ? ';transport=tcp' : '';
       const extra = (t.allowedIps ?? []).filter(isIpOrCidr);
       const hostIps = await resolveHost(t.host);
+      for (const ip of [...hostIps, ...extra]) operators.add(ip);
       if (!proxy) for (const ip of [...hostIps, ...extra]) permit.add(ip);
       const viaProxy = proxy ? [`outbound_proxy=sip:${proxy}\\;lr`] : [];
       const identify = proxy
@@ -274,7 +283,7 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
         `[${id}]`, 'type=endpoint', `transport=${transport}`, 'context=omnidesk-entrada', 'disallow=all', 'allow=alaw,ulaw,g722',
         `aors=${id}`, ...(hasAuth ? [`outbound_auth=${id}-auth`] : []),
         ...(user ? [`from_user=${user}`] : []), `from_domain=${t.host}`,
-        'direct_media=no', 'tone_zone=br', 'rtp_symmetric=yes', 'force_rport=yes', 'rewrite_contact=yes', 'dtmf_mode=rfc4733',
+        'direct_media=no', ...HARDENING, 'tone_zone=br', 'rtp_symmetric=yes', 'force_rport=yes', 'rewrite_contact=yes', 'dtmf_mode=rfc4733',
         'trust_id_inbound=no', 'send_pai=no', 'allow_subscribe=no', ...viaProxy,
         ...(t.srtp && tls ? ['media_encryption=sdes', 'media_encryption_optimistic=no'] : []), '',
         `[${id}]`, 'type=aor', `contact=sip:${t.host}:${port}${uriParams}`, 'qualify_frequency=60', ...viaProxy, '',
@@ -308,11 +317,11 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       out.push(
         '; ---- Kamailio (ramais dos atendentes) ----',
         '[kamailio]', 'type=endpoint', 'transport=transport-udp', 'webrtc=yes', 'context=omnidesk-agentes',
-        'disallow=all', `allow=${await this.agentCodecs()}`, 'aors=kamailio', 'allow_subscribe=no', `from_domain=${fromDomain}`, '',
+        ...HARDENING, 'disallow=all', `allow=${await this.agentCodecs()}`, 'aors=kamailio', 'allow_subscribe=no', `from_domain=${fromDomain}`, '',
         '[kamailio]', 'type=aor', `contact=sip:${proxy}`, 'qualify_frequency=0', '',
       );
       for (const u of agents) endpoints.add(agentEndpoint(u.id));
-      return { text: out.join('\n'), dialplan: dialplan.join('\n'), endpoints };
+      return { text: out.join('\n'), dialplan: dialplan.join('\n'), endpoints, operators: [...operators].sort() };
     }
     // Interfones: só chamam (não registram nem recebem) e só alcançam a fila do próprio canal.
     for (const ch of voice.filter((c) => c.settings?.intercom)) {
@@ -321,7 +330,7 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       const display = ch.name.replace(/[^\p{L}\p{N} _.-]/gu, '').slice(0, 60) || 'Interfone';
       out.push(
         `; ---- Interfone "${display}" ----`,
-        `[${id}]`, 'type=endpoint', 'transport=transport-ws', 'webrtc=yes', 'context=omnidesk-entrada', 'disallow=all', `allow=${await this.agentCodecs()}`,
+        `[${id}]`, 'type=endpoint', 'transport=transport-ws', 'webrtc=yes', 'context=omnidesk-entrada', ...HARDENING, 'disallow=all', `allow=${await this.agentCodecs()}`,
         `auth=${id}-auth`, `callerid="${display}" <${intercomNumber(ch.id)}>`, 'trust_id_inbound=no', 'allow_subscribe=no', `from_domain=${fromDomain}`, '',
         `[${id}-auth]`, 'type=auth', 'auth_type=userpass', `username=${id}`, `password=${intercomSipPassword(ch.id, ch.publicKey)}`, '',
       );
@@ -332,18 +341,34 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       endpoints.add(id);
       const display = u.name.replace(/[^\p{L}\p{N} _.-]/gu, '').slice(0, 60) || 'Atendente';
       out.push(
-        `[${id}]`, 'type=endpoint', 'transport=transport-ws', 'webrtc=yes', `context=${internal(u.tenantId)}`, 'disallow=all', agentAllow,
+        `[${id}]`, 'type=endpoint', 'transport=transport-ws', 'webrtc=yes', `context=${internal(u.tenantId)}`, ...HARDENING, 'disallow=all', agentAllow,
         `auth=${id}-auth`, `aors=${id}`, `callerid="${display}" <${extensions.get(u.id)}>`, 'trust_id_inbound=no', 'allow_subscribe=no', 'device_state_busy_at=1',
         `from_domain=${fromDomain}`, '',
         `[${id}-auth]`, 'type=auth', 'auth_type=userpass', `username=${id}`, `password=${agentSipPassword(u.id, u.tokenVersion)}`, '',
         `[${id}]`, 'type=aor', 'max_contacts=1', 'remove_existing=yes', 'qualify_frequency=0', '',
       );
     }
-    return { text: out.join('\n'), dialplan: dialplan.join('\n'), endpoints };
+    return { text: out.join('\n'), dialplan: dialplan.join('\n'), endpoints, operators: [...operators].sort() };
+  }
+
+  /** Lista lida pelo fail2ban (pasta separada: ele não precisa ver a configuração, que tem senhas). */
+  private async writeOperators(ips: string[]) {
+    const dir = join(config.voice.configDir, '..', 'allow');
+    const file = join(dir, 'operadoras.txt');
+    const content = `${ips.filter(isIpOrCidr).join('\n')}\n`;
+    try {
+      if ((await readFile(file, 'utf8').catch(() => null)) === content) return;
+      await mkdir(dir, { recursive: true });
+      await writeFile(`${file}.tmp`, content, { mode: 0o644 });
+      await rename(`${file}.tmp`, file);
+    } catch (err) {
+      this.logger.warn(`Lista de operadoras para o firewall não foi gravada: ${(err as Error).message}`);
+    }
   }
 
   private async write(force: boolean, onlyNode?: number) {
-    const { text, dialplan, endpoints } = await this.render();
+    const { text, dialplan, endpoints, operators } = await this.render();
+    await this.writeOperators(operators);
     const hash = createHash('sha256').update(text).update(dialplan).digest('hex');
     let changed = false;
     for (const [name, content] of [[CONFIG_FILE, text], [DIALPLAN_FILE, dialplan]] as const) {

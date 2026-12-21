@@ -73,4 +73,4 @@ for n in $(printf %s "$KAMAILIO_ASTERISK_NODES" | tr ',' ' '); do
 done
 
 chmod 0600 /run/kamailio/local.cfg
-exec kamailio -DD -E -f /etc/kamailio/omnidesk.cfg "$@"
+exec kamailio -DD -E -f "${KAMAILIO_CFG:-/etc/kamailio/omnidesk.cfg}" "$@"

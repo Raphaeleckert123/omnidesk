@@ -43,7 +43,10 @@ check(conf.includes('match_header=X-OmniDesk-Src: 192.0.2.7'), 'IP extra da oper
 check(conf.includes('match_header=X-OmniDesk-Src: /^198\\.51\\.100\\.[0-9]{1,3}$/'), 'faixa /24 da operadora vira expressão exata');
 check(!/^match=/m.test(conf), 'sem reconhecimento por IP de origem (tudo chega do Kamailio)');
 const acl = section('omnidesk-acl', 'acl');
-check(acl.includes('permit=127.0.0.1') && !acl.includes('203.0.113.5') && !acl.includes('198.51.100'), 'ACL: só o Kamailio e a rede interna falam SIP com o Asterisk');
+check(acl.includes('permit=127.0.0.1') && !acl.includes('203.0.113.5') && !acl.includes('198.51.100') && !acl.includes('172.16.'), 'ACL: só o Kamailio fala SIP com o Asterisk');
+const operators = readFileSync(join(process.env.VOIP_CONFIG_DIR, '..', 'allow', 'operadoras.txt'), 'utf8').split('\n');
+check(operators.includes('203.0.113.5') && operators.includes('198.51.100.0/24'), 'lista de operadoras para o firewall não banir');
+check(read().includes('allow_transfer=no') && read().includes('rtp_timeout=120'), 'sem transferência por SIP e ligação muda cai sozinha');
 const kam = section('kamailio', 'endpoint');
 check(kam.includes('webrtc=yes') && kam.includes('context=omnidesk-agentes') && section('kamailio', 'aor').includes('contact=sip:127.0.0.1'), 'ponto "kamailio" para chamar os ramais (WebRTC)');
 check(!conf.includes(`[a_${ana.user.id.replace(/-/g, '')}]`), 'ramais não ficam mais no Asterisk (registram no Kamailio)');

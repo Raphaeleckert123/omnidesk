@@ -126,18 +126,23 @@ services:
     cap_add: [NET_ADMIN, NET_RAW]
     environment:
       F2B_IGNORE_IPS: ${F2B_IGNORE_IPS:-}
+      SIP_PORT: ${ASTERISK_SIP_PORT:-5060}
       TZ: UTC
     volumes:
       - fail2ban_data:/data
       - voip_logs:/var/log/asterisk:ro
       - ./deploy/fail2ban/filter.d/omnidesk-asterisk.conf:/data/filter.d/omnidesk-asterisk.conf:ro
       - ./deploy/fail2ban/jail.d/omnidesk.conf:/data/jail.d/omnidesk.conf:ro
+      - ./deploy/fail2ban/ignorar-operadoras.py:/data/ignorar-operadoras.py:ro
+      # IPs das operadoras cadastradas (escrito pela API): nunca são banidos.
+      - voip_allow:/data/omnidesk:ro
     # Gera a lista de IPs que nunca são bloqueados (só aceita números, pontos, dois-pontos, barras e espaços).
     entrypoint:
       - /bin/sh
       - -c
       - >-
-        printf '[DEFAULT]\nignoreip = 127.0.0.1/8 ::1 172.16.0.0/12 %s\n' "$$(printf %s "$$F2B_IGNORE_IPS" | tr -cd '0-9a-fA-F.:/ ')"
+        P="$$(printf %s "$$SIP_PORT" | tr -cd '0-9')"; case "$$P" in ''|5060|5061|5080) L=5060,5061,5080;; *) L="$$P,5060,5061,5080";; esac;
+        printf '[DEFAULT]\nignoreip = 127.0.0.1/8 ::1 172.16.0.0/12 %s\nsip_ports = %s\n' "$$(printf %s "$$F2B_IGNORE_IPS" | tr -cd '0-9a-fA-F.:/ ')" "$$L"
         > /data/jail.d/zz-ignore.local && exec /entrypoint.sh fail2ban-server -f -x -v start
 
   # Kamailio na frente dos Asterisk (opcional): docker compose ... --profile voz --profile kamailio up -d

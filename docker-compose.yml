@@ -93,6 +93,7 @@ services:
       - api_logs:/app/logs
       # Pastas compartilhadas com o Asterisk: troncos/ramais gerados pela API e áudios da URA.
       - voip_config:/app/voip/config
+      - voip_allow:/app/voip/allow
       - voip_sounds:/app/voip/sounds
     ports: ["127.0.0.1:3001:3001"]
 
@@ -163,6 +164,7 @@ volumes:
   media:
   api_logs:
   voip_config:
+  voip_allow:
   voip_sounds:
   voip_rec:
   voip_logs:
