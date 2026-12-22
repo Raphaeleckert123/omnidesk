@@ -16,6 +16,7 @@ const DDD = new Set([
 export const OUTBOUND_DEFAULTS = {
   enabled: false, mobile: true, landline: true, tollFree: true, international: false, countryCodes: [] as string[],
   blockedPrefixes: [] as string[], maxPerAgentHour: 60, maxConcurrent: 10, maxPerDay: 2000,
+  maxMinutesPerCall: 180, maxMinutesPerDay: 10000, // 0 = sem limite
   manualDial: 'supervisors' as NonNullable<OutboundSettings['manualDial']>, dialFormat: 'ddd' as NonNullable<OutboundSettings['dialFormat']>, csp: '', onlyBusinessHours: false,
 };
 
@@ -88,7 +89,8 @@ function international(d: string, countryCodes: string[]): ParsedNumber {
 export function checkAllowed(n: ParsedNumber, r: OutboundRules): string | null {
   if (n.kind === 'international') {
     if (!r.international) return 'Ligações internacionais estão bloqueadas neste canal';
-    if (r.countryCodes.length && !r.countryCodes.some((c) => n.national.startsWith(c))) return 'Este país não está liberado para ligações';
+    if (!r.countryCodes.length) return 'Nenhum país liberado: o administrador precisa listar os DDIs permitidos neste canal';
+    if (!r.countryCodes.some((c) => n.national.startsWith(c))) return 'Este país não está liberado para ligações';
   }
   if (n.kind === 'mobile' && !r.mobile) return 'Ligações para celular estão bloqueadas neste canal';
   if (n.kind === 'landline' && !r.landline) return 'Ligações para fixo estão bloqueadas neste canal';

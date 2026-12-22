@@ -130,7 +130,7 @@ export interface OutboundSettings {
   landline?: boolean;
   /** 0800 e 0300 (padrão: sim). 0500 e 0900 nunca. */
   tollFree?: boolean;
-  /** Internacional (padrão: não). Com countryCodes, só para esses DDIs. */
+  /** Internacional (padrão: não), só para os DDIs de countryCodes. */
   international?: boolean;
   countryCodes?: string[];
   /** Prefixos sempre bloqueados, comparados com o número nacional (DDD + número). */
@@ -141,6 +141,10 @@ export interface OutboundSettings {
   maxConcurrent?: number;
   /** Ligações de saída por dia na empresa (padrão 2000). */
   maxPerDay?: number;
+  /** Duração máxima de uma ligação de saída, em minutos (padrão 180; 0 = sem limite). */
+  maxMinutesPerCall?: number;
+  /** Minutos de ligação de saída por 24 horas na empresa (padrão 10000; 0 = sem limite). */
+  maxMinutesPerDay?: number;
   /** Quem pode digitar um número qualquer (os outros só ligam para contatos já cadastrados). Padrão: supervisores. */
   manualDial?: 'nobody' | 'supervisors' | 'everyone';
   /** Como mandar o número para a operadora: +5551..., 51..., 051... ou 0 + CSP + DDD + número. Padrão: ddd. */

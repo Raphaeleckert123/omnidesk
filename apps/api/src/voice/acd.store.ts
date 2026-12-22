@@ -22,6 +22,8 @@ export type AgentVoiceStatus = 'offline' | 'available' | 'ringing' | 'oncall' | 
 
 export interface LiveCall {
   id: string;
+  /** Cliente sugerido pelo CPF/CNPJ digitado na URA (não confirmado): só serve para a prioridade na fila. */
+  doccust?: string;
   tenantId: string;
   channelId: string;
   node: number;

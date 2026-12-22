@@ -71,6 +71,8 @@ class OutboundDto {
   @IsOptional() @IsInt() @Min(1) @Max(1000) maxPerAgentHour?: number;
   @IsOptional() @IsInt() @Min(1) @Max(5000) maxConcurrent?: number;
   @IsOptional() @IsInt() @Min(1) @Max(1000000) maxPerDay?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(1440) maxMinutesPerCall?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(10000000) maxMinutesPerDay?: number;
   @IsOptional() @IsIn(['nobody', 'supervisors', 'everyone']) manualDial?: 'nobody' | 'supervisors' | 'everyone';
   @IsOptional() @IsIn(['e164', 'ddd', 'zero_ddd', 'csp']) dialFormat?: 'e164' | 'ddd' | 'zero_ddd' | 'csp';
   @IsOptional() @Matches(/^\d{2}$/, { message: 'Código da operadora (CSP): dois dígitos' }) csp?: string;
@@ -393,6 +395,7 @@ export class ChannelsController {
     // Faixa larga demais abriria o PABX da instalação inteira (e as senhas dos ramais de todas as empresas) para a internet.
     if (s?.trunk?.allowedIps?.some(tooBroad)) throw new BadRequestException('IPs da operadora: use um IP ou uma faixa estreita (no mínimo /24)');
     if (s?.trunk?.host) await this.assertTrunk(tenantId, s.trunk);
+    if (s?.voice?.outbound?.international && !s.voice.outbound.countryCodes?.length) throw new BadRequestException('Ligações internacionais: liste os países (DDI) liberados');
     if (s?.voice?.outbound?.dialFormat === 'csp' && !s.voice.outbound.csp) throw new BadRequestException('Informe o código da operadora (CSP) para discar com ele');
     const digits = (s?.voice?.ivr ?? []).map((o) => o.digit);
     if (new Set(digits).size !== digits.length) throw new BadRequestException('Cada tecla da URA só pode aparecer uma vez');

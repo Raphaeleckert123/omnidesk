@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import {
-  IconBolt, IconBook, IconBuilding, IconChart, IconChevronLeft, IconChevronRight, IconClock, IconDatabase, IconFlow, IconIdCard, IconLock, IconCode, IconInbox, IconLogout, IconTruck, IconMegaphone, IconMonitor,
-  IconMoon, IconPhone, IconPlug, IconReply, IconShield, IconSparkles, IconStar, IconSun, IconTarget, IconSwitchboard, IconTag, IconUsers,
+  IconChart, IconChevronLeft, IconChevronRight, IconIdCard, IconInbox, IconLogout, IconTruck, IconMegaphone, IconMonitor,
+  IconMoon, IconPhone, IconSettings, IconSun, IconTarget,
 } from '@/components/icons';
 import { PhoneDock, PhoneStatusButton } from '@/components/PhoneWidget';
 import { WaCallDock } from '@/components/WaCallDock';
@@ -14,6 +14,7 @@ import { SoundAlerts } from '@/components/sound-alerts';
 import { Avatar, cx } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { canSee, SETTINGS_GROUPS } from '@/lib/settings-menu';
 import { PhoneProvider } from '@/lib/phone';
 import { AiBreakerBanner } from '@/components/ai-breaker';
 import { IncidentBanner } from '@/components/incident';
@@ -22,7 +23,7 @@ import { playSound } from '@/lib/sounds';
 import { useTheme, type ThemeMode } from '@/lib/theme';
 import { ROLE_LABEL, type Role } from '@/lib/types';
 
-interface NavItem { href: string; label: string; icon: ComponentType<{ size?: number }>; roles?: Role[]; /** Se definida, vale no lugar do perfil: o administrador pode liberar ou retirar por usuário. */ perm?: string; platform?: boolean }
+interface NavItem { href: string; label: string; icon: ComponentType<{ size?: number }>; roles?: Role[]; /** Se definida, vale no lugar do perfil: o administrador pode liberar ou retirar por usuário. */ perm?: string }
 const MENU_KEY = 'omnidesk:menu-recolhido';
 
 const NAV: { section?: string; items: NavItem[] }[] = [
@@ -35,24 +36,6 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     { href: '/voice', label: 'Telefone', icon: IconPhone },
     { href: '/quality', label: 'Qualidade', icon: IconTarget },
     { href: '/campaigns', label: 'Campanhas', icon: IconMegaphone, perm: 'campaigns.manage' },
-  ] },
-  { section: 'Configurações', items: [
-    { href: '/admin/automations', label: 'Automações', icon: IconBolt, perm: 'automation.manage' },
-    { href: '/admin/users', label: 'Usuários', icon: IconUsers, roles: ['admin'] },
-    { href: '/admin/departments', label: 'Setores', icon: IconBuilding, roles: ['admin'] },
-    { href: '/admin/channels', label: 'Canais', icon: IconPlug, roles: ['admin'] },
-    { href: '/admin/voice', label: 'Telefonia (PABX)', icon: IconSwitchboard, roles: ['admin'] },
-    { href: '/admin/flows', label: 'Fluxos (chatbot/URA)', icon: IconFlow, roles: ['admin'] },
-    { href: '/admin/business-hours', label: 'Horário de atendimento', icon: IconClock, roles: ['admin'] },
-    { href: '/admin/ai', label: 'Inteligência artificial', icon: IconSparkles, roles: ['admin'] },
-    { href: '/admin/csat', label: 'Pesquisa de satisfação', icon: IconStar, roles: ['admin'] },
-    { href: '/admin/knowledge', label: 'Base de conhecimento', icon: IconBook, roles: ['admin', 'supervisor'] },
-    { href: '/admin/quick-replies', label: 'Respostas rápidas', icon: IconReply, roles: ['admin', 'supervisor'] },
-    { href: '/admin/tags', label: 'Etiquetas', icon: IconTag, perm: 'tags.manage' },
-    { href: '/admin/integrations', label: 'Integrações (API)', icon: IconCode, roles: ['admin'] },
-    { href: '/admin/privacy', label: 'Privacidade (LGPD)', icon: IconLock, roles: ['admin'] },
-    { href: '/admin/audit', label: 'Auditoria', icon: IconShield, perm: 'audit.view' },
-    { href: '/admin/backups', label: 'Backups', icon: IconDatabase, roles: ['admin'], platform: true },
   ] },
 ];
 
@@ -99,13 +82,6 @@ function Shell({ children }: { children: ReactNode }) {
       return !c;
     });
   }
-  // Backups cobrem o servidor inteiro: o menu só aparece para o administrador da plataforma.
-  const [platformAdmin, setPlatformAdmin] = useState(false);
-  useEffect(() => {
-    if (user?.role !== 'admin') return;
-    api.get<{ canManage: boolean }>('/backups/access').then((r) => setPlatformAdmin(r.canManage)).catch(() => {});
-  }, [user?.role]);
-
   // Sinal de abuso (login antigo ou chave de API inexistente): aviso para administradores e supervisores.
   const [securityAlert, setSecurityAlert] = useState<{ kind: string; ip: string | null; at: string } | null>(null);
   useSocketEvent<{ kind: string; ip: string | null; at: string }>('security_alert', (a) => { setSecurityAlert(a); playSound('queue'); });
@@ -120,6 +96,8 @@ function Shell({ children }: { children: ReactNode }) {
   useSocketEvent<{ status: 'available' | 'paused' }>('agent_status', ({ status }) => user && setUser({ ...user, agentStatus: status }));
 
   if (!user) return null;
+  // "Configurações" aparece para quem tem ao menos um item lá dentro.
+  const hasSettings = SETTINGS_GROUPS.some((g) => g.items.some((it) => canSee(user, it, false)));
   const available = user.agentStatus === 'available';
 
   async function toggleStatus() {
@@ -156,8 +134,8 @@ function Shell({ children }: { children: ReactNode }) {
         </div>
 
         <nav className={cx('flex-1 space-y-2.5 overflow-y-auto pb-2 [@media(max-height:820px)]:space-y-1.5', collapsed ? 'px-1.5' : 'px-2')}>
-          {NAV.map((group, i) => {
-            const items = group.items.filter((it) => (it.perm ? !!user.permissions?.includes(it.perm) : !it.roles || it.roles.includes(user.role)) && (!it.platform || platformAdmin));
+          {[...NAV, ...(hasSettings ? [{ section: undefined, items: [{ href: '/admin', label: 'Configurações', icon: IconSettings }] as NavItem[] }] : [])].map((group, i) => {
+            const items = group.items.filter((it) => (it.perm ? !!user.permissions?.includes(it.perm) : !it.roles || it.roles.includes(user.role)));
             if (!items.length) return null;
             return (
               <div key={i} className="space-y-px">

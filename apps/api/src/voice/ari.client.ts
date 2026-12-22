@@ -2,6 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } fro
 import { randomUUID } from 'node:crypto';
 import { RedisService } from '../common/redis.service.js';
 import { config } from '../config.js';
+import { isForbiddenAddress, isPrivateAddress, resolveHost } from './trunk-rules.js';
 
 /** Evento recebido do Asterisk (Stasis). `node` = índice do servidor Asterisk que o enviou. */
 export interface AriEvent {
@@ -85,8 +86,21 @@ export class AriClient implements OnApplicationBootstrap, OnApplicationShutdown 
     this.onConnectHandlers.push(h);
   }
 
+  /** A porta de controle do Asterisk manda em toda a telefonia: avisa se estiver num endereço público sem HTTPS. */
+  private async warnIfExposed() {
+    for (const raw of config.voice.ariUrls) {
+      const url = new URL(raw);
+      if (url.protocol === 'https:') continue;
+      const ips = await resolveHost(url.hostname.replace(/^\[|\]$/g, ''));
+      if (ips.some((ip) => !isPrivateAddress(ip) && !isForbiddenAddress(ip))) {
+        this.logger.error(`ARI em endereço público sem HTTPS (${url.hostname}): quem alcançar essa porta controla a telefonia. Use a rede interna ou uma VPN.`);
+      }
+    }
+  }
+
   onApplicationBootstrap() {
     if (!this.enabled) return;
+    void this.warnIfExposed().catch(() => undefined);
     void this.electLeader();
     this.leaderTimer = setInterval(() => void this.electLeader(), 5_000);
   }

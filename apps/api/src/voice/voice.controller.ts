@@ -214,6 +214,7 @@ export class VoiceController {
   }
 
   @Roles('admin', 'supervisor')
+  @Can('reports.export')
   @Get('reports.csv')
   @Header('Content-Type', 'text/csv; charset=utf-8')
   async reportsCsv(@CurrentUser() user: AuthUser, @Query('from') from: string, @Query('to') to: string, @Res({ passthrough: true }) res: Response) {

@@ -1,0 +1,151 @@
+// Travas da ligação de saída: telefone digitado por atendente não vira "contato", linha de outro setor, países,
+// duração máxima e minutos por dia. Precisa do mesmo ambiente dos outros testes de voz (mock-ari.mjs).
+import { createRequire } from 'node:module';
+import { startMock } from './mock-servers.mjs';
+const require = createRequire(new URL('../apps/api/package.json', import.meta.url));
+const { Client } = require('pg');
+const Redis = require('ioredis');
+const db = new Client({ connectionString: process.env.DATABASE_URL });
+await db.connect();
+const redis = new (Redis.default ?? Redis)(process.env.REDIS_URL ?? 'redis://localhost:6379');
+const mock = await startMock(4010);
+
+const API = process.env.API_URL ?? 'http://localhost:3001';
+const ARI = process.env.MOCK_ARI_URL ?? 'http://localhost:4020';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0;
+const check = (cond, label) => { console.log(`${cond ? 'OK  ' : 'FALHA'} ${label}`); if (!cond) fails++; };
+async function http(method, path, body, token) {
+  const r = await fetch(API + path, {
+    method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await r.text();
+  let data; try { data = JSON.parse(text); } catch { data = text; }
+  return { status: r.status, data };
+}
+const ctl = async (path, body) => (await fetch(ARI + '/control/' + path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json();
+async function until(fn, label, ms = 6000, every = 100) {
+  const t0 = Date.now();
+  let v;
+  while (Date.now() - t0 < ms) { v = await fn(); if (v) return v; await sleep(every); }
+  console.log(`     (tempo esgotado esperando: ${label})`);
+  return v;
+}
+const login = async (email) => (await http('POST', '/api/auth/login', { email, password: process.env.SEED_PASSWORD })).data;
+const admin = await login('admin@teste.invalid');
+const ana = await login('ana@teste.invalid');
+const sup = await login('supervisor@teste.invalid');
+const A = admin.accessToken;
+const depts = (await http('GET', '/api/departments', null, A)).data;
+const D = Object.fromEntries(depts.map((d) => [d.name.split(' ')[0], d.id]));
+const stamp = Date.now().toString(36);
+const ep = (id) => `a_${id.replace(/-/g, '')}`;
+
+const voice = (outbound) => ({ ivr: [], ringSeconds: 5, wrapUpSeconds: 0, maxWaitSeconds: 600, record: false, outbound: { enabled: true, ...outbound } });
+const ch = await http('POST', '/api/channels', { type: 'voice', name: `Saída ${stamp}`, settings: { trunk: { host: 'sip.saida-teste.com.br', username: 'saida' }, defaultDepartmentId: D.Suporte, voice: voice({}) } }, A);
+check(ch.status === 201, 'linha de teste com ligação de saída');
+const CH = ch.data.id;
+const TRUNK = `t_${CH.replace(/-/g, '')}`;
+const patch = (outbound) => http('PATCH', `/api/channels/${CH}`, { settings: { voice: voice(outbound) } }, A);
+
+check((await patch({ international: true })).status === 400, 'internacional sem listar os países é recusado');
+check((await patch({ international: true, countryCodes: ['1'] })).status === 200, 'internacional com países liberados');
+
+for (const u of [ana, sup]) await ctl('agent', { endpoint: ep(u.user.id), registered: true, mode: 'answer', delayMs: 30 });
+await ctl('config', { customer: { mode: 'answer', delayMs: 60 } });
+const state = (u, status) => http('PUT', '/api/voice/me/state', { status }, u.accessToken);
+await state(ana, 'paused');
+await state(sup, 'paused');
+
+// Um cliente liga: o número dele veio pela operadora.
+const from = '5511966665555';
+const { chan } = await ctl('call', { trunk: TRUNK, from, exten: '1130000000', name: '' });
+const inbound = await until(async () => (await db.query(`SELECT id, "conversationId", "contactId" FROM voice_calls WHERE "channelId" = $1 AND direction = 'in'`, [CH])).rows[0], 'ligação registrada');
+await sleep(200);
+await ctl('hangup', { chan });
+await sleep(400);
+let conv = inbound.conversationId;
+await state(ana, 'available');
+
+const call = (who, body) => http('POST', '/api/voice/calls/outbound', { channelId: CH, ...body }, who.accessToken);
+const row = async (id) => (await db.query(`SELECT status, "toNumber", "answeredAt", "endedAt" FROM voice_calls WHERE id = $1`, [id])).rows[0];
+const answered = (id) => until(async () => (await row(id))?.status === 'answered', 'cliente atendeu');
+async function hangAll(id) {
+  const st = await ctl('state');
+  const dial = st.dials.find((d) => d.callId === id);
+  if (dial) await ctl('hangup', { chan: dial.id });
+  await until(async () => !!(await row(id))?.endedAt, 'ligação encerrada');
+  await sleep(200);
+}
+
+const ok1 = await call(ana, { conversationId: conv });
+check(ok1.status === 201 && ok1.data.number === '+5511966665555', 'atendente liga para o número que veio pela operadora');
+await answered(ok1.data.callId);
+await hangAll(ok1.data.callId);
+
+// Atendente troca o telefone do contato: isso não transforma um número qualquer em "número do contato".
+// Daqui em diante, pelo atendimento da própria Ana (a ligação que ela fez, com o mesmo contato).
+conv = (await db.query(`SELECT "conversationId" FROM voice_calls WHERE id = $1`, [ok1.data.callId])).rows[0].conversationId;
+check((await http('PATCH', `/api/conversations/${conv}/contact`, { phone: '11 98888-7777' }, ana.accessToken)).status === 200, 'atendente edita o telefone do contato');
+const typed = await call(ana, { conversationId: conv, number: '11 98888-7777' });
+check(typed.status === 403, 'número digitado no contato pelo atendente conta como discagem livre');
+const back = await call(ana, { conversationId: conv });
+check(back.status === 403 && /digitado/.test(back.data.message ?? ''), 'sem informar o número, também não sai para o telefone digitado');
+const still = await call(ana, { conversationId: conv, number: from });
+check(still.status === 201, 'o número que de fato ligou continua liberado');
+await answered(still.data.callId);
+await hangAll(still.data.callId);
+const log = (await db.query(`SELECT meta FROM audit_logs WHERE action = 'contact.update' AND "entityId" = $1`, [inbound.contactId])).rows[0];
+check(log?.meta?.phoneTo === '11 98888-7777', 'a troca do telefone fica na auditoria');
+
+check((await http('PATCH', `/api/conversations/${conv}/contact`, { phone: '11 97777-6666' }, sup.accessToken)).status === 200, 'supervisor confirma outro telefone');
+const bySup = await call(ana, { conversationId: conv });
+check(bySup.status === 201 && bySup.data.number === '+5511977776666', 'telefone confirmado pelo supervisor vale como o do contato');
+await answered(bySup.data.callId);
+
+// Duração máxima: a ligação esquecida aberta cai sozinha.
+await patch({ maxMinutesPerCall: 1 });
+await sleep(1200);
+check((await row(bySup.data.callId)).status === 'answered', 'dentro do tempo, a ligação continua');
+await redis.hset(`v:call:${bySup.data.callId}`, 'answered', String(Date.now() - 90_000));
+check(!!(await until(async () => (await row(bySup.data.callId))?.endedAt, 'queda por tempo máximo')), 'passou do tempo máximo: a central encerra');
+
+// Minutos em 24 horas.
+await patch({ maxMinutesPerDay: 2 });
+await db.query(`UPDATE voice_calls SET "talkSeconds" = 200 WHERE id = $1`, [bySup.data.callId]);
+await sleep(200);
+const over = await call(ana, { conversationId: conv });
+check(over.status === 429 && /minutos/.test(over.data.message ?? ''), 'acabaram os minutos do dia: não liga mais');
+await patch({ maxMinutesPerDay: 0 });
+const free = await call(ana, { conversationId: conv });
+check(free.status === 201, '0 = sem limite de minutos');
+await answered(free.data.callId);
+await hangAll(free.data.callId);
+
+// Linha de outro setor: a Ana é do Suporte e do Comercial, não do Financeiro.
+const fin = await http('POST', '/api/channels', { type: 'voice', name: `Financeiro ${stamp}`, settings: { trunk: { host: 'sip.saida-teste.com.br', username: 'fin' }, defaultDepartmentId: D.Financeiro, voice: voice({}) } }, A);
+const other = await call(ana, { channelId: fin.data.id, conversationId: conv });
+check(other.status === 403 && /outro setor/.test(other.data.message ?? ''), 'atendente não sai pela linha de outro setor');
+const bySupFin = await call(sup, { channelId: fin.data.id, conversationId: conv });
+check(bySupFin.status !== 403, 'supervisor pode usar qualquer linha');
+if (bySupFin.status === 201) { await answered(bySupFin.data.callId); await hangAll(bySupFin.data.callId); }
+
+// Gravação que sobrou no Asterisk (falhou ao salvar): a central recolhe, guarda cifrada e apaga de lá, uma vez só.
+const leftover = `omni_${ok1.data.callId.replace(/-/g, '')}_9`;
+const audios = async () => (await db.query(`SELECT count(*)::int AS n FROM messages WHERE "conversationId" = (SELECT "conversationId" FROM voice_calls WHERE id = $1) AND meta->>'recordingName' = $2`, [ok1.data.callId, leftover])).rows[0].n;
+await ctl('stored', { name: leftover });
+check(!!(await until(async () => !(await ctl('state')).stored.includes(leftover), 'gravação esquecida recolhida', 15_000, 500)), 'gravação esquecida no Asterisk é recolhida e apagada de lá');
+check((await audios()) === 1, 'e fica guardada na conversa');
+await ctl('stored', { name: leftover });
+await until(async () => !(await ctl('state')).stored.includes(leftover), 'cópia repetida apagada', 15_000, 500);
+check((await audios()) === 1, 'a mesma gravação não é guardada duas vezes');
+
+// Deixa tudo como estava para os testes seguintes.
+for (const id of [CH, fin.data.id]) await http('PATCH', `/api/channels/${id}`, { active: false }, A);
+await state(ana, 'paused');
+await ctl('config', { customer: {} });
+mock.close?.(); redis.disconnect(); await db.end();
+if (fails) { console.error(`\n${fails} verificação(ões) falharam`); process.exit(1); }
+console.log('\nTodos os testes das travas de saída passaram');
+process.exit(0);

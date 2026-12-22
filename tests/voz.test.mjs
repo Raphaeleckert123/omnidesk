@@ -511,8 +511,8 @@ for (const d of '52998224725#') await ctl('dtmf', { chan: pid.chan, digit: d });
 await until(async () => (await ctl('state')).plays.some((p) => p.chan === pid.chan && p.media.endsWith('/menu')), 'menu após documento');
 check((await ctl('state')).plays.some((p) => p.chan === pid.chan && p.media.endsWith('/menu')), 'depois do documento segue para o menu');
 const linked = (await db.query('SELECT "customerId" FROM contacts WHERE id = $1', [pid.call.contactId])).rows[0]?.customerId;
-check(linked === cli.id, 'cliente identificado pelo documento: contato vinculado ao cadastro');
-check((await notesOf(pid.call.conversationId)).some((b) => b.includes('Cliente identificado pelo documento na URA: Cliente da URA')), 'nota para o atendente com o cliente identificado');
+check(linked === null, 'documento digitado não vincula sozinho (saber o CPF não prova quem ligou)');
+check((await notesOf(pid.call.conversationId)).some((b) => b.includes('é do cadastro de Cliente da URA')), 'o atendente recebe a sugestão para confirmar');
 await ctl('hangup', { chan: pid.chan });
 
 const pid2 = await ring('5521912340001');

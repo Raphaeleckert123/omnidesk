@@ -12,6 +12,8 @@ export class Contact {
   @Column({ length: 120 }) name: string;
   @Column({ type: 'varchar', length: 200, nullable: true }) email: string | null;
   @Column({ type: 'varchar', length: 30, nullable: true }) phone: string | null;
+  /** Telefone digitado por um atendente (não veio do canal): ligar para ele conta como discagem livre. */
+  @Column({ default: false }) phoneTyped: boolean;
   /** Cliente cadastrado reconhecido (pelo telefone ou pelo documento informado). */
   @Index() @Column({ type: 'uuid', nullable: true }) customerId: string | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;

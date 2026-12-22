@@ -42,6 +42,8 @@ const CALLBACK_ATTEMPTS = 3;
 const CALLBACK_RETRY_MS = Number(process.env.VOIP_CALLBACK_RETRY_MS) || 10 * 60_000;
 /** De quanto em quanto tempo se mede a qualidade do áudio das chamadas em conversa. */
 const QUALITY_MS = Math.max(1_000, Number(process.env.VOIP_QUALITY_MS) || 10_000);
+/** Há quanto tempo uma gravação precisa estar parada no Asterisk para ser considerada esquecida. */
+const ORPHAN_MS = Number(process.env.VOIP_ORPHAN_MS) || 10 * 60_000;
 /** Prazo para teclar a nota da pesquisa depois da pergunta. */
 const SURVEY_SECONDS = 10;
 type OverflowReason = 'timeout' | 'full' | 'empty' | 'closed';
@@ -111,12 +113,53 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     this.tick.unref();
     // Prazo de guarda das gravações (LGPD: não guardar mais que o necessário). Roda na líder, de hora em hora.
     const every = Math.max(1_000, Number(process.env.VOIP_RETENTION_CHECK_MS) || 3_600_000);
-    this.retention = setInterval(() => { if (this.ari.isLeader) void this.purgeRecordings().catch((e) => this.logger.error(`Prazo de guarda: ${(e as Error).message}`)); }, every);
+    this.retention = setInterval(() => {
+      if (!this.ari.isLeader) return;
+      void this.purgeRecordings().catch((e) => this.logger.error(`Prazo de guarda: ${(e as Error).message}`));
+      void this.reconcileRecordings().catch((e) => this.logger.error(`Gravações esquecidas: ${(e as Error).message}`));
+    }, every);
     this.retention.unref();
   }
 
   private retention?: NodeJS.Timeout;
+  private readonly orphans = new Map<string, number>();
+
+  /** Gravação que ficou no Asterisk (falha ao salvar): tenta de novo, para nada ficar em claro e fora do prazo. */
+  async reconcileRecordings() {
+    const seen = new Set<string>();
+    for (let node = 0; node < this.ari.nodeCount; node++) {
+      const stored = await this.ari.request<{ name: string }[]>(node, 'GET', '/recordings/stored').catch(() => []);
+      for (const { name } of Array.isArray(stored) ? stored : []) {
+        const key = `${node}:${name}`;
+        seen.add(key);
+        const since = this.orphans.get(key);
+        if (since === undefined) this.orphans.set(key, Date.now());
+        else if (Date.now() - since >= ORPHAN_MS) {
+          this.orphans.set(key, Date.now());
+          if (/^omni_i_[0-9a-f]{32}$/.test(name)) await this.internal.saveRecording(node, name);
+          else await this.saveRecording(node, name, 0);
+        }
+      }
+    }
+    for (const key of this.orphans.keys()) if (!seen.has(key)) this.orphans.delete(key);
+  }
   private purging = false;
+
+  /**
+   * Ligações entre ramais não têm linha: vale o prazo do interfone e, sem ele, o maior prazo das linhas — só quando
+   * todas têm prazo (apagar é irreversível, então na dúvida guarda).
+   */
+  private async purgeInternal(chans: Channel[]) {
+    let removed = 0;
+    for (const tenantId of new Set(chans.map((c) => c.tenantId))) {
+      const mine = chans.filter((c) => c.tenantId === tenantId);
+      const own = mine.find((c) => c.settings?.intercom)?.settings?.voice?.recordingRetentionDays ?? 0;
+      const lines = mine.filter((c) => !c.settings?.intercom).map((c) => c.settings?.voice?.recordingRetentionDays ?? 0);
+      const days = own || (lines.length && lines.every((d) => d > 0) ? Math.max(...lines) : 0);
+      if (days) removed += await this.internal.purgeRecordings(tenantId, new Date(Date.now() - days * 86_400_000), days);
+    }
+    return removed;
+  }
 
   /** Apaga as gravações mais antigas que o prazo de guarda do canal. A chamada e o histórico continuam. */
   async purgeRecordings() {
@@ -125,11 +168,17 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     let removed = 0;
     try {
       const chans = await this.channels.find({ where: { type: 'voice' } });
+      removed += await this.purgeInternal(chans);
       for (const ch of chans) {
         const days = ch.settings?.voice?.recordingRetentionDays ?? 0;
         if (!days) continue;
         const cutoff = new Date(Date.now() - days * 86_400_000);
-        const old = await this.calls.find({ where: { channelId: ch.id, recordingMediaId: Not(IsNull()), startedAt: LessThan(cutoff) }, take: 500 });
+        // Pela gravação principal OU por qualquer trecho (transferência) que tenha ficado só no histórico.
+        const old = await this.calls.createQueryBuilder('c')
+          .where('c.channelId = :ch AND c.startedAt < :cutoff', { ch: ch.id, cutoff })
+          .andWhere(`(c."recordingMediaId" IS NOT NULL OR EXISTS (SELECT 1 FROM messages m WHERE m."conversationId" = c."conversationId"
+            AND m."mediaId" IS NOT NULL AND m.meta->>'recording' = 'true' AND m.meta->>'callId' = c.id::text))`)
+          .take(500).getMany();
         for (const call of old) {
           // Uma chamada transferida tem uma gravação por trecho: todas as mensagens com áudio dela.
           const msgs = await this.messageRepo.createQueryBuilder('m')
@@ -138,7 +187,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
             .andWhere(`m.meta->>'recording' = 'true'`)
             .andWhere('m.mediaId IS NOT NULL')
             .getMany();
-          const ids = new Set([call.recordingMediaId!, ...msgs.map((m) => m.mediaId!)]);
+          const ids = new Set([call.recordingMediaId, ...msgs.map((m) => m.mediaId)].filter((id): id is string => !!id));
           for (const id of ids) {
             const media = await this.media.find(id);
             if (media) await this.media.remove(media);
@@ -469,9 +518,9 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       try { doc = cleanDocument(digits); } catch { /* inválido */ }
       const found = doc ? await this.customers.byDocument(call.tenantId, doc) : null;
       if (found) {
-        await this.contacts.update(call.contact, { customerId: found.id });
-        await this.note(conv, `👤 Cliente identificado pelo documento na URA: ${found.name}`, { event: 'customer', callId: call.id, customerId: found.id, by: 'document' }, true);
-        await this.messaging.emitConversation(conv.id);
+        // Saber o CPF de alguém não prova quem está ligando: fica como sugestão, o vínculo é do atendente.
+        await this.store.patchCall(call.id, { doccust: found.id });
+        await this.note(conv, `👤 O documento digitado na URA é do cadastro de ${found.name}. Confirme quem está falando antes de vincular (Cliente › Buscar).`, { event: 'customer', callId: call.id, customerId: found.id, by: 'document', suggested: true }, true);
       } else {
         await this.note(conv, doc ? `Documento informado na URA sem cadastro: ${maskDocument(doc)}` : 'Documento informado na URA é inválido', { event: 'customer', callId: call.id, by: 'document', found: false }, true);
       }
@@ -480,7 +529,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     }
     const channel = await this.channels.findOneBy({ id: call.channelId });
     if (!channel) return;
-    await this.menuOrQueue({ ...call, step: '', digits: '', ivrUntil: 0 }, channel);
+    await this.menuOrQueue((await this.store.getCall(call.id)) ?? { ...call, step: '', digits: '', ivrUntil: 0 }, channel);
   }
 
   /** Coloca a chamada numa fila (id de fila ou de setor; sem uma válida, a primeira da empresa). */
@@ -574,8 +623,9 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     let p = base;
     if (!rules) return p;
     const contact = await this.contacts.findOneBy({ id: call.contact, tenantId: call.tenantId });
-    if (rules.tags?.length && contact?.customerId) {
-      const customer = await this.customerRepo.findOneBy({ id: contact.customerId, tenantId: call.tenantId });
+    const customerId = contact?.customerId ?? call.doccust;
+    if (rules.tags?.length && customerId) {
+      const customer = await this.customerRepo.findOneBy({ id: customerId, tenantId: call.tenantId });
       for (const t of rules.tags) if (customer?.tagIds?.includes(t.tagId)) p = Math.max(p, t.priority);
     }
     if (rules.repeatMinutes) {
@@ -683,6 +733,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     try { num = cb ? parseNumber(cb.number, rules.countryCodes) : null; } catch { num = null; }
     const refused = !cb || cb.status !== 'pending' ? 'retorno cancelado'
       : !channel?.settings?.trunk?.host || !rules.enabled || !num || checkAllowed(num, rules) ? 'ligação de saída não permitida'
+      : rules.maxMinutesPerDay && (await this.outboundSeconds(call.tenantId)) >= rules.maxMinutesPerDay * 60 ? 'limite diário de minutos'
       : !(await this.store.bump(`out:d:${call.tenantId}:${new Date().toISOString().slice(0, 10)}`, 2 * 86_400, rules.maxPerDay)) ? 'limite diário de ligações' : '';
     if (refused || !cb || !num) {
       await this.ari.quiet(call.node, 'DELETE', `/channels/${agentChan}`);
@@ -1276,6 +1327,11 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const call = await this.calls.findOneBy({ id: callId });
     if (!call) return;
     try {
+      // Já salva antes (só faltou apagar do Asterisk): não duplica.
+      if (await this.messageRepo.createQueryBuilder('m').where('m.conversationId = :conv', { conv: call.conversationId }).andWhere(`m.meta->>'recordingName' = :name`, { name }).getExists()) {
+        await this.ari.quiet(node, 'DELETE', `/recordings/stored/${name}`);
+        return;
+      }
       const file = await this.ari.request<Buffer>(node, 'GET', `/recordings/stored/${name}/file`);
       if (!Buffer.isBuffer(file) || file.length < 44) throw new Error('arquivo vazio');
       const { media } = await this.media.save(
@@ -1287,7 +1343,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       if (conv) {
         const msg = await this.messaging.save(conv, {
           senderType: 'system', type: 'audio', mediaId: media.id, internal: true,
-          body: `Gravação da chamada${duration ? ` (${fmtDuration(Math.round(duration))})` : ''}`, meta: { callId: call.id, recording: true },
+          body: `Gravação da chamada${duration ? ` (${fmtDuration(Math.round(duration))})` : ''}`, meta: { callId: call.id, recording: true, recordingName: name },
         });
         await this.messaging.publish(conv, msg);
       }
@@ -1335,6 +1391,12 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
             continue;
           }
           if (c.status === 'answered' && now - (c.sampledAt || c.answered) >= QUALITY_MS) void this.run(c.chan, () => this.sampleQuality(c));
+          // Ligação de saída longa demais (esquecida aberta, ou fraude): encerra no tempo máximo do canal.
+          const maxMinutes = c.dir === 'out' && c.status === 'answered' ? outboundRules(channel?.settings?.voice?.outbound).maxMinutesPerCall : 0;
+          if (maxMinutes && c.answered && now - c.answered > maxMinutes * 60_000) {
+            void this.run(c.chan, () => this.hangupCustomer(c, `tempo máximo de ${maxMinutes} min`));
+            continue;
+          }
           if (c.cb && c.status === 'queued') {
             if (now - c.started > 24 * 3600_000) void this.run(c.chan, () => this.finish(c, 'retorno expirado'));
             continue;
@@ -1529,19 +1591,21 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       if (!(await this.canSeeConversation(user, source))) throw new ForbiddenException('Você não tem acesso a esta conversa');
       sourceContact = await this.contacts.findOneBy({ id: source.contactId, tenantId });
     }
-    const contactNumber = sourceContact?.phone || (sourceContact?.channelType === 'voice' || sourceContact?.channelType === 'whatsapp' ? sourceContact.externalId : '');
+    // Número que veio pelo próprio canal (ligação/WhatsApp). Telefone digitado por atendente não vale como "do contato".
+    const phoneTyped = !!sourceContact?.phoneTyped;
+    const channelNumber = sourceContact && (sourceContact.channelType === 'voice' || sourceContact.channelType === 'whatsapp')
+      && (!phoneTyped || (await this.conversations.existsBy({ tenantId, contactId: sourceContact.id, lastInboundAt: Not(IsNull()) })))
+      ? sourceContact.externalId : '';
+    const contactNumber = sourceContact?.phone || channelNumber;
+    const trusted = [phoneTyped ? '' : sourceContact?.phone, channelNumber].filter((n): n is string => !!n);
     const typed = (dto.number ?? '').trim();
     const input = typed || contactNumber || '';
     if (!input) throw new BadRequestException('Este contato não tem telefone. Digite o número.');
 
     // 2) Canal de voz (tronco) usado para sair.
-    const channel = dto.channelId
-      ? await this.channels.findOneBy({ id: dto.channelId, tenantId, type: 'voice', active: true })
-      : (source && (await this.channels.findOneBy({ id: source.channelId, tenantId, type: 'voice', active: true })))
-        || (await this.channels.findOne({ where: { tenantId, type: 'voice', active: true }, order: { createdAt: 'ASC' } }));
-    if (!channel) throw new NotFoundException('Sua empresa não tem um canal de voz ativo');
+    const channel = await this.outboundChannel(user, source, dto.channelId);
     const rules = outboundRules(channel.settings?.voice?.outbound);
-    if (!rules.enabled) throw new ForbiddenException('Ligações de saída estão desligadas neste canal. O administrador libera em Canais › Voz.');
+    if (!rules.enabled) throw new ForbiddenException('Ligações de saída estão desligadas neste canal. O administrador libera em Configurações › Telefonia (PABX).');
     if (!channel.settings?.trunk?.host) throw new BadRequestException('O canal de voz não tem operadora (tronco) configurada');
 
     // 3) Número: formato, tipo liberado, discagem livre.
@@ -1552,10 +1616,14 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       if (err instanceof NumberError) throw new BadRequestException(err.message);
       throw err;
     }
-    const fromContact = !!contactNumber && !!sourceContact && (!typed || numberVariants(num).includes(contactNumber.replace(/[^\d+]/g, '')) || this.sameNumber(contactNumber, num.e164, rules.countryCodes));
+    const fromContact = trusted.some((n) => numberVariants(num).includes(n.replace(/[^\d+]/g, '')) || this.sameNumber(n, num.e164, rules.countryCodes));
     if (!fromContact) {
       const allowed = rules.manualDial === 'everyone' || (rules.manualDial === 'supervisors' && isSupervisor(user));
-      if (!allowed) throw new ForbiddenException('Você só pode ligar para contatos das suas conversas. Peça ao supervisor para liberar a discagem livre.');
+      if (!allowed) {
+        throw new ForbiddenException(phoneTyped && !typed
+          ? 'Este telefone foi digitado à mão (não veio do canal). Peça ao supervisor para ligar ou para confirmar o número no contato.'
+          : 'Você só pode ligar para contatos das suas conversas. Peça ao supervisor para liberar a discagem livre.');
+      }
     }
     const blocked = checkAllowed(num, rules);
     if (blocked) {
@@ -1591,6 +1659,10 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       const maxCalls = channel.settings?.trunk?.maxCalls;
       if (maxCalls && live.filter((c) => c.channelId === channel.id && !this.isWaitingCallback(c)).length >= maxCalls) {
         throw new HttpException('Todas as linhas da operadora estão ocupadas', HttpStatus.TOO_MANY_REQUESTS);
+      }
+      if (rules.maxMinutesPerDay && (await this.outboundSeconds(tenantId)) >= rules.maxMinutesPerDay * 60) {
+        await this.audit.log({ tenantId, userId: user.id, action: 'voice.outbound_blocked', entity: 'channel', entityId: channel.id, meta: { number: num.e164, reason: 'limite de minutos' } });
+        throw new HttpException(`A empresa chegou ao limite de ${rules.maxMinutesPerDay} minutos de ligações de saída nas últimas 24 horas`, HttpStatus.TOO_MANY_REQUESTS);
       }
       if (!(await this.store.bump(hourKey, 3_700, rules.maxPerAgentHour))) {
         await this.audit.log({ tenantId, userId: user.id, action: 'voice.outbound_blocked', entity: 'channel', entityId: channel.id, meta: { number: num.e164, reason: 'limite por hora' } });
@@ -1747,6 +1819,36 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   private outRr = 0;
+
+  /** Tempo de conversa em ligações de saída nas últimas 24 horas (as em andamento contam até agora). */
+  private async outboundSeconds(tenantId: string) {
+    const [row] = await this.calls.query(
+      `SELECT COALESCE(SUM(COALESCE("talkSeconds", EXTRACT(EPOCH FROM COALESCE("endedAt", now()) - "answeredAt"))), 0)::int AS s
+       FROM voice_calls WHERE "tenantId" = $1 AND direction = 'out' AND "answeredAt" IS NOT NULL AND "startedAt" > now() - interval '24 hours'`,
+      [tenantId],
+    );
+    return Number(row?.s ?? 0);
+  }
+
+  /**
+   * Linha por onde a ligação sai. Com mais de uma linha, o atendente não escolhe a de outro setor (cada uma tem
+   * as suas regras: a de um setor pode liberar o que as outras bloqueiam). A da própria conversa sempre pode.
+   */
+  private async outboundChannel(user: AuthUser, source: Conversation | null, wanted?: string) {
+    const tenantId = user.tenantId;
+    const all = await this.channels.find({ where: { tenantId, type: 'voice', active: true }, order: { createdAt: 'ASC' } });
+    const lines = all.filter((c) => c.settings?.trunk?.host && outboundRules(c.settings.voice?.outbound).enabled);
+    const mine = async (c: Channel) => isSupervisor(user) || lines.length < 2 || !c.settings?.defaultDepartmentId || c.id === source?.channelId
+      || (await this.members.existsBy({ tenantId, userId: user.id, departmentId: c.settings.defaultDepartmentId }));
+    let channel = all.find((c) => c.id === (wanted ?? source?.channelId));
+    if (!channel && !wanted) {
+      for (const c of lines) if (await mine(c)) { channel = c; break; }
+      channel ??= all[0];
+    }
+    if (!channel) throw new NotFoundException('Sua empresa não tem um canal de voz ativo');
+    if (!(await mine(channel))) throw new ForbiddenException('Esta linha é de outro setor. Use a linha do seu setor.');
+    return channel;
+  }
 
   private sameNumber(a: string, e164: string, countryCodes: string[]) {
     try {
@@ -1983,7 +2085,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   async history(user: AuthUser, limit = 100) {
-    const rows = await this.calls.find({ where: { tenantId: user.tenantId, ...(isSupervisor(user) ? {} : { agentUserId: user.id }) }, order: { startedAt: 'DESC' }, take: Math.min(limit, 500) });
+    const rows = await this.calls.find({ where: { tenantId: user.tenantId, ...(isSupervisor(user) ? {} : { agentUserId: user.id }) }, order: { startedAt: 'DESC' }, take: Math.min(Math.max(Math.trunc(limit), 1), 500) });
     return rows;
   }
 

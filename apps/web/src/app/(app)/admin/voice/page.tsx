@@ -33,7 +33,7 @@ interface VoiceChannel {
 type Transport = 'udp' | 'tcp' | 'tls';
 interface Outbound {
   enabled?: boolean; mobile?: boolean; landline?: boolean; tollFree?: boolean; international?: boolean; countryCodes?: string[];
-  blockedPrefixes?: string[]; maxPerAgentHour?: number; maxConcurrent?: number; maxPerDay?: number;
+  blockedPrefixes?: string[]; maxPerAgentHour?: number; maxConcurrent?: number; maxPerDay?: number; maxMinutesPerCall?: number; maxMinutesPerDay?: number;
   manualDial?: 'nobody' | 'supervisors' | 'everyone'; dialFormat?: 'e164' | 'ddd' | 'zero_ddd' | 'csp'; csp?: string; onlyBusinessHours?: boolean;
 }
 
@@ -44,7 +44,7 @@ interface Form {
   ai: ChannelAi; defaultDepartmentId: string; ivr: IvrOption[]; ivrTimeoutSeconds: string; identifyDocument: boolean; record: boolean; maxWaitSeconds: string;
   overflowDepartmentId: string; wrapUpSeconds: string; ringSeconds: string; slaSeconds: string; retention: string;
   out: Required<Pick<Outbound, 'enabled' | 'mobile' | 'landline' | 'tollFree' | 'international' | 'manualDial' | 'dialFormat' | 'onlyBusinessHours'>>;
-  outCountries: string; outBlocked: string; outHour: string; outConcurrent: string; outDay: string; outCsp: string;
+  outCountries: string; outBlocked: string; outHour: string; outConcurrent: string; outDay: string; outCsp: string; outCallMin: string; outDayMin: string;
   defaultQueueId: string; priorityTags: { tagId: string; priority: number }[]; repeatMinutes: string; openConversation: boolean;
 }
 
@@ -98,7 +98,7 @@ export default function VoiceAdminPage() {
         onlyBusinessHours: !!o?.onlyBusinessHours,
       },
       outCountries: (o?.countryCodes ?? []).join(', '), outBlocked: (o?.blockedPrefixes ?? []).join(', '),
-      outHour: String(o?.maxPerAgentHour ?? 60), outConcurrent: String(o?.maxConcurrent ?? 10), outDay: String(o?.maxPerDay ?? 2000), outCsp: o?.csp ?? '',
+      outHour: String(o?.maxPerAgentHour ?? 60), outConcurrent: String(o?.maxConcurrent ?? 10), outDay: String(o?.maxPerDay ?? 2000), outCsp: o?.csp ?? '', outCallMin: String(o?.maxMinutesPerCall ?? 180), outDayMin: String(o?.maxMinutesPerDay ?? 10000),
       ai: c?.settings.ai ?? DEFAULT_CHANNEL_AI, defaultDepartmentId: c?.settings.defaultDepartmentId ?? '', ivr: v?.ivr ?? [],
       ivrTimeoutSeconds: String(v?.ivrTimeoutSeconds ?? 6), identifyDocument: !!v?.identifyDocument, record: v?.record ?? true, maxWaitSeconds: String(v?.maxWaitSeconds ?? 600),
       overflowDepartmentId: v?.overflowDepartmentId ?? '', wrapUpSeconds: String(v?.wrapUpSeconds ?? 10), ringSeconds: String(v?.ringSeconds ?? 20),
@@ -132,6 +132,7 @@ export default function VoiceAdminPage() {
         outbound: {
           ...form.out, countryCodes: list(form.outCountries), blockedPrefixes: list(form.outBlocked),
           maxPerAgentHour: num(form.outHour, 60), maxConcurrent: num(form.outConcurrent, 10), maxPerDay: num(form.outDay, 2000),
+          maxMinutesPerCall: num(form.outCallMin, 180), maxMinutesPerDay: num(form.outDayMin, 10000),
           ...(form.out.dialFormat === 'csp' ? { csp: form.outCsp.trim() } : {}),
         },
       },
@@ -347,7 +348,7 @@ export default function VoiceAdminPage() {
                   ))}
                 </div>
                 {form.out.international && (
-                  <Field label="Países liberados (DDI)" hint="Ex.: 1, 351. Vazio = todos (cuidado: é onde acontece a fraude de tarifação).">
+                  <Field label="Países liberados (DDI)" hint="Ex.: 1, 351. Obrigatório: só esses países (é nas ligações para fora que acontece a fraude de tarifação).">
                     <Input value={form.outCountries} onChange={(e) => setForm({ ...form, outCountries: e.target.value })} />
                   </Field>
                 )}
@@ -355,6 +356,10 @@ export default function VoiceAdminPage() {
                   <Field label="Por atendente/hora"><Input value={form.outHour} onChange={(e) => setForm({ ...form, outHour: e.target.value })} /></Field>
                   <Field label="Ao mesmo tempo"><Input value={form.outConcurrent} onChange={(e) => setForm({ ...form, outConcurrent: e.target.value })} /></Field>
                   <Field label="Por dia (empresa)"><Input value={form.outDay} onChange={(e) => setForm({ ...form, outDay: e.target.value })} /></Field>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Duração máxima (min)" hint="A ligação cai ao passar disso. 0 = sem limite"><Input value={form.outCallMin} onChange={(e) => setForm({ ...form, outCallMin: e.target.value })} /></Field>
+                  <Field label="Minutos em 24 h (empresa)" hint="0 = sem limite"><Input value={form.outDayMin} onChange={(e) => setForm({ ...form, outDayMin: e.target.value })} /></Field>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Digitar número livre" hint="Ligar para o contato da conversa é sempre permitido">

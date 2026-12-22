@@ -329,6 +329,12 @@ omni --profile voz up -d --build
 Em produção o Asterisk usa a rede do próprio servidor (`network_mode: host`) para o áudio não passar por NAT do
 Docker. A interface de controle (ARI) escuta só em `172.31.255.1`, uma rede interna que só a API alcança.
 
+### Cifrar o áudio (recomendado)
+
+O tronco padrão é UDP com áudio aberto: quem estiver no caminho consegue ouvir e ver as teclas digitadas. Se a
+operadora oferecer, use no canal o transporte **TLS** com **áudio cifrado (SRTP)**. Sabendo a faixa de IPs de onde
+vem o áudio dela, libere o RTP no firewall só para essa faixa e para as redes dos atendentes.
+
 ### Firewall
 
 ```sh

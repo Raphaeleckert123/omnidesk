@@ -452,7 +452,7 @@ export class ConversationsService {
       let contact = await findWhatsAppContact(em.getRepository(Contact), user.tenantId, phone);
       if (!contact) {
         contact = await em.save(Contact, em.create(Contact, {
-          tenantId: user.tenantId, channelType: 'whatsapp', externalId: phone, phone, name: dto.name?.trim().slice(0, 120) || phone,
+          tenantId: user.tenantId, channelType: 'whatsapp', externalId: phone, phone, phoneTyped: !isSupervisor(user), name: dto.name?.trim().slice(0, 120) || phone,
         }));
       }
       await em.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`contact:${contact.id}`]);
@@ -716,7 +716,16 @@ export class ConversationsService {
   async updateContact(user: AuthUser, conversationId: string, dto: UpdateContactDto) {
     const conv = await this.findAccessible(user, conversationId);
     const patch = Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined));
-    if (Object.keys(patch).length) await this.contacts.update({ id: conv.contactId, tenantId: user.tenantId }, patch);
+    if (Object.keys(patch).length) {
+      const before = await this.contacts.findOneByOrFail({ id: conv.contactId, tenantId: user.tenantId });
+      const phoneChanged = typeof patch.phone === 'string' && patch.phone !== (before.phone ?? '');
+      if (phoneChanged) Object.assign(patch, { phoneTyped: !!patch.phone && !isSupervisor(user) });
+      await this.contacts.update({ id: conv.contactId, tenantId: user.tenantId }, patch);
+      await this.audit.log({
+        tenantId: user.tenantId, userId: user.id, action: 'contact.update', entity: 'contact', entityId: conv.contactId,
+        meta: { fields: Object.keys(dto).filter((k) => (dto as Record<string, unknown>)[k] !== undefined), ...(phoneChanged ? { phoneFrom: before.phone, phoneTo: patch.phone } : {}) },
+      });
+    }
     await this.messaging.emitConversation(conv.id);
     return this.messaging.view(conv.id);
   }

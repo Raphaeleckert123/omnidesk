@@ -1,8 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { TranscriptionService } from '../ai/transcription.service.js';
+import { AuditService } from '../audit/audit.service.js';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
-import { In, Repository } from 'typeorm';
+import { In, IsNull, LessThan, Not, Repository } from 'typeorm';
 import { isSupervisor, sel, type AuthUser } from '../common/types.js';
 import { config } from '../config.js';
 import { InternalCall, User } from '../entities/index.js';
@@ -51,6 +52,7 @@ export class InternalCallsService {
     private readonly store: AcdStore,
     private readonly asteriskConfig: AsteriskConfigService,
     private readonly media: MediaService,
+    private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
     private readonly transcription: TranscriptionService,
     @InjectRepository(User) private readonly users: Repository<User>,
@@ -207,6 +209,18 @@ export class InternalCallsService {
     this.notify({ ...call, status: call.status }, true);
   }
 
+  /** Apaga as gravações entre ramais mais antigas que o prazo. A ligação continua no histórico. */
+  async purgeRecordings(tenantId: string, cutoff: Date, days: number) {
+    const old = await this.calls.find({ where: { tenantId, recordingMediaId: Not(IsNull()), startedAt: LessThan(cutoff) }, take: 500 });
+    for (const call of old) {
+      const media = await this.media.find(call.recordingMediaId!);
+      if (media) await this.media.remove(media);
+      await this.calls.update(call.id, { recordingMediaId: null });
+    }
+    if (old.length) await this.audit.log({ tenantId, userId: null, action: 'voice.recordings_purged', entity: 'internal_call', meta: { calls: old.length, days } });
+    return old.length;
+  }
+
   /** Gravação pronta: guarda cifrada (como as das chamadas de clientes) e apaga do Asterisk. */
   async saveRecording(node: number, name: string) {
     const m = /^omni_i_([0-9a-f]{32})$/.exec(name);
@@ -215,6 +229,10 @@ export class InternalCallsService {
     const id = `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
     const call = await this.calls.findOneBy({ id });
     if (!call) return;
+    if (call.recordingMediaId) { // já salva (só faltou apagar do Asterisk)
+      await this.ari.quiet(node, 'DELETE', `/recordings/stored/${name}`);
+      return;
+    }
     try {
       const file = await this.ari.request<Buffer>(node, 'GET', `/recordings/stored/${name}/file`);
       if (!Buffer.isBuffer(file) || file.length < 44) throw new Error('arquivo vazio');

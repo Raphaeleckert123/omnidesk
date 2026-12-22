@@ -160,6 +160,7 @@ export function startMockAri({ port = 4020, password }) {
       }
       if (p === '/control/agent') { st.agents.set(b.endpoint, { ...(st.agents.get(b.endpoint) ?? {}), ...b }); return send(200, {}); }
       if (p === '/control/config') { Object.assign(st, b); return send(200, {}); }
+      if (p === '/control/stored') { st.stored.set(b.name, WAV); return send(200, {}); } // gravação que "sobrou" no Asterisk
       if (p === '/control/drop-socket') { for (const ws of sockets) ws.terminate(); return send(200, {}); }
       if (p === '/control/state') {
         return send(200, {
@@ -279,6 +280,7 @@ export function startMockAri({ port = 4020, password }) {
       }
       return send(404, {});
     }
+    if (res0 === 'recordings' && id === 'stored' && !sub && m === 'GET') return send(200, [...st.stored.keys()].map((name) => ({ name, format: 'wav' })));
     if (res0 === 'recordings' && id === 'stored') {
       const name = sub;
       if (!st.stored.has(name)) return send(404, { message: 'Recording not found' });
