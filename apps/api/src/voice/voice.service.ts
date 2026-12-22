@@ -27,7 +27,7 @@ import { VoiceReportsService } from './voice-reports.service.js';
 import { AcdStore, queueScore, type AgentState, type AgentVoiceStatus, type LiveCall } from './acd.store.js';
 import { TALK_BRIDGE, AriClient, AriError, type AriChannel, type AriEvent, RECORDING_COLLECT_MS } from './ari.client.js';
 import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredentials, channelIdFromEndpoint, intercomEndpoint, intercomSipPassword, trunkEndpoint } from './asterisk-config.service.js';
-import { checkAllowed, dialString, failureText, NumberError, numberVariants, outboundRules, parseNumber, OPERATOR_FAILURES } from './outbound.js';
+import { checkAllowed, dialString, failureText, NumberError, numberVariants, outboundRules, parseNumber, OPERATOR_FAILURES, type Dialing } from './outbound.js';
 import { promptPath, queueSounds, type PromptName, type QueuePromptName, installDefaultSounds, recordingNotice } from './prompts.js';
 import { TenantStatusService } from '../common/tenant-status.service.js';
 
@@ -434,12 +434,13 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     if (!contact && from !== 'anonimo') {
       // A operadora pode mandar o número em outro formato (+55, 0 + DDD...): acha o contato de ligações anteriores.
       try {
-        contact = await this.contacts.findOne({ where: { tenantId, channelType: 'voice', externalId: In(numberVariants(parseNumber(from))) } });
+        const rules = outboundRules(channel.settings?.voice?.outbound);
+        contact = await this.contacts.findOne({ where: { tenantId, channelType: 'voice', externalId: In(numberVariants(parseNumber(from, rules), rules.localDdd)) } });
       } catch { /* número fora do padrão brasileiro: segue com o formato recebido */ }
     }
     if (!contact) {
       contact = await this.contacts.save(this.contacts.create({
-        tenantId, channelType: 'voice', externalId: from, phone: from === 'anonimo' ? null : from,
+        tenantId, channelType: 'voice', externalId: from, phone: from === 'anonimo' ? null : this.withLocalDdd(from, channel),
         name: (chan.caller?.name && chan.caller.name !== from ? chan.caller.name : from === 'anonimo' ? 'Número privado' : from).slice(0, 120),
       }));
     }
@@ -668,7 +669,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const rules = outboundRules(channel.settings?.voice?.outbound);
     if (!rules.enabled) return null;
     try {
-      const n = parseNumber(call.from, rules.countryCodes);
+      const n = parseNumber(call.from, rules);
       return checkAllowed(n, rules) ? null : n.e164;
     } catch {
       return null;
@@ -748,7 +749,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const channel = await this.channels.findOneBy({ id: call.channelId });
     const rules = outboundRules(channel?.settings?.voice?.outbound);
     let num;
-    try { num = cb ? parseNumber(cb.number, rules.countryCodes) : null; } catch { num = null; }
+    try { num = cb ? parseNumber(cb.number, rules) : null; } catch { num = null; }
     const refused = !cb || cb.status !== 'pending' ? 'retorno cancelado'
       : !channel?.settings?.trunk?.host || !rules.enabled || !num || checkAllowed(num, rules) ? 'ligação de saída não permitida'
       : rules.maxMinutesPerDay && (await this.outboundSeconds(call.tenantId)) >= rules.maxMinutesPerDay * 60 ? 'limite diário de minutos'
@@ -1657,12 +1658,12 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     // 3) Número: formato, tipo liberado, discagem livre.
     let num;
     try {
-      num = parseNumber(input, rules.countryCodes);
+      num = parseNumber(input, rules);
     } catch (err) {
       if (err instanceof NumberError) throw new BadRequestException(err.message);
       throw err;
     }
-    const fromContact = trusted.some((n) => numberVariants(num).includes(n.replace(/[^\d+]/g, '')) || this.sameNumber(n, num.e164, rules.countryCodes));
+    const fromContact = trusted.some((n) => numberVariants(num, rules.localDdd).includes(n.replace(/[^\d+]/g, '')) || this.sameNumber(n, num.e164, rules));
     if (!fromContact) {
       const allowed = rules.manualDial === 'everyone' || (rules.manualDial === 'supervisors' && isSupervisor(user));
       if (!allowed) {
@@ -1725,7 +1726,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       if (prev === 'wrapup') await this.store.clearWrapUp(user.id);
 
       // 6) Contato e conversa de voz (a ligação fica registrada como qualquer chamada).
-      const variants = numberVariants(num);
+      const variants = numberVariants(num, rules.localDdd);
       let contact = await this.contacts.findOne({ where: { tenantId, channelType: 'voice', externalId: In(variants) } });
       if (!contact) {
         contact = await this.contacts.save(this.contacts.create({
@@ -1837,7 +1838,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     let dial: string;
     try {
       // O número já passou pelas regras da linha original; a reserva só muda o formato que a operadora dela espera.
-      dial = dialString(parseNumber(call.to, outboundRules(line.settings.voice?.outbound).countryCodes), outboundRules(backup.settings.voice?.outbound));
+      dial = dialString(parseNumber(call.to, outboundRules(line.settings.voice?.outbound)), outboundRules(backup.settings.voice?.outbound));
     } catch {
       return false;
     }
@@ -1938,9 +1939,15 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     return channel;
   }
 
-  private sameNumber(a: string, e164: string, countryCodes: string[]) {
+  /** Operadora que identifica ligação local sem o DDD: guarda o telefone completo, para reconhecer o cliente. */
+  private withLocalDdd(from: string, channel: Channel) {
+    const ddd = outboundRules(channel.settings?.voice?.outbound).localDdd;
+    return ddd && /^(9\d{8}|[2-5]\d{7})$/.test(from) ? ddd + from : from;
+  }
+
+  private sameNumber(a: string, e164: string, dialing: Dialing) {
     try {
-      return parseNumber(a, countryCodes).e164 === e164;
+      return parseNumber(a, dialing).e164 === e164;
     } catch {
       return false;
     }

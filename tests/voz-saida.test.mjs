@@ -158,6 +158,60 @@ const none = await call(ana, { conversationId: conv });
 check((await ended(none.data.callId)).hangupCause === 'operadora indisponível' && (await dialled(none.data.callId)).length === 1, 'sem linha reserva, encerra como antes');
 await ctl('config', { customer: { mode: 'answer', delayMs: 60 } });
 
+// Número digitado pela metade: a linha completa o DDD local e o código da operadora de longa distância.
+const { parseNumber, dialString, numberVariants, outboundRules } = await import('../apps/api/dist/voice/outbound.js');
+const linha = outboundRules({ localDdd: '51', csp: '15', countryCodes: ['1', '351'] });
+const lê = (n, r = linha) => { try { return parseNumber(n, r).e164; } catch (e) { return e.message; } };
+for (const [digitado, esperado, o_que] of [
+  ['99999-8888', '+5551999998888', 'celular sem DDD ganha o DDD local'],
+  ['3333 4444', '+555133334444', 'fixo sem DDD também'],
+  ['+55 99999-8888', '+5551999998888', '+55 sem DDD também'],
+  ['(11) 98888-7777', '+5511988887777', 'quem digita o DDD continua mandando'],
+  ['00 55 11 98888-7777', '+5511988887777', '00 55 é o Brasil'],
+  ['00 351 912 345 678', '+351912345678', '00 vale como +'],
+  ['0015 351 912 345 678', '+351912345678', 'operadora digitada no meio é entendida'],
+  ['00 1 512 555 0100', '+15125550100', 'EUA com código de área 512 não é confundido com a operadora 15'],
+  ['00 15 1 212 555 0100', '+12125550100', 'operadora 15 + EUA'],
+  ['\u202a+55 51 99999\u20118888\u202c', '+5551999998888', 'número colado do WhatsApp, com marcas invisíveis'],
+]) check(lê(digitado) === esperado, `${o_que} (${lê(digitado)})`);
+check(/inclua o DDD/.test(lê('99999-8888', outboundRules({}))), 'sem DDD local na linha, continua pedindo o DDD');
+check(/EUA/.test(lê('+1 212 555 01000')), 'número dos EUA com dígito a mais é recusado (não liga para outro)');
+const sai = (n, extra) => { const r = outboundRules({ localDdd: '51', csp: '15', countryCodes: ['351'], ...extra }); return dialString(parseNumber(n, r), r); };
+for (const [digitado, extra, esperado, o_que] of [
+  ['99999-8888', {}, '51999998888', 'ligação local vai sem código de operadora'],
+  ['11 98888-7777', {}, '01511988887777', 'outro DDD: 0 + operadora + DDD + número'],
+  ['+351 912 345 678', {}, '0015351912345678', 'internacional: 00 + operadora + DDI + número'],
+  ['99999-8888', { dialFormat: 'zero_ddd' }, '051999998888', 'linha que pede 0 + DDD continua assim na local'],
+  ['0800 123 4567', {}, '08001234567', '0800 não leva operadora'],
+  ['11 98888-7777', { dialFormat: 'e164' }, '+5511988887777', 'formato +55 não leva operadora'],
+  ['51 99999-8888', { dialFormat: 'csp', localDdd: '' }, '01551999998888', 'linha antiga no formato com operadora, sem DDD local: como antes'],
+  ['11 98888-7777', { csp: '' }, '11988887777', 'sem operadora configurada, nada muda'],
+]) check(sai(digitado, extra) === esperado, `${o_que} (${sai(digitado, extra)})`);
+check(numberVariants(parseNumber('5133334444'), '51').includes('33334444') && !numberVariants(parseNumber('1133334444'), '51').includes('33334444'), 'contato salvo sem DDD só é o mesmo número no DDD local');
+
+check((await patch({ localDdd: '20' })).status === 400, 'DDD local que não existe é recusado');
+check((await patch({ localDdd: '51', csp: '15' })).status === 200, 'linha com DDD local e operadora de longa distância');
+const sent = async (id) => (await ctl('state')).dials.find((d) => d.callId === id)?.number;
+for (const [digitado, numero, discado, o_que] of [
+  ['99999-8888', '+5551999998888', '51999998888', 'atendente digita só o número: sai para o DDD local'],
+  ['11 98888-7777', '+5511988887777', '01511988887777', 'outro DDD: a operadora entra sozinha'],
+]) {
+  const r = await call(sup, { number: digitado });
+  await answered(r.data.callId);
+  check(r.status === 201 && r.data.number === numero && (await sent(r.data.callId)) === discado, `${o_que} (${r.data.number} → ${await sent(r.data.callId)})`);
+  await hangAll(r.data.callId);
+}
+// Operadora que identifica ligação local sem o DDD.
+const curta = await ctl('call', { trunk: TRUNK, from: '33334444', exten: '1130000000', name: '' });
+const dela = await until(async () => (await db.query(`SELECT "conversationId", "contactId" FROM voice_calls WHERE "fromNumber" = '33334444'`)).rows[0], 'ligação sem DDD registrada');
+await sleep(200);
+await ctl('hangup', { chan: curta.chan });
+await sleep(400);
+check((await db.query('SELECT phone FROM contacts WHERE id = $1', [dela.contactId])).rows[0].phone === '5133334444', 'quem liga sem o DDD fica com o telefone completo no contato');
+const retorno = await call(sup, { conversationId: dela.conversationId });
+check(retorno.status === 201 && retorno.data.number === '+555133334444', `e dá para retornar da conversa (${retorno.data.number ?? retorno.data.message})`);
+if (retorno.status === 201) { await answered(retorno.data.callId); await hangAll(retorno.data.callId); }
+
 // Gravação que sobrou no Asterisk (falhou ao salvar): a central recolhe, guarda cifrada e apaga de lá, uma vez só.
 const leftover = `omni_${ok1.data.callId.replace(/-/g, '')}_9`;
 const audios = async () => (await db.query(`SELECT count(*)::int AS n FROM messages WHERE "conversationId" = (SELECT "conversationId" FROM voice_calls WHERE id = $1) AND meta->>'recordingName' = $2`, [ok1.data.callId, leftover])).rows[0].n;

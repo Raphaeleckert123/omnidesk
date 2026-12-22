@@ -35,7 +35,7 @@ type Transport = 'udp' | 'tcp' | 'tls';
 interface Outbound {
   enabled?: boolean; mobile?: boolean; landline?: boolean; tollFree?: boolean; international?: boolean; countryCodes?: string[];
   blockedPrefixes?: string[]; maxPerAgentHour?: number; maxConcurrent?: number; maxPerDay?: number; maxMinutesPerCall?: number; maxMinutesPerDay?: number;
-  manualDial?: 'nobody' | 'supervisors' | 'everyone'; dialFormat?: 'e164' | 'ddd' | 'zero_ddd' | 'csp'; csp?: string; onlyBusinessHours?: boolean;
+  manualDial?: 'nobody' | 'supervisors' | 'everyone'; dialFormat?: 'e164' | 'ddd' | 'zero_ddd' | 'csp'; csp?: string; localDdd?: string; onlyBusinessHours?: boolean;
   backupChannelId?: string | null;
 }
 
@@ -46,7 +46,7 @@ interface Form {
   ai: ChannelAi; defaultDepartmentId: string; ivr: IvrOption[]; ivrTimeoutSeconds: string; identifyDocument: boolean; record: boolean; maxWaitSeconds: string;
   overflowDepartmentId: string; wrapUpSeconds: string; ringSeconds: string; slaSeconds: string; retention: string;
   out: Required<Pick<Outbound, 'enabled' | 'mobile' | 'landline' | 'tollFree' | 'international' | 'manualDial' | 'dialFormat' | 'onlyBusinessHours'>>;
-  outCountries: string; outBlocked: string; outHour: string; outConcurrent: string; outDay: string; outCsp: string; outCallMin: string; outDayMin: string; outBackup: string;
+  outCountries: string; outBlocked: string; outHour: string; outConcurrent: string; outDay: string; outCsp: string; outDdd: string; outCallMin: string; outDayMin: string; outBackup: string;
   defaultQueueId: string; priorityTags: { tagId: string; priority: number }[]; repeatMinutes: string; openConversation: boolean;
 }
 
@@ -126,11 +126,11 @@ export default function VoiceAdminPage() {
       slaSeconds: String(v?.slaSeconds ?? 20), retention: v?.recordingRetentionDays ? String(v.recordingRetentionDays) : '',
       out: {
         enabled: !!o?.enabled, mobile: o?.mobile ?? true, landline: o?.landline ?? true, tollFree: o?.tollFree ?? true,
-        international: !!o?.international, manualDial: o?.manualDial ?? 'supervisors', dialFormat: o?.dialFormat ?? 'ddd',
+        international: !!o?.international, manualDial: o?.manualDial ?? 'supervisors', dialFormat: o?.dialFormat === 'csp' ? 'ddd' : o?.dialFormat ?? 'ddd', // o código da operadora agora é um campo próprio
         onlyBusinessHours: !!o?.onlyBusinessHours,
       },
       outCountries: (o?.countryCodes ?? []).join(', '), outBlocked: (o?.blockedPrefixes ?? []).join(', '),
-      outHour: String(o?.maxPerAgentHour ?? 60), outConcurrent: String(o?.maxConcurrent ?? 10), outDay: String(o?.maxPerDay ?? 2000), outCsp: o?.csp ?? '', outCallMin: String(o?.maxMinutesPerCall ?? 180), outDayMin: String(o?.maxMinutesPerDay ?? 10000), outBackup: o?.backupChannelId ?? '',
+      outHour: String(o?.maxPerAgentHour ?? 60), outConcurrent: String(o?.maxConcurrent ?? 10), outDay: String(o?.maxPerDay ?? 2000), outCsp: o?.csp ?? '', outDdd: o?.localDdd ?? '', outCallMin: String(o?.maxMinutesPerCall ?? 180), outDayMin: String(o?.maxMinutesPerDay ?? 10000), outBackup: o?.backupChannelId ?? '',
       ai: c?.settings.ai ?? DEFAULT_CHANNEL_AI, defaultDepartmentId: c?.settings.defaultDepartmentId ?? '', ivr: v?.ivr ?? [],
       ivrTimeoutSeconds: String(v?.ivrTimeoutSeconds ?? 6), identifyDocument: !!v?.identifyDocument, record: v?.record ?? true, maxWaitSeconds: String(v?.maxWaitSeconds ?? 600),
       overflowDepartmentId: v?.overflowDepartmentId ?? '', wrapUpSeconds: String(v?.wrapUpSeconds ?? 10), ringSeconds: String(v?.ringSeconds ?? 20),
@@ -166,7 +166,8 @@ export default function VoiceAdminPage() {
           maxPerAgentHour: num(form.outHour, 60), maxConcurrent: num(form.outConcurrent, 10), maxPerDay: num(form.outDay, 2000),
           maxMinutesPerCall: num(form.outCallMin, 180), maxMinutesPerDay: num(form.outDayMin, 10000),
           backupChannelId: form.outBackup || null,
-          ...(form.out.dialFormat === 'csp' ? { csp: form.outCsp.trim() } : {}),
+          ...(form.outDdd.trim() ? { localDdd: form.outDdd.trim() } : {}),
+          ...(form.out.dialFormat !== 'e164' && form.outCsp.trim() ? { csp: form.outCsp.trim() } : {}),
         },
       },
     };
@@ -412,11 +413,20 @@ export default function VoiceAdminPage() {
                   <Field label="Formato que a operadora espera">
                     <Select value={form.out.dialFormat} onChange={(e) => setForm({ ...form, out: { ...form.out, dialFormat: e.target.value as Form['out']['dialFormat'] } })}>
                       <option value="ddd">DDD + número (11988887777)</option><option value="zero_ddd">0 + DDD + número</option>
-                      <option value="csp">0 + operadora + DDD + número</option><option value="e164">+55 11 98888-7777</option>
+                      <option value="e164">+55 11 98888-7777</option>
                     </Select>
                   </Field>
                 </div>
-                {form.out.dialFormat === 'csp' && <Field label="Código da operadora (CSP)"><Input value={form.outCsp} onChange={(e) => setForm({ ...form, outCsp: e.target.value })} placeholder="21" /></Field>}
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="DDD local" hint="Quem digitar o número sem DDD liga para este.">
+                    <Input inputMode="numeric" maxLength={2} value={form.outDdd} onChange={(e) => setForm({ ...form, outDdd: e.target.value })} placeholder="11" />
+                  </Field>
+                  {form.out.dialFormat !== 'e164' && (
+                    <Field label="Operadora de longa distância" hint={form.outDdd.trim() ? 'Código (ex.: 15, 21, 41). Entra sozinho em ligação para outro DDD ou país.' : 'Código (ex.: 15, 21, 41). Sem o DDD local, vai em todas as ligações.'}>
+                      <Input inputMode="numeric" maxLength={2} value={form.outCsp} onChange={(e) => setForm({ ...form, outCsp: e.target.value })} placeholder="Nenhuma" />
+                    </Field>
+                  )}
+                </div>
                 <Field label="Prefixos bloqueados" hint="Ex.: 11 4004 (números que começam assim). 0500 e 0900 já são bloqueados sempre.">
                   <Input value={form.outBlocked} onChange={(e) => setForm({ ...form, outBlocked: e.target.value })} />
                 </Field>

@@ -21,6 +21,7 @@ import { tooBroad, trunkProblem } from '../voice/trunk-rules.js';
 import { PROMPTS } from '../voice/prompts.js';
 import { lookup } from 'node:dns/promises';
 import { hostsFromEnv, isBlockedAddress } from '../common/safe-fetch.js';
+import { DDD_CODES } from '../voice/outbound.js';
 
 /** Cópia sem as chaves undefined (campos opcionais não enviados). */
 const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
@@ -78,6 +79,7 @@ class OutboundDto {
   @IsOptional() @IsIn(['nobody', 'supervisors', 'everyone']) manualDial?: 'nobody' | 'supervisors' | 'everyone';
   @IsOptional() @IsIn(['e164', 'ddd', 'zero_ddd', 'csp']) dialFormat?: 'e164' | 'ddd' | 'zero_ddd' | 'csp';
   @IsOptional() @Matches(/^\d{2}$/, { message: 'Código da operadora (CSP): dois dígitos' }) csp?: string;
+  @IsOptional() @IsIn(DDD_CODES, { message: 'DDD local inexistente' }) localDdd?: string;
   @IsOptional() @IsBoolean() onlyBusinessHours?: boolean;
   @IsOptional() @IsUUID() backupChannelId?: string | null;
 }

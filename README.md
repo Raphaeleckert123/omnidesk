@@ -95,7 +95,7 @@ Primeira parte da Fase 5. Uma linha de telefone (tronco SIP da operadora) entra 
 | **Telefone no navegador** | O atendente atende no painel (WebRTC), com espera, transferência para setor ou pessoa e pausas com motivo. |
 | **Supervisão ao vivo** | Filas, atendentes, chamadas em curso, nível de serviço, espera e conversa médias do dia; pausar ou tirar atendente, encerrar chamada. |
 | **Gravação** | Chamadas atendidas gravadas e guardadas cifradas no atendimento (cada ligação vira uma conversa com a linha do tempo da chamada e notas). O cliente sempre ouve o aviso de gravação antes (áudio padrão ou o seu). Opcional: armazenamento compatível com S3 e prazo de guarda (LGPD). |
-| **Clicar para ligar** | Ligação de saída a partir do atendimento, gravada, com regras contra fraude (tipos de número, limites por hora, por dia e simultâneas, horário). |
+| **Clicar para ligar** | Ligação de saída a partir do atendimento, gravada, com regras contra fraude (tipos de número, limites por hora, por dia e simultâneas, horário). O número pode ser digitado sem DDD (vale o DDD local da linha) e com `+` ou `00` para outro país; o código da operadora de longa distância entra sozinho nas ligações para outro DDD. |
 | **Relatórios** | Por dia, hora, setor e atendente, com nível de serviço e abandono; planilha CSV. |
 | **Diagnóstico da linha** | Na tela de Telefonia: se cada linha está registrada ou respondendo na operadora, o que conferir e por que a última ligação não passou. |
 | **Segurança da linha** | Só IPs da operadora falam com o PABX, bloqueio automático (fail2ban), SIP sobre TLS e áudio criptografado (SRTP), limite de linhas. |

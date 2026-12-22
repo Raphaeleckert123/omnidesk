@@ -155,7 +155,10 @@ export interface OutboundSettings {
   manualDial?: 'nobody' | 'supervisors' | 'everyone';
   /** Como mandar o número para a operadora: +5551..., 51..., 051... ou 0 + CSP + DDD + número. Padrão: ddd. */
   dialFormat?: 'e164' | 'ddd' | 'zero_ddd' | 'csp';
+  /** Código da operadora de longa distância: entra sozinho nas ligações para outro DDD e para fora do país. */
   csp?: string;
+  /** DDD da linha: completa o número digitado sem DDD e separa o que é ligação local. */
+  localDdd?: string;
   /** Só permite ligar no horário de atendimento da empresa. */
   onlyBusinessHours?: boolean;
   /** Outro canal de voz por onde discar quando a operadora desta linha falha. */
