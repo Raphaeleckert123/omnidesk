@@ -162,7 +162,8 @@ const c3 = await ring('5588911110003');
 await answered(c3.id);
 await sleep(2200);
 await ctl('hangup', { chan: c3.chan });
-const r3 = await until(async () => { const c = await callBy(c3.id); return c?.status === 'completed' ? c : null; }, 'concluída');
+// o Asterisk avisa o fim em dois eventos: o 1º conclui a chamada, o 2º traz o código do motivo, logo depois
+const r3 = await until(async () => { const c = await callBy(c3.id); return c?.status === 'completed' && c.causeCode != null ? c : null; }, 'concluída');
 check(r3.mos < 3.5 && r3.loss === 8 && r3.causeCode === 16, `áudio ruim detectado durante a conversa (MOS ${r3.mos}) e motivo de desligamento guardado`);
 await ctl('config', { rtp: { rtt: 0.04, rxjitter: 0.003, txjitter: 0.002, rxploss: 5, rxcount: 995, txploss: 0, txcount: 1000 } });
 await until(async () => (await myState(ana)).status === 'available', 'livre');
