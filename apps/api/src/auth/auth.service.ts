@@ -229,8 +229,11 @@ export class AuthService implements OnApplicationBootstrap {
       return this.refreshReuse(stored, meta);
     }
     const issued = await this.issueSession(user, meta, stored.familyId);
-    // Reuso detectado enquanto esta renovação estava no meio: o token que acabou de nascer também cai.
-    if (await this.redis.client.exists(revokedSessionKey(stored.familyId))) return this.refreshReuse(stored, meta);
+    // Reuso detectado enquanto esta renovação estava no meio: a resposta sai, mas a sessão já está encerrada e o
+    // token que acabou de nascer também é revogado.
+    if (await this.redis.client.exists(revokedSessionKey(stored.familyId))) {
+      await this.refreshTokens.update({ familyId: stored.familyId, revokedAt: IsNull() }, { revokedAt: new Date() });
+    }
     return issued;
   }
 
