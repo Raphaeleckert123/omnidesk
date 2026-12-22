@@ -116,11 +116,16 @@ check((await http('POST', '/api/privacy/anonymize', { customerId: bruno.id, conf
 // ================= Anonimização =================
 check((await http('POST', '/api/privacy/anonymize', { customerId: bruno.id }, T)).status === 400, 'anonimizar: exige confirmação');
 check((await http('POST', '/api/privacy/anonymize', { customerId: bruno.id, confirm: 'ANONIMIZAR' }, ANA)).status === 403, 'anonimizar: atendente não pode');
+// Um retorno pedido na fila do telefone, ainda esperando atendente.
+const cbId = (await db.query(`INSERT INTO voice_callbacks (id, "tenantId", "channelId", "queueId", "contactId", "originCallId", number, "requestedAt")
+  SELECT gen_random_uuid(), "tenantId", gen_random_uuid(), gen_random_uuid(), id, gen_random_uuid(), '5511955550001', now() FROM contacts WHERE id = $1 RETURNING id`, [view1.contact.id])).rows[0].id;
 const an = await http('POST', '/api/privacy/anonymize', { customerId: bruno.id, confirm: 'ANONIMIZAR' }, T);
 check(an.status === 200 && an.data.conversations === 1 && an.data.customer === true && an.data.files >= 1, 'anonimizar: conversa, arquivos e cadastro');
 check((await http('GET', `/api/customers/${bruno.id}`, null, T)).status === 404, 'cadastro do cliente excluído');
 const [ct] = (await db.query('SELECT * FROM contacts WHERE id = $1', [view1.contact.id])).rows;
 check(ct.name === 'Titular anonimizado' && ct.phone === null && ct.email === null && ct.externalId.startsWith('anon-') && ct.customerId === null, 'contato anonimizado (nome, telefone e identificador)');
+const [cb] = (await db.query('SELECT number, status FROM voice_callbacks WHERE id = $1', [cbId])).rows;
+check(cb.number === 'anonimizado' && cb.status === 'cancelled', 'retorno pendente é cancelado e o número dele é apagado');
 const after = await msgsOf(c1.id);
 check(after.length === 1 && after[0].senderType === 'system' && after[0].body.includes('LGPD'), 'mensagens apagadas, fica só o aviso');
 check(await fileStatus(audio1.media.url) === 404, 'arquivo de áudio apagado');

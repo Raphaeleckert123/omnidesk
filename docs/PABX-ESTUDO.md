@@ -5,37 +5,41 @@ Referência: centrais IP brasileiras com módulo de call center (a documentaçã
 ## O que o OmniDesk já tem
 Fila por setor com prioridade e ordem de chegada, distribuição ao atendente livre há mais tempo, habilidade por setor (`voiceSkill`), pausa/pós-atendimento, transferência mantendo o lugar na fila, URA, gravação, ligação de saída, painel ao vivo (`/voice/board`), relatório com nível de serviço, abandono, espera, conversa, por dia/hora/setor/atendente, CSV.
 
-## Lacunas e plano (ordem sugerida)
+## Plano e situação
 
 ### Bloco A. Filas independentes e transbordo
-- [ ] Fila como entidade própria (hoje é o setor): nome, estratégia (mais ocioso, round-robin, toque em todos, menor número de chamadas, por habilidade), tempo máximo de toque por atendente, tempo de pós-atendimento, limite de chamadas em espera, música/aviso de espera por fila
-- [ ] Transbordo por timeout: após N segundos sem atendimento, a chamada vai para outra fila (ou URA, caixa postal, retorno, desligar com aviso), mantendo a posição por tempo de espera; cadeia de transbordo com proteção contra laço
-- [ ] Transbordo por fila cheia, sem atendentes disponíveis/logados, e fora do horário
-- [ ] Anúncio de posição e tempo estimado de espera; opção de pedir retorno em vez de esperar (callback)
-- [ ] Atendente em várias filas com prioridade diferente em cada uma (penalidade)
+- [x] Fila como entidade própria: nome, estratégia (habilidade, mais ocioso, rodízio, menos chamadas, toque em todos), toque por atendente, pós-atendimento, limite em espera, aviso e espera por fila
+- [x] Transbordo por tempo, fila cheia e sem atendente logado, para outra fila ou aviso gravado, com proteção contra laço; fora do horário
+- [x] Anúncio da posição na fila e pedido de retorno sem perder o lugar
+- [x] Atendente em várias filas, com nível diferente em cada uma
+- [ ] Caixa postal, voltar para a URA como destino de transbordo e tempo estimado de espera
 
 ### Bloco B. Prioridade de atendente
-- [ ] Nível/peso por atendente e por fila (quem recebe primeiro), com regras: titular → reserva só quando a espera passa de X segundos
-- [ ] Prioridade por chamada: cliente VIP/etiqueta, atendimento já aberto, retorno agendado, tempo de espera acumulado
-- [ ] Atendente preferencial do cliente (carteira): tenta ele por X segundos antes de cair na fila geral
-- [ ] Escalas e horários por atendente (entra/sai da fila sozinho)
+- [x] Titular e reserva por fila (reserva entra conforme a espera), habilidade e escala por atendente
+- [x] Prioridade por chamada: etiqueta do cliente, atendimento aberto, ligação repetida, espera acumulada
+- [x] Volta para o atendente da última ligação do cliente, por alguns segundos
+- [ ] Carteira fixa (atendente responsável pelo cliente)
 
 ### Bloco C. Métricas de telefonia
-- [ ] Nível de serviço configurável por fila (X% em Y segundos), TMA, TME, TMO (tempo médio operacional), abandono por faixa de espera (0-10s, 10-30s, 30-60s…), tempo em pausa por motivo, ocupação e utilização por atendente, ligações por hora/dia da semana, 1ª chamada resolvida, reincidência (mesmo número em 24 h/7 dias), mapa de calor hora × dia
-- [ ] Qualidade: nota CSAT/NPS ao fim da chamada, MOS/jitter/perda por chamada e por tronco, ASR/NER/CAPS dos troncos, motivo de desligamento
-- [ ] Exportação PDF/CSV agendada por e-mail; relatórios por fila, atendente, tronco, ramal, DDD/operadora
+- [x] Nível de serviço por fila, TMA, TME, TMO, faixas de espera, pausas por motivo, ocupação e utilização, mapa hora × dia, reincidência
+- [x] Nota ao fim da chamada, MOS/jitter/perda por chamada e tronco, ASR/NER, pico de chamadas, motivo de desligamento, DDD
+- [x] CSV e relatório agendado por e-mail
+- [ ] Exportação em PDF
 
 ### Bloco D. Painel ao vivo de call center (wallboard)
-- [ ] Modo tela cheia/TV (sem menu), com atualização em tempo real
-- [ ] Por fila: chamadas em espera, maior espera, atendentes livres/em chamada/em pausa/tocando, nível de serviço do dia, abandonadas, atendidas
-- [ ] Alertas visuais e sonoros por limite (espera acima de X, nível de serviço abaixo de Y, fila sem atendente)
-- [ ] Ações do supervisor: escutar, sussurrar e intervir (barge), forçar pausa/logoff, mover chamada de fila, derrubar chamada
-- [ ] Tabela de atendentes com status, tempo no status e chamada atual
+- [x] Tela cheia/TV, por fila e por atendente, alertas visuais e sonoros
+- [x] Supervisor: ouvir, sussurrar, entrar, pausar ou tirar o atendente, mover e encerrar chamada
 
 ### Bloco E. Escala e confiabilidade
-- [ ] Testes de carga (milhares de chamadas simultâneas simuladas), limites por empresa, múltiplos nós Asterisk com balanceamento (o estado já fica no Redis)
-- [ ] Alta disponibilidade do Kamailio/Asterisk e failover de tronco
-- [ ] Retenção/particionamento de `voice_calls` e rollups agregados por hora para relatórios rápidos
+- [x] Teste de carga (`tests/voz-carga.mjs`), limites por linha, empresa e servidor, vários Asterisk
+- [x] Linha reserva nas ligações de saída quando a operadora falha
+- [x] Relatórios medidos com 1 milhão de ligações no ano: não precisam de tabelas agregadas nem particionamento por ora
+- [ ] Alta disponibilidade do Kamailio (hoje é um só) e distribuição das chamadas de saída entre várias linhas
+- [ ] Prazo de guarda para o histórico de ligações (as gravações já têm)
+
+### Fora do plano original
+- [x] Ramal em telefone IP de mesa ou ATA
+- [x] Receber ligação com código de acesso (pausa URA e IA)
 
 ## Princípios
 Tudo genérico (nada específico de cliente ou fornecedor), testado em CI com Asterisk simulado, e cada bloco entra no `main` só com a CI completa verde.

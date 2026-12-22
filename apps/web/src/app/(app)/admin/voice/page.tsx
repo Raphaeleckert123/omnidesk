@@ -35,6 +35,7 @@ interface Outbound {
   enabled?: boolean; mobile?: boolean; landline?: boolean; tollFree?: boolean; international?: boolean; countryCodes?: string[];
   blockedPrefixes?: string[]; maxPerAgentHour?: number; maxConcurrent?: number; maxPerDay?: number; maxMinutesPerCall?: number; maxMinutesPerDay?: number;
   manualDial?: 'nobody' | 'supervisors' | 'everyone'; dialFormat?: 'e164' | 'ddd' | 'zero_ddd' | 'csp'; csp?: string; onlyBusinessHours?: boolean;
+  backupChannelId?: string | null;
 }
 
 interface Form {
@@ -44,7 +45,7 @@ interface Form {
   ai: ChannelAi; defaultDepartmentId: string; ivr: IvrOption[]; ivrTimeoutSeconds: string; identifyDocument: boolean; record: boolean; maxWaitSeconds: string;
   overflowDepartmentId: string; wrapUpSeconds: string; ringSeconds: string; slaSeconds: string; retention: string;
   out: Required<Pick<Outbound, 'enabled' | 'mobile' | 'landline' | 'tollFree' | 'international' | 'manualDial' | 'dialFormat' | 'onlyBusinessHours'>>;
-  outCountries: string; outBlocked: string; outHour: string; outConcurrent: string; outDay: string; outCsp: string; outCallMin: string; outDayMin: string;
+  outCountries: string; outBlocked: string; outHour: string; outConcurrent: string; outDay: string; outCsp: string; outCallMin: string; outDayMin: string; outBackup: string;
   defaultQueueId: string; priorityTags: { tagId: string; priority: number }[]; repeatMinutes: string; openConversation: boolean;
 }
 
@@ -98,7 +99,7 @@ export default function VoiceAdminPage() {
         onlyBusinessHours: !!o?.onlyBusinessHours,
       },
       outCountries: (o?.countryCodes ?? []).join(', '), outBlocked: (o?.blockedPrefixes ?? []).join(', '),
-      outHour: String(o?.maxPerAgentHour ?? 60), outConcurrent: String(o?.maxConcurrent ?? 10), outDay: String(o?.maxPerDay ?? 2000), outCsp: o?.csp ?? '', outCallMin: String(o?.maxMinutesPerCall ?? 180), outDayMin: String(o?.maxMinutesPerDay ?? 10000),
+      outHour: String(o?.maxPerAgentHour ?? 60), outConcurrent: String(o?.maxConcurrent ?? 10), outDay: String(o?.maxPerDay ?? 2000), outCsp: o?.csp ?? '', outCallMin: String(o?.maxMinutesPerCall ?? 180), outDayMin: String(o?.maxMinutesPerDay ?? 10000), outBackup: o?.backupChannelId ?? '',
       ai: c?.settings.ai ?? DEFAULT_CHANNEL_AI, defaultDepartmentId: c?.settings.defaultDepartmentId ?? '', ivr: v?.ivr ?? [],
       ivrTimeoutSeconds: String(v?.ivrTimeoutSeconds ?? 6), identifyDocument: !!v?.identifyDocument, record: v?.record ?? true, maxWaitSeconds: String(v?.maxWaitSeconds ?? 600),
       overflowDepartmentId: v?.overflowDepartmentId ?? '', wrapUpSeconds: String(v?.wrapUpSeconds ?? 10), ringSeconds: String(v?.ringSeconds ?? 20),
@@ -133,6 +134,7 @@ export default function VoiceAdminPage() {
           ...form.out, countryCodes: list(form.outCountries), blockedPrefixes: list(form.outBlocked),
           maxPerAgentHour: num(form.outHour, 60), maxConcurrent: num(form.outConcurrent, 10), maxPerDay: num(form.outDay, 2000),
           maxMinutesPerCall: num(form.outCallMin, 180), maxMinutesPerDay: num(form.outDayMin, 10000),
+          backupChannelId: form.outBackup || null,
           ...(form.out.dialFormat === 'csp' ? { csp: form.outCsp.trim() } : {}),
         },
       },
@@ -361,6 +363,14 @@ export default function VoiceAdminPage() {
                   <Field label="Duração máxima (min)" hint="A ligação cai ao passar disso. 0 = sem limite"><Input value={form.outCallMin} onChange={(e) => setForm({ ...form, outCallMin: e.target.value })} /></Field>
                   <Field label="Minutos em 24 h (empresa)" hint="0 = sem limite"><Input value={form.outDayMin} onChange={(e) => setForm({ ...form, outDayMin: e.target.value })} /></Field>
                 </div>
+                {items.some((c) => c.id !== form.id && c.settings.trunk?.host) && (
+                  <Field label="Linha reserva" hint="Se a operadora desta linha falhar, a ligação sai por esta outra (o cliente vê o número dela)">
+                    <Select value={form.outBackup} onChange={(e) => setForm({ ...form, outBackup: e.target.value })}>
+                      <option value="">Nenhuma</option>
+                      {items.filter((c) => c.id !== form.id && c.settings.trunk?.host).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </Select>
+                  </Field>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Digitar número livre" hint="Ligar para o contato da conversa é sempre permitido">
                     <Select value={form.out.manualDial} onChange={(e) => setForm({ ...form, out: { ...form.out, manualDial: e.target.value as Form['out']['manualDial'] } })}>

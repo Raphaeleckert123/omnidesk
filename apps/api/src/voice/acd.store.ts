@@ -29,6 +29,8 @@ export interface LiveCall {
   node: number;
   /** Canal ARI do cliente. */
   chan: string;
+  /** Saída: linha reserva por onde está discando, quando a operadora da linha (channelId) falhou. */
+  via?: string;
   conv: string;
   contact: string;
   contactName: string;

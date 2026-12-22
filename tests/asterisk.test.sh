@@ -31,7 +31,7 @@ for f in "$ROOT"/deploy/asterisk/conf/*.conf; do
       -e "s|/etc/asterisk/keys|$W/etc/keys|g" "$f" > "$W/etc/$(basename "$f")"
 done
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=teste -keyout "$W/etc/keys/asterisk.key" -out "$W/etc/keys/asterisk.crt" 2>/dev/null
-MODULES="$(dirname "$(find /usr/lib -name res_pjsip.so -path '*asterisk/modules*' | head -1)")"
+MODULES="$(dirname "$(find /usr/lib -name res_pjsip.so -path '*asterisk/modules*' 2>/dev/null | head -1)")"
 cat > "$W/asterisk.conf" <<EOF
 [directories]
 astetcdir => $W/etc
@@ -52,7 +52,7 @@ psql "$ADMIN_URL" -qc "DROP DATABASE IF EXISTS \"$DB\"" -c "CREATE DATABASE \"$D
 redis-cli -u "${REDIS_URL:-redis://localhost:6379}" flushall >/dev/null
 export DB_SYNC=false ALLOW_DEMO_SEED=true SEED_PASSWORD="Ci-$(openssl rand -hex 10)-Aa1" MEDIA_DIR="$W/media" LOG_DIR="$W/logs" BACKUP_DIR="$W/backups"
 export ARI_URL=http://127.0.0.1:18088 ARI_PASSWORD VOIP_CONFIG_DIR="$W/etc/omnidesk" VOIP_SOUNDS_DIR="$W/sounds"
-export VOIP_DEVICE_NETS="$MYIP/32" VOIP_DEVICE_HOST="$MYIP:15060" VOIP_TRUNK_ALLOW=127.0.0.2 VOIP_SIP_TRUSTED_NETS=127.0.0.3
+export VOIP_DEVICE_NETS="$MYIP/32" VOIP_DEVICE_HOST="$MYIP:15060" VOIP_TRUNK_ALLOW="127.0.0.2 127.0.0.4" VOIP_SIP_TRUSTED_NETS=127.0.0.3
 mkdir -p "$MEDIA_DIR" "$LOG_DIR" "$BACKUP_DIR"
 (cd "$ROOT/apps/api" && exec node dist/main.js >"$W/api.log" 2>&1) & API_PID=$!
 for _ in $(seq 60); do curl -sf localhost:3001/api/health >/dev/null && break; sleep 1; done

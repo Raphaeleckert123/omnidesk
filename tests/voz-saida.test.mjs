@@ -131,6 +131,33 @@ const bySupFin = await call(sup, { channelId: fin.data.id, conversationId: conv 
 check(bySupFin.status !== 403, 'supervisor pode usar qualquer linha');
 if (bySupFin.status === 201) { await answered(bySupFin.data.callId); await hangAll(bySupFin.data.callId); }
 
+// Linha reserva: a operadora da linha falha e a ligação sai por outra.
+const spare = await http('POST', '/api/channels', { type: 'voice', name: `Reserva ${stamp}`, settings: { trunk: { host: 'sip.reserva-teste.com.br', username: 'reserva' }, defaultDepartmentId: D.Suporte, voice: { ...voice({}), outbound: { enabled: false } } } }, A);
+const SPARE_TRUNK = `t_${spare.data.id.replace(/-/g, '')}`;
+check((await patch({ maxMinutesPerDay: 0, backupChannelId: spare.data.id })).status === 200, 'linha reserva escolhida');
+const operators = (byTrunk, all = 'answer') => ctl('config', { customer: { mode: all, delayMs: 60, trunks: byTrunk } });
+const dialled = async (id) => (await ctl('state')).dials.filter((d) => d.callId === id).map((d) => d.trunk);
+const notes = async (id) => (await db.query(`SELECT count(*)::int AS n FROM messages WHERE meta->>'event' = 'backup' AND meta->>'callId' = $1`, [id])).rows[0].n;
+const ended = async (id) => { await until(async () => (await row(id))?.endedAt, 'ligação encerrada'); return (await db.query('SELECT status, "hangupCause" FROM voice_calls WHERE id = $1', [id])).rows[0]; };
+for (const [mode, what] of [['congestion', 'operadora congestionada'], ['fail', 'tronco fora do ar']]) {
+  await operators({ [TRUNK]: { mode, delayMs: 60 } });
+  const r = await call(ana, { conversationId: conv });
+  await answered(r.data.callId);
+  check((await row(r.data.callId)).status === 'answered' && (await dialled(r.data.callId)).join() === [TRUNK, SPARE_TRUNK].join(), `${what}: sai pela linha reserva e o cliente atende`);
+  check((await notes(r.data.callId)) === 1, `${what}: o atendimento registra que usou a reserva`);
+  await hangAll(r.data.callId);
+}
+await operators({ [TRUNK]: { mode: 'busy', delayMs: 60 } });
+const busy = await call(ana, { conversationId: conv });
+check((await ended(busy.data.callId)).hangupCause === 'ocupado' && (await dialled(busy.data.callId)).length === 1, 'número ocupado não é defeito da operadora: não usa a reserva');
+await operators({}, 'congestion');
+const both = await call(ana, { conversationId: conv });
+check((await ended(both.data.callId)).hangupCause === 'operadora indisponível' && (await dialled(both.data.callId)).length === 2, 'as duas falham: tenta cada uma uma vez e encerra');
+await patch({ maxMinutesPerDay: 0, backupChannelId: null });
+const none = await call(ana, { conversationId: conv });
+check((await ended(none.data.callId)).hangupCause === 'operadora indisponível' && (await dialled(none.data.callId)).length === 1, 'sem linha reserva, encerra como antes');
+await ctl('config', { customer: { mode: 'answer', delayMs: 60 } });
+
 // Gravação que sobrou no Asterisk (falhou ao salvar): a central recolhe, guarda cifrada e apaga de lá, uma vez só.
 const leftover = `omni_${ok1.data.callId.replace(/-/g, '')}_9`;
 const audios = async () => (await db.query(`SELECT count(*)::int AS n FROM messages WHERE "conversationId" = (SELECT "conversationId" FROM voice_calls WHERE id = $1) AND meta->>'recordingName' = $2`, [ok1.data.callId, leftover])).rows[0].n;
@@ -142,7 +169,7 @@ await until(async () => !(await ctl('state')).stored.includes(leftover), 'cópia
 check((await audios()) === 1, 'a mesma gravação não é guardada duas vezes');
 
 // Deixa tudo como estava para os testes seguintes.
-for (const id of [CH, fin.data.id]) await http('PATCH', `/api/channels/${id}`, { active: false }, A);
+for (const id of [CH, fin.data.id, spare.data.id]) await http('PATCH', `/api/channels/${id}`, { active: false }, A);
 await state(ana, 'paused');
 await ctl('config', { customer: {} });
 mock.close?.(); redis.disconnect(); await db.end();

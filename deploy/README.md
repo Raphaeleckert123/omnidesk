@@ -388,6 +388,11 @@ Proteção contra fraude (o que mais dá prejuízo num PABX), tudo conferido na 
 
 Ligações recusadas por regra ficam no registro de auditoria (`voice.outbound_blocked`).
 
+**Linha reserva:** com duas linhas cadastradas, cada uma pode apontar a outra em *Linha reserva*. Se a operadora
+falhar antes de o cliente atender (fora do ar, congestionada ou erro 5xx), a ligação sai pela reserva, uma vez só,
+com o número e o formato dela. Ocupado, não atendeu e número inexistente não acionam a reserva. O atendimento e a
+auditoria (`voice.outbound_backup`) registram quando isso acontece.
+
 ### Telefone de mesa ou ATA
 
 O atendente pode receber as ligações num telefone IP (Grandstream, Yealink, Intelbras etc.) ou num telefone comum
@@ -544,6 +549,9 @@ Medido com o teste de carga do repositório (`tests/voz-carga.mjs`, Asterisk sim
 1 Redis e o próprio teste, todos na mesma máquina de 4 vCPUs): **3.000 chamadas a 30 por segundo, 300 atendentes, 262 ligações simultâneas,
 todas atendidas e gravadas**, sem chamada oferecida duas vezes nem atendente com duas ligações. Espera na fila até
 atender: p50 0,3 s, p95 0,5 s. Tempo para a fila tocar o ramal quando um atendente fica livre: p50 13 ms, p95 39 ms.
+
+Relatórios, medidos com 1 milhão de ligações num ano na mesma máquina: hoje e 7 dias em até 0,1 s, 30 dias em 0,4 s,
+90 dias em 1,6 s e o ano inteiro em 4 s.
 
 Isso mede a central do OmniDesk (filas, distribuição, banco). O limite de áudio de um Asterisk depende da máquina
 e da criptografia do WebRTC; como referência, um servidor de 4 a 8 vCPUs sem conversão de codec costuma levar algumas

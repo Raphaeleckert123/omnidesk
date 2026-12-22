@@ -12,6 +12,7 @@ import {
 } from '../entities/index.js';
 import type { PrivacySettings } from '../entities/tenant.entity.js';
 import { MediaService } from '../media/media.service.js';
+import { VoiceService } from '../voice/voice.service.js';
 
 export const DEFAULT_PRIVACY: PrivacySettings = { conversationDays: 0, recordingDays: 0, mediaDays: 0, anonymizeContacts: false };
 export const privacyOf = (raw?: Partial<PrivacySettings> | null): PrivacySettings => ({ ...DEFAULT_PRIVACY, ...(raw ?? {}) });
@@ -40,6 +41,7 @@ export class PrivacyService implements OnModuleInit, OnModuleDestroy {
     private readonly redis: RedisService,
     private readonly media: MediaService,
     private readonly messaging: MessagingService,
+    private readonly voice: VoiceService,
     @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
     @InjectRepository(Customer) private readonly customers: Repository<Customer>,
     @InjectRepository(Contact) private readonly contacts: Repository<Contact>,
@@ -180,6 +182,7 @@ export class PrivacyService implements OnModuleInit, OnModuleDestroy {
     if (contactIds.length) {
       await this.calls.update({ tenantId: user.tenantId, contactId: In(contactIds), direction: 'in' }, { fromNumber: 'anonimizado' });
       await this.calls.update({ tenantId: user.tenantId, contactId: In(contactIds), direction: 'out' }, { toNumber: 'anonimizado' });
+      await this.voice.forgetCallbacks(user.tenantId, contactIds);
     }
     // Campanhas: envios (pelo cliente ou pelo telefone) e linhas das listas importadas.
     const sends = await this.campaignSends(user.tenantId, customer?.id ?? null, keys);
@@ -310,6 +313,7 @@ export class PrivacyService implements OnModuleInit, OnModuleDestroy {
         await this.contacts.update(r.id, { name: ANON_NAME, email: null, phone: null, externalId: `anon-${r.id}` });
         await this.calls.update({ contactId: r.id, direction: 'in' }, { fromNumber: 'anonimizado' });
         await this.calls.update({ contactId: r.id, direction: 'out' }, { toNumber: 'anonimizado' });
+        await this.voice.forgetCallbacks(tenantId, [r.id]);
         out.contacts++;
       }
     }

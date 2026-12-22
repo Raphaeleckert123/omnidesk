@@ -152,6 +152,8 @@ export interface OutboundSettings {
   csp?: string;
   /** Só permite ligar no horário de atendimento da empresa. */
   onlyBusinessHours?: boolean;
+  /** Outro canal de voz por onde discar quando a operadora desta linha falha. */
+  backupChannelId?: string | null;
 }
 
 /** Quem passa na frente na fila do telefone. */

@@ -19,6 +19,7 @@ ap.add_argument('--password', required=True)
 ap.add_argument('--no-register', action='store_true')
 ap.add_argument('--dial', default='')
 ap.add_argument('--pcmu', action='store_true')
+ap.add_argument('--reject', default='')  # operadora com defeito: responde todo INVITE com isto (ex.: "503 Service Unavailable")
 ap.add_argument('--talk', type=float, default=5)
 ap.add_argument('--life', type=float, default=90)
 a = ap.parse_args()
@@ -220,7 +221,10 @@ while time.time() - start < a.life:
                 say('ligação recusada', code)
         continue
     method = first.split()[0]
-    if method == 'INVITE':
+    if method == 'INVITE' and a.reject:
+        say('recusando', a.reject)
+        reply(h, a.reject, token())
+    elif method == 'INVITE':
         media_peer(body)
         tag = token()
         if not media['on']:

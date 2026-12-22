@@ -89,7 +89,7 @@ export function startMockAri({ port = 4020, password }) {
 
   /** Ligação de saída: o Asterisk liga para o cliente pelo tronco. Comportamento do "cliente" em st.customer. */
   function originateCustomer(id, q, number, trunk) {
-    const cust = st.customer ?? {};
+    const cust = st.customer?.trunks?.[trunk] ?? st.customer ?? {}; // por tronco, quando o teste quer linhas diferentes
     const args = (q.get('appArgs') ?? '').split(',');
     st.dials.push({ id, number, trunk, callId: args[1], at: Date.now() });
     if (cust.mode === 'fail') return { status: 500, body: { error: 'Allocation failed' } };
@@ -108,6 +108,8 @@ export function startMockAri({ port = 4020, password }) {
       }, after);
     } else if (mode === 'busy') {
       c.timer = setTimeout(() => destroy(id, 17, 'User busy'), after);
+    } else if (mode === 'congestion') {
+      c.timer = setTimeout(() => destroy(id, 34, 'Circuit/channel congestion'), after);
     } else if (mode === 'invalid') {
       c.timer = setTimeout(() => destroy(id, 1, 'Unallocated (unassigned) number'), after);
     } else {

@@ -77,6 +77,7 @@ class OutboundDto {
   @IsOptional() @IsIn(['e164', 'ddd', 'zero_ddd', 'csp']) dialFormat?: 'e164' | 'ddd' | 'zero_ddd' | 'csp';
   @IsOptional() @Matches(/^\d{2}$/, { message: 'Código da operadora (CSP): dois dígitos' }) csp?: string;
   @IsOptional() @IsBoolean() onlyBusinessHours?: boolean;
+  @IsOptional() @IsUUID() backupChannelId?: string | null;
 }
 
 class VoiceDto {

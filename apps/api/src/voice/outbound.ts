@@ -122,13 +122,19 @@ export function numberVariants(n: ParsedNumber): string[] {
 }
 
 /** Motivo legível do fim de uma ligação que não foi atendida (código Q.850 do Asterisk). */
+/**
+ * Causas em que o defeito é da operadora, não do número discado (SIP 502, 503, 500, 504...): vale tentar outra linha.
+ * Ocupado, não atendeu, recusou e número inexistente ficam de fora.
+ */
+export const OPERATOR_FAILURES: ReadonlySet<number> = new Set([27, 34, 38, 41, 42, 102]);
+
 export function failureText(cause: number, txt: string): string {
   switch (cause) {
     case 17: return 'ocupado';
     case 18: case 19: return 'não atendeu';
     case 21: return 'recusada';
     case 1: case 3: case 22: case 28: return 'número inexistente';
-    case 27: case 34: case 38: case 41: case 42: return 'operadora indisponível';
+    case 27: case 34: case 38: case 41: case 42: case 102: return 'operadora indisponível';
     default: return txt ? txt.toLowerCase() : 'não completada';
   }
 }

@@ -27,7 +27,7 @@ import { VoiceReportsService } from './voice-reports.service.js';
 import { AcdStore, queueScore, type AgentState, type AgentVoiceStatus, type LiveCall } from './acd.store.js';
 import { AriClient, AriError, type AriChannel, type AriEvent } from './ari.client.js';
 import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredentials, channelIdFromEndpoint, intercomEndpoint, intercomSipPassword, trunkEndpoint } from './asterisk-config.service.js';
-import { checkAllowed, dialString, failureText, NumberError, numberVariants, outboundRules, parseNumber } from './outbound.js';
+import { checkAllowed, dialString, failureText, NumberError, numberVariants, outboundRules, parseNumber, OPERATOR_FAILURES } from './outbound.js';
 import { promptPath, queueSounds, type PromptName, type QueuePromptName } from './prompts.js';
 
 /** Segundos para digitar o documento (renova a cada tecla). */
@@ -787,6 +787,19 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     return { ok: true };
   }
 
+  /** LGPD: o titular pediu para ser apagado. Nenhum retorno sai para ele e o número deixa de ficar guardado. */
+  async forgetCallbacks(tenantId: string, contactIds: string[]) {
+    if (!contactIds.length) return;
+    const mine = await this.callbacks.findBy({ tenantId, contactId: In(contactIds) });
+    for (const cb of mine) {
+      const open = cb.status === 'pending' || cb.status === 'calling';
+      await this.callbacks.update(cb.id, { number: 'anonimizado', ...(open ? { status: 'cancelled' as const, doneAt: new Date(), result: 'titular anonimizado' } : {}) });
+      const live = open && cb.callId ? await this.store.getCall(cb.callId) : null;
+      if (live && ['queued', 'ringing'].includes(live.status)) await this.run(live.chan, () => this.finish(live, 'retorno cancelado'));
+    }
+    if (mine.length) this.board(tenantId);
+  }
+
   /** Ao entrar na fila: o aviso dela (se houver, uma vez) e depois o áudio de espera. */
   private async queueAudio(call: LiveCall, rt: QueueRuntime) {
     const intro = await this.playQueue(call, rt.id, 'aviso');
@@ -1142,6 +1155,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const call = await this.store.getCall(callId);
     if (!call) return;
     if (code) await this.calls.update(call.id, { causeCode: code });
+    if (call.dir === 'out' && call.status === 'dialing' && OPERATOR_FAILURES.has(code) && (await this.dialBackup(call))) return;
     if (call.dir === 'out' && call.status !== 'answered') return this.finish(call, failureText(code, cause));
     await this.finish(call, call.dir === 'out' ? 'cliente desligou' : cause);
   }
@@ -1658,7 +1672,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         throw new HttpException(`Limite de ${rules.maxConcurrent} ligações de saída ao mesmo tempo atingido`, HttpStatus.TOO_MANY_REQUESTS);
       }
       const maxCalls = channel.settings?.trunk?.maxCalls;
-      if (maxCalls && live.filter((c) => c.channelId === channel.id && !this.isWaitingCallback(c)).length >= maxCalls) {
+      if (maxCalls && live.filter((c) => (c.via || c.channelId) === channel.id && !this.isWaitingCallback(c)).length >= maxCalls) {
         throw new HttpException('Todas as linhas da operadora estão ocupadas', HttpStatus.TOO_MANY_REQUESTS);
       }
       if (rules.maxMinutesPerDay && (await this.outboundSeconds(tenantId)) >= rules.maxMinutesPerDay * 60) {
@@ -1767,11 +1781,48 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         endpoint: `PJSIP/${call.dial}@${trunkEndpoint(call.channelId)}`, app: config.voice.app, appArgs: `outc,${call.id}`, timeout: 60,
       });
     } catch (err) {
+      // Tronco fora do ar (o Asterisk nem chega a discar).
       this.logger.warn(`Ligação ${call.id}: operadora recusou: ${(err as Error).message}`);
-      return this.finish({ ...call, status: 'dialing', bridge }, 'operadora indisponível');
+      const dialing: LiveCall = { ...call, status: 'dialing', bridge };
+      if (!(await this.dialBackup(dialing))) return this.finish(dialing, 'operadora indisponível');
     }
     this.emitAgent(call.agent, 'oncall', { call: { ...call, status: 'dialing' }, departmentName: '' });
     this.board(call.tenantId);
+  }
+
+  /**
+   * A operadora da linha falhou antes de o cliente atender: disca uma vez pela linha reserva, se houver.
+   * A chamada continua sendo da linha original (gravação, pesquisa e relatórios); só o caminho muda.
+   */
+  private async dialBackup(call: LiveCall): Promise<boolean> {
+    if (call.via) return false;
+    const line = await this.channels.findOneBy({ id: call.channelId, tenantId: call.tenantId });
+    const backupId = line?.settings?.voice?.outbound?.backupChannelId;
+    if (!line || !backupId || backupId === line.id) return false;
+    const backup = await this.channels.findOneBy({ id: backupId, tenantId: call.tenantId, type: 'voice', active: true });
+    if (!backup?.settings?.trunk?.host) return false;
+    const max = backup.settings.trunk.maxCalls;
+    if (max && (await this.activeOnChannel(call.tenantId, backup.id)) >= max) return false;
+    let dial: string;
+    try {
+      // O número já passou pelas regras da linha original; a reserva só muda o formato que a operadora dela espera.
+      dial = dialString(parseNumber(call.to, outboundRules(line.settings.voice?.outbound).countryCodes), outboundRules(backup.settings.voice?.outbound));
+    } catch {
+      return false;
+    }
+    await this.store.patchCall(call.id, { via: backup.id, dial, ringAt: Date.now() });
+    try {
+      await this.ari.request(call.node, 'POST', `/channels/${call.chan}`, {
+        endpoint: `PJSIP/${dial}@${trunkEndpoint(backup.id)}`, app: config.voice.app, appArgs: `outc,${call.id}`, timeout: 60,
+      });
+    } catch (err) {
+      this.logger.warn(`Ligação ${call.id}: linha reserva também recusou: ${(err as Error).message}`);
+      return false;
+    }
+    const conv = await this.conversations.findOneBy({ id: call.conv, tenantId: call.tenantId });
+    if (conv) await this.note(conv, `⚠️ A operadora da linha “${line.name}” falhou: ligando pela linha reserva “${backup.name}”`, { event: 'backup', callId: call.id }, true);
+    await this.audit.log({ tenantId: call.tenantId, userId: call.agent, action: 'voice.outbound_backup', entity: 'voice_call', entityId: call.id, meta: { line: line.id, backup: backup.id } });
+    return true;
   }
 
   /** O cliente atendeu: entra na ponte com o atendente e começa a gravar. */
@@ -2137,7 +2188,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   private async activeOnChannel(tenantId: string, channelId: string) {
-    return (await this.store.getCalls(await this.store.activeCallIds(tenantId))).filter((c) => c.channelId === channelId && !this.isWaitingCallback(c)).length;
+    return (await this.store.getCalls(await this.store.activeCallIds(tenantId))).filter((c) => (c.via || c.channelId) === channelId && !this.isWaitingCallback(c)).length;
   }
 
   /** Retorno ainda esperando atendente: não ocupa linha da operadora. */

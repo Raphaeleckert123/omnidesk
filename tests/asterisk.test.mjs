@@ -99,6 +99,21 @@ try {
   check((await http('POST', `/api/voice/calls/${out.data.callId}/hangup`, undefined, ana)).status < 300, 'desliga pelo painel');
   check(!!(await until(async () => (await db.query(`SELECT 1 FROM voice_calls WHERE id = $1 AND status = 'completed'`, [out.data.callId])).rows[0])), 'saída encerrada e registrada');
 
+  // ---- Linha reserva: a operadora da linha responde 503 e a ligação sai pela outra
+  const broken = await http('POST', '/api/channels', {
+    type: 'voice', name: 'Linha com defeito',
+    settings: { trunk: { host: '127.0.0.4', register: false }, defaultDepartmentId: dept.id, voice: { outbound: { enabled: true, manualDial: 'everyone', backupChannelId: ch.data.id } } },
+  }, admin);
+  check(broken.status === 201, `segunda linha, com a primeira como reserva (${broken.status})`);
+  phone('operadora-com-defeito', ['--server', '127.0.0.1:15060', '--bind', '127.0.0.4:5060', '--user', 'defeito', '--password', 'x', '--no-register', '--life', '300', '--reject', '503 Service Unavailable']);
+  await sleep(1500); // o Asterisk carrega o tronco novo
+  await http('PUT', '/api/voice/me/state', { status: 'available' }, ana);
+  const via = await http('POST', '/api/voice/calls/outbound', { channelId: broken.data.id, number: '51 99999-0001' }, ana);
+  check(via.status === 201 && !!(await until(async () => (await db.query('SELECT status FROM voice_calls WHERE id = $1', [via.data.callId])).rows[0]?.status === 'answered', 25_000)), 'a operadora dá erro 503 e o cliente é atendido pela linha reserva');
+  check(!!(await db.query(`SELECT 1 FROM audit_logs WHERE action = 'voice.outbound_backup' AND "entityId" = $1`, [via.data?.callId])).rows[0], 'o uso da reserva fica na auditoria');
+  await http('POST', `/api/voice/calls/${via.data?.callId}/hangup`, undefined, ana);
+  await until(async () => (await db.query(`SELECT 1 FROM voice_calls WHERE id = $1 AND status = 'completed'`, [via.data?.callId])).rows[0]);
+
   // ---- Entre dois aparelhos: o colega disca o ramal no teclado
   const bcreds = await http('POST', '/api/voice/device', undefined, bruno);
   await http('PUT', '/api/voice/device', { device: 'desk' }, bruno);
