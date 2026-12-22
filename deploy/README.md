@@ -372,6 +372,22 @@ omni --profile voz up -d --build
 Em produção o Asterisk usa a rede do próprio servidor (`network_mode: host`) para o áudio não passar por NAT do
 Docker. A interface de controle (ARI) escuta só em `172.31.255.1`, uma rede interna que só a API alcança.
 
+### A linha não registra ou não liga
+
+Em **Telefonia (PABX)**, cada linha mostra a situação dela na operadora:
+
+| Mensagem | O que fazer |
+|---|---|
+| Registrada na operadora / A operadora responde | Tudo certo. |
+| A operadora recusou o registro | Usuário ou senha SIP errados (salvar a correção já tenta de novo), ou conta desativada na operadora (tenta de novo em até 10 minutos). |
+| A operadora não responde | Endereço, porta, transporte ou firewall. Com TLS, o certificado dela precisa ser válido. |
+| Falta o usuário ou a senha SIP / O endereço não foi encontrado | Erro de preenchimento da linha. |
+
+A mesma caixa mostra quando chegou a última ligação, a última saída que falhou (com o motivo que a operadora deu) e a
+última chamada que a central recusou (teto de chamadas, por exemplo). O registro vem das métricas internas do Asterisk
+(mesma porta e senha da ARI, nunca expostas na internet): ao atualizar de uma versão anterior, reconstrua o container
+com `omni --profile voz up -d --build`.
+
 ### Cifrar o áudio (recomendado)
 
 O tronco padrão é UDP com áudio aberto: quem estiver no caminho consegue ouvir e ver as teclas digitadas. Se a

@@ -79,7 +79,7 @@ chmod 0600 /etc/asterisk/keys/asterisk.key
 ) &
 
 # Senha do ARI só para o Asterisk ler.
-chmod 0640 /etc/asterisk/ari.conf
+chmod 0640 /etc/asterisk/ari.conf /etc/asterisk/prometheus.conf
 # Tom de chamada brasileiro (425 Hz) no toque de espera da fila.
 sed -i 's/^country=.*/country=br/' /etc/asterisk/indications.conf
 

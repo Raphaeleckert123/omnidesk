@@ -71,6 +71,7 @@ import { AsteriskConfigService } from './voice/asterisk-config.service.js';
 import { IntercomController, VoiceController } from './voice/voice.controller.js';
 import { VoiceService } from './voice/voice.service.js';
 import { VoiceReportsService } from './voice/voice-reports.service.js';
+import { LineStatusService } from './voice/line-status.service.js';
 import { VoiceReportScheduleService } from './voice/report-schedule.service.js';
 import { VoiceQueuesService } from './voice/queues.service.js';
 import { VoiceMetricsService } from './voice/voice-metrics.service.js';
@@ -119,7 +120,7 @@ import { TenantStatusService } from './common/tenant-status.service.js';
     RedisService, AbuseGuardService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, EmbeddedSignupService, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, InboundGuardService, FloodGuardService, IncidentService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, UnansweredService, BackupsService, BackupCloudService,
-    AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, VoiceReportScheduleService, VoiceQueuesService, VoiceMetricsService, VoiceAnalyticsService, VoiceMonitorService, CodeCallService, InternalCallsService, DeskPhoneService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
+    AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, VoiceReportScheduleService, VoiceQueuesService, VoiceMetricsService, VoiceAnalyticsService, VoiceMonitorService, CodeCallService, InternalCallsService, DeskPhoneService, LineStatusService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],
 })
 export class AppModule {}

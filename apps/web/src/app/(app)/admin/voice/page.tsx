@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select } from '@/components/ui';
 import { api } from '@/lib/api';
+import { dateTime } from '@/lib/format';
 import { ChannelAiFields, cleanChannelAi, DEFAULT_CHANNEL_AI, type ChannelAi } from '@/components/channel-ai';
 import { AudioList } from '@/components/voice-audio';
 import { useTags } from '@/components/tags';
@@ -49,6 +50,26 @@ interface Form {
   defaultQueueId: string; priorityTags: { tagId: string; priority: number }[]; repeatMinutes: string; openConversation: boolean;
 }
 
+interface LineStatus {
+  channelId: string; level: 'ok' | 'warn' | 'error' | 'off'; title: string; detail: string | null; lastInboundAt: string | null;
+  lastFailure: { at: string; to: string; reason: string } | null;
+  lastRefused: { at: string; from: string; reason: string } | null;
+}
+const LINE_TONE = { ok: 'bg-emerald-50 text-emerald-900', warn: 'bg-amber-50 text-amber-900', error: 'bg-red-50 text-red-800', off: 'bg-slate-50 text-slate-600' };
+
+/** Situação da linha na operadora e a última ligação que não passou. */
+function LineSituation({ line }: { line: LineStatus }) {
+  return (
+    <div className={`space-y-0.5 rounded-lg px-3 py-2 text-xs ${LINE_TONE[line.level]}`}>
+      <div className="text-sm font-semibold">{line.title}</div>
+      {line.detail && <div>{line.detail}</div>}
+      <div>Última ligação recebida: {line.lastInboundAt ? dateTime(line.lastInboundAt) : 'nenhuma até agora'}</div>
+      {line.lastFailure && <div>Última ligação de saída que falhou ({dateTime(line.lastFailure.at)}, para {line.lastFailure.to}): {line.lastFailure.reason}.</div>}
+      {line.lastRefused && <div>Última chamada recusada pela central ({dateTime(line.lastRefused.at)}, de {line.lastRefused.from}): {line.lastRefused.reason}.</div>}
+    </div>
+  );
+}
+
 const pick = (labels: Record<string, string>, keep: (name: string) => boolean) => Object.fromEntries(Object.entries(labels).filter(([n]) => keep(n)));
 const list = (s: string) => s.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
 
@@ -64,14 +85,24 @@ export default function VoiceAdminPage() {
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
+  const [lines, setLines] = useState<LineStatus[]>([]);
+
+  const loadLines = useCallback(() => {
+    api.get<LineStatus[]>('/voice/lines/status').then(setLines).catch(() => setLines([]));
+  }, []);
+  useEffect(() => {
+    const timer = setInterval(loadLines, 20_000);
+    return () => clearInterval(timer);
+  }, [loadLines]);
 
   const load = useCallback(() => {
+    loadLines();
     api.get<VoiceChannel[]>('/channels').then((all) => setItems(all.filter((c) => c.type === 'voice'))).catch(() => {});
     api.get<Department[]>('/departments').then(setDepartments).catch(() => {});
     api.get<UserRow[]>('/users').then(setUsers).catch(() => {});
     api.get<VoiceMe>('/voice/me').then(setStatus).catch(() => setStatus(null));
     api.get<VoiceQueueRow[]>('/voice/queues').then(setQueues).catch(() => {});
-  }, []);
+  }, [loadLines]);
   useEffect(load, [load]);
 
   const deptName = (id?: string | null) => departments.find((d) => d.id === id)?.name ?? '—';
@@ -179,6 +210,7 @@ export default function VoiceAdminPage() {
             </div>
             <Button variant="ghost" onClick={() => edit(c)}>Editar</Button>
           </div>
+          {lines.filter((l) => l.channelId === c.id).map((l) => <LineSituation key={l.channelId} line={l} />)}
           <div className="grid gap-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600 md:grid-cols-2">
             {c.settings.intercom ? (
               <div className="md:col-span-2"><b>Página do interfone:</b>{' '}

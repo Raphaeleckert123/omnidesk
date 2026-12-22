@@ -138,3 +138,25 @@ export function failureText(cause: number, txt: string): string {
     default: return txt ? txt.toLowerCase() : 'não completada';
   }
 }
+
+/** Explica, para o administrador, por que uma ligação de saída não completou (código Q.850 informado pelo Asterisk). */
+export function failureHint(cause: number): string | null {
+  switch (cause) {
+    case 1: return 'a operadora diz que o número não existe (confira o DDD e o formato de discagem da linha)';
+    case 3: return 'a operadora não tem rota para esse número (confira o formato de discagem da linha)';
+    case 21: return 'recusada pelo número chamado ou pela operadora (usuário e senha, número de origem, saldo ou permissão do plano)';
+    case 22: return 'o número mudou';
+    case 27: return 'destino fora de serviço';
+    case 28: return 'a operadora não aceitou o formato do número (ajuste o formato de discagem da linha)';
+    case 29: return 'a operadora não permite esse recurso no plano';
+    case 34: case 42: return 'sem canal livre na operadora (congestionamento ou limite de chamadas do plano)';
+    case 38: case 41: return 'falha temporária na rede da operadora';
+    case 58: case 88: return 'a operadora não aceitou o formato do áudio';
+    case 102: return 'a operadora não respondeu a tempo';
+    case 127: return 'a operadora devolveu um erro sem explicação';
+    default: return null;
+  }
+}
+
+/** Resultados normais de uma ligação (ocupado, não atendeu, desligou): não indicam problema na linha. */
+export const NORMAL_CAUSES: readonly number[] = [0, 16, 17, 18, 19, 31];

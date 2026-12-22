@@ -17,6 +17,7 @@ import { MAX_PROMPT_BYTES } from './wav.js';
 import { VoiceQueuesService } from './queues.service.js';
 import { InternalCallsService } from './internal-calls.service.js';
 import { DeskPhoneService } from './desk-phone.service.js';
+import { LineStatusService } from './line-status.service.js';
 import { VoiceService } from './voice.service.js';
 import { MONITOR_MODES, type MonitorMode } from './monitor.service.js';
 import { CodeCallService } from './code-call.service.js';
@@ -113,9 +114,17 @@ export class VoiceController {
     private readonly codes: CodeCallService,
     private readonly audit: AuditService,
     private readonly desk: DeskPhoneService,
+    private readonly lines: LineStatusService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(DepartmentMember) private readonly members: Repository<DepartmentMember>,
   ) {}
+
+  /** Diagnóstico das linhas de telefone: registro e resposta da operadora e a última ligação que não passou. */
+  @Roles('admin')
+  @Get('lines/status')
+  lineStatus(@CurrentUser() user: AuthUser) {
+    return this.lines.status(user.tenantId);
+  }
 
   /** Dados para o telefone (softphone WebRTC) do painel: só do próprio usuário. */
   @Get('softphone')

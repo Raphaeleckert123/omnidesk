@@ -386,6 +386,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     if (full) {
       // Teto de chamadas: protege contra inundação e mantém a central dentro do que ela aguenta.
       this.logger.warn(`Canal ${channel.name}: chamada recusada (${full})`);
+      await this.store.setLineRefusal(channel.id, { at: new Date().toISOString(), from: cleanNumber(chan.caller?.number), reason: full });
       await this.ari.quiet(node, 'DELETE', `/channels/${chan.id}`, { reason_code: '34' });
       return;
     }

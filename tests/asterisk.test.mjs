@@ -3,6 +3,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { openSync, readFileSync } from 'node:fs';
 import { createSocket } from 'node:dgram';
+import { createServer } from 'node:net';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -46,6 +47,26 @@ const probe = (from, user = 'estranho') => new Promise((resolve) => {
   });
 });
 
+/** Operadora de mentira para o registro: aceita ou recusa o REGISTER e responde ao teste de contato. */
+const operator = (port, mode) => {
+  const seen = [];
+  const answer = (msg) => {
+    const method = msg.split(' ')[0];
+    if (!/^[A-Z]+ sips?:/.test(msg) || method === 'ACK') return null; // sinais de "continuo aqui" (só quebras de linha)
+    seen.push(msg.split('\r\n')[0]);
+    const get = (h) => msg.split('\r\n').filter((l) => l.toLowerCase().startsWith(`${h}:`));
+    const refused = method === 'REGISTER' && op.mode === 'recusa';
+    return [`SIP/2.0 ${refused ? '403 Forbidden' : '200 OK'}`, ...get('via'), ...get('from'), `${get('to')[0]};tag=op${port}`, ...get('call-id'), ...get('cseq'),
+      ...(method === 'REGISTER' && !refused ? [`${get('contact')[0]};expires=300`] : []), 'Content-Length: 0', '', ''].join('\r\n');
+  };
+  const udp = createSocket('udp4');
+  udp.on('message', (m, from) => { const r = answer(m.toString()); if (r) udp.send(r, from.port, from.address); });
+  udp.bind(port, '127.0.0.5');
+  const tcp = createServer((c) => c.on('error', () => {}).on('data', (d) => { const r = answer(d.toString()); if (r) c.write(r); })).listen(port, '127.0.0.5');
+  const op = { mode, seen, close: () => { udp.close(); tcp.close(); tcp.unref(); } };
+  return op;
+};
+
 const { deviceNetAllowed } = await import(new URL('../apps/api/dist/voice/trunk-rules.js', import.meta.url));
 check(['192.168.0.0/24', '10.0.0.0/8', '200.1.2.0/24', '200.1.2.3'].every(deviceNetAllowed)
   && !['0.0.0.0/0', '::/0', '200.1.0.0/16', '127.0.0.1', '192.168.0.0/4', '10.0.0.0/33', 'casa'].some(deviceNetAllowed),
@@ -73,7 +94,7 @@ try {
   check((await http('GET', '/api/voice/me', undefined, ana)).data.device === 'desk', 'o painel sabe onde o ramal toca');
   const offline = await http('PUT', '/api/voice/me/state', { status: 'available' }, ana);
   check(offline.status === 400 && /telefone de mesa/.test(offline.data.message), 'aparelho desligado: não fica disponível');
-  desk('mesa-ana', 5070, creds.data);
+  desk('mesa-ana', 5070, creds.data, ['--life', '600']); // o teste inteiro passa de 5 minutos
   check(!!(await until(async () => (await http('GET', '/api/voice/device', undefined, ana)).data.online)), 'o aparelho registra no Asterisk com a senha do painel');
   check((await http('PUT', '/api/voice/me/state', { status: 'available' }, ana)).data.status === 'available', 'fica disponível sem o telefone do navegador');
   check(cli('pjsip show endpoints').includes(creds.data.username), 'o Asterisk aceitou a configuração gerada');
@@ -157,6 +178,55 @@ try {
   const last = async (status) => (await db.query('SELECT status FROM voice_internal_calls ORDER BY "startedAt" DESC LIMIT 1')).rows.find((r) => r.status === status);
   check(!!(await until(() => last('answered'), 25_000)), 'ramal discado no teclado do aparelho é atendido');
   check(!!(await until(() => last('completed'))), 'e fica no histórico de ramais');
+
+  // ---- Diagnóstico das linhas: o que o Asterisk sabe sobre cada operadora
+  const aceita = operator(5062, 'aceita');
+  const recusa = operator(5064, 'recusa');
+  const secrets = { sipPassword: 'senha-de-teste-123' };
+  const mkLine = async (name, trunk) => (await http('POST', '/api/channels', { type: 'voice', name, settings: { trunk, defaultDepartmentId: dept.id }, secrets }, admin)).data;
+  const tcp = await mkLine('Registro TCP', { host: '127.0.0.5', port: 5062, transport: 'tcp', register: true, username: 'linhatcp' });
+  const nega = await mkLine('Senha errada', { host: '127.0.0.5', port: 5064, register: true, username: 'linhanega' });
+  const muda = await mkLine('Operadora muda', { host: '127.0.0.5', port: 5066, register: true, username: 'linhamuda' });
+  const tls = [];
+  const tlsServer = createServer((c) => c.on('error', () => {}).on('data', (d) => { tls.push(d[0]); c.destroy(); })).listen(5068, '127.0.0.5');
+  await mkLine('Registro TLS', { host: '127.0.0.5', port: 5068, transport: 'tls', register: true, username: 'linhatls' });
+  const lineOf = async (id) => (await http('GET', '/api/voice/lines/status', undefined, admin)).data.find((l) => l.channelId === id);
+  const reaches = async (id, level, title, ms = 90_000) => {
+    const ok = await until(async () => { const l = await lineOf(id); return l?.level === level && title.test(l.title) && l; }, ms, 1000);
+    return [!!ok, ok ? ok.title : JSON.stringify(await lineOf(id))];
+  };
+  let [ok, seen] = await reaches(tcp.id, 'ok', /Registrada/);
+  check(ok, `linha TCP registrada na operadora (${seen})`);
+  check(aceita.seen.some((l) => /^REGISTER sip:127\.0\.0\.5:5062;transport=tcp /.test(l)), 'o registro TCP sai com ";transport=tcp" (o ";" não vira comentário)');
+  check(!!(await until(async () => tls[0] === 0x16, 30_000)), 'o registro TLS abre uma conexão cifrada com a operadora');
+  tlsServer.close();
+  [ok, seen] = await reaches(nega.id, 'error', /recusou o registro/);
+  check(ok, `operadora que responde 403: registro recusado (${seen})`);
+  [ok, seen] = await reaches(muda.id, 'error', /não responde/);
+  check(ok, `operadora fora do ar: não responde (${seen})`);
+  [ok, seen] = await reaches(ch.data.id, 'ok', /responde/);
+  check(ok, `linha sem registro, operadora respondendo (${seen})`);
+
+  // Corrigida a senha, salvar a linha tenta de novo na hora (sem esperar os 10 minutos).
+  recusa.mode = 'aceita';
+  await http('PATCH', `/api/channels/${nega.id}`, { secrets: { sipPassword: 'senha-corrigida-456' } }, admin);
+  [ok, seen] = await reaches(nega.id, 'ok', /Registrada/, 30_000);
+  check(ok, `corrigida a linha, registra ao salvar (${seen})`);
+
+  // Saída recusada pela operadora: o motivo aparece na tela da linha.
+  const barrada = (await http('POST', '/api/channels', {
+    type: 'voice', name: 'Saída recusada',
+    settings: { trunk: { host: '127.0.0.4', port: 5070, register: false }, defaultDepartmentId: dept.id, voice: { outbound: { enabled: true, manualDial: 'everyone' } } },
+  }, admin)).data;
+  phone('operadora-recusa', ['--server', '127.0.0.1:15060', '--bind', '127.0.0.4:5070', '--user', 'recusa', '--password', 'x', '--no-register', '--life', '300', '--reject', '403 Forbidden']);
+  [ok, seen] = await reaches(barrada.id, 'ok', /responde/);
+  check(ok, `linha nova pronta para discar (${seen})`);
+  await http('PUT', '/api/voice/me/state', { status: 'available' }, ana);
+  const denied = await http('POST', '/api/voice/calls/outbound', { channelId: barrada.id, number: '51 99999-0009' }, ana);
+  const failure = await until(async () => (await lineOf(barrada.id))?.lastFailure, 25_000, 500);
+  check(denied.status === 201 && /recusada pelo número chamado ou pela operadora/.test(failure?.reason ?? ''), `saída recusada: o motivo fica na linha (${failure?.reason ?? JSON.stringify(denied.data)})`);
+  aceita.close();
+  recusa.close();
 
   // ---- Remover o acesso
   await http('DELETE', '/api/voice/device', undefined, ana);

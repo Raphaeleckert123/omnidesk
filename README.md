@@ -97,6 +97,7 @@ Primeira parte da Fase 5. Uma linha de telefone (tronco SIP da operadora) entra 
 | **Gravação** | Chamadas atendidas gravadas e guardadas cifradas no atendimento (cada ligação vira uma conversa com a linha do tempo da chamada e notas). O cliente sempre ouve o aviso de gravação antes (áudio padrão ou o seu). Opcional: armazenamento compatível com S3 e prazo de guarda (LGPD). |
 | **Clicar para ligar** | Ligação de saída a partir do atendimento, gravada, com regras contra fraude (tipos de número, limites por hora, por dia e simultâneas, horário). |
 | **Relatórios** | Por dia, hora, setor e atendente, com nível de serviço e abandono; planilha CSV. |
+| **Diagnóstico da linha** | Na tela de Telefonia: se cada linha está registrada ou respondendo na operadora, o que conferir e por que a última ligação não passou. |
 | **Segurança da linha** | Só IPs da operadora falam com o PABX, bloqueio automático (fail2ban), SIP sobre TLS e áudio criptografado (SRTP), limite de linhas. |
 
 Asterisk faz só o áudio; filas e regras ficam na API e no Redis, com várias instâncias da API e vários Asterisk
@@ -284,6 +285,7 @@ node canais.test.mjs                    # Telegram, Messenger, Instagram e e-mai
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
+node voz-linha.test.mjs                 # diagnóstico das linhas: registro, resposta da operadora e última falha
 node endurecimento.test.mjs             # tentativas com sessão aberta, renovação simultânea, reset do 2FA, conta do admin da plataforma
 node plataforma.test.mjs                # empresas clientes: criar, consumo, suspender (painel, canais, API) e reativar
 node acesso-remoto.test.mjs             # zona remota (VPN; PANEL_* de teste em tests/ci.sh): só contas liberadas e com 2FA, nada de desligar o 2FA de fora

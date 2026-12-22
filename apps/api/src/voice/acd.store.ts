@@ -196,6 +196,16 @@ export class AcdStore {
     return n;
   }
 
+  /** Última ligação recebida que a central recusou nesta linha (mostrada no diagnóstico). Guardada por 7 dias. */
+  async setLineRefusal(channelId: string, refusal: { at: string; from: string; reason: string }) {
+    await this.r.set(`v:refused:${channelId}`, JSON.stringify(refusal), 'EX', 7 * 86400);
+  }
+
+  async lineRefusal(channelId: string): Promise<{ at: string; from: string; reason: string } | null> {
+    const raw = await this.r.get(`v:refused:${channelId}`);
+    return raw ? JSON.parse(raw) : null;
+  }
+
   async tenantsWithCalls() {
     return this.r.smembers('v:tenants');
   }

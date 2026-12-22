@@ -177,6 +177,15 @@ export function startMockAri({ port = 4020, password }) {
       return send(404, {});
     }
 
+    // ---------- métricas (registro dos troncos) ----------
+    if (p === '/metrics') {
+      if (req.headers.authorization !== auth) { st.unauthorized++; return send(401, { error: 'Authentication required' }); }
+      if (typeof st.metrics !== 'string') return send(404, { message: 'not found' }); // sem o módulo no Asterisk
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end(st.metrics);
+      return;
+    }
+
     // ---------- ARI ----------
     if (!p.startsWith('/ari/')) return send(404, { message: 'not found' });
     if (req.headers.authorization !== auth) { st.unauthorized++; return send(401, { error: 'Authentication required' }); }

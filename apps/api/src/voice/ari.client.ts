@@ -204,6 +204,19 @@ export class AriClient implements OnApplicationBootstrap, OnApplicationShutdown 
     return (type.startsWith('audio/') || type.includes('octet-stream') ? buf : buf.toString('utf8')) as T;
   }
 
+  /**
+   * Métricas do Asterisk (formato Prometheus), no mesmo servidor interno e com a mesma senha da ARI: é por
+   * elas que se sabe se uma linha está registrada na operadora (a ARI não informa).
+   */
+  async metrics(node: number): Promise<string> {
+    const auth = Buffer.from(`${config.voice.ariUser}:${config.voice.ariPassword}`).toString('base64');
+    const res = await fetch(`${config.voice.ariUrls[node] ?? config.voice.ariUrls[0]}/metrics`, {
+      headers: { Authorization: `Basic ${auth}` }, signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) throw new AriError(res.status, `Métricas do Asterisk: ${res.status}`);
+    return res.text();
+  }
+
   /** Versão "não importa se falhar" (desligar canal que já caiu, parar áudio que já terminou...). */
   async quiet(node: number, method: string, path: string, query: Record<string, string | number | boolean | undefined> = {}) {
     try {
