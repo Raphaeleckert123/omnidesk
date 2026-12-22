@@ -94,7 +94,8 @@ jobs:
           API_LOG: ${{ runner.temp }}/api.log
         run: tests/ci.sh
       - name: Asterisk de verdade
-        run: sudo apt-get install -y -qq asterisk asterisk-modules
+        # O pacote já sobe um Asterisk do sistema, que ocuparia a porta 5060 usada pelo teste.
+        run: sudo apt-get install -y -qq asterisk asterisk-modules && sudo systemctl stop asterisk
       - name: Ligações com o Asterisk de verdade
         run: tests/asterisk.test.sh
       - name: Log da API (se falhar)
