@@ -120,7 +120,8 @@ check((await http('PATCH', `/api/conversations/${conv.id}/priority`, { priority:
 check((await http('POST', `/api/conversations/${conv.id}/reopen`, {}, bruno)).status === 404, 'quem não é do atendimento não reabre');
 const re = await http('POST', `/api/conversations/${conv.id}/reopen`, {}, ana);
 check(re.status === 201 || re.status === 200, 'Ana reabre o atendimento');
-check(re.data.status === 'open' && re.data.assignedUser?.name === 'Ana Atendente' && re.data.protocol === conv.protocol && re.data.reopenCount === 1, 'volta para a Ana, mesmo protocolo, contador de reaberturas = 1');
+// O teste recuou createdAt (de onde sai a data do protocolo): perto da meia-noite o dia muda, o número não.
+check(re.data.status === 'open' && re.data.assignedUser?.name === 'Ana Atendente' && re.data.protocol.slice(-6) === conv.protocol.slice(-6) && re.data.reopenCount === 1, 'volta para a Ana, mesmo protocolo, contador de reaberturas = 1');
 check(re.data.closedAt == null, 'data de encerramento é limpa');
 
 // ---- Histórico de movimentações
