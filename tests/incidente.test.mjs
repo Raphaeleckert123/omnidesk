@@ -122,7 +122,8 @@ await db.query(`UPDATE conversations SET status = 'closed', "closedAt" = now() W
 await until(async () => (await db.query(`SELECT "calmSince" FROM incidents WHERE status = 'active'`)).rows[0]?.calmSince);
 await db.query(`UPDATE incidents SET "calmSince" = now() - interval '5 minutes' WHERE status = 'active'`);
 check(!!(await until(async () => (await incs()).data.active === null)), 'fila normalizada: encerra sozinho depois do período de calma');
-check((await db.query(`SELECT 1 FROM audit_logs WHERE action = 'incident.resolve' AND meta->>'why' = 'auto'`)).rows.length === 1, 'encerramento automático registrado');
+// a auditoria é gravada depois de o incidente sair de ativo e de os inscritos serem avisados: espera o registro
+check(!!(await until(async () => (await db.query(`SELECT 1 FROM audit_logs WHERE action = 'incident.resolve' AND meta->>'why' = 'auto'`)).rows.length === 1)), 'encerramento automático registrado');
 
 sock.close();
 await db.end();
