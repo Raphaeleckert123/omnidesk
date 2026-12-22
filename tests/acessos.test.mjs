@@ -29,7 +29,7 @@ const PUBLICAS = new Set([
   'GET /api/public/privacidade', 'GET /api/public/webchat/:key/config', 'POST /api/public/webchat/:key/session',
   'GET /api/public/webchat/messages', 'POST /api/public/webchat/messages', 'GET /api/v1/openapi.json',
   'GET /api/webhooks/instagram/:key', 'POST /api/webhooks/instagram/:key', 'GET /api/webhooks/messenger/:key', 'POST /api/webhooks/messenger/:key',
-  'POST /api/webhooks/telegram/:key', 'GET /api/webhooks/whatsapp/:key', 'POST /api/webhooks/whatsapp/:key',
+  'POST /api/webhooks/telegram/:key', 'GET /api/webhooks/whatsapp/:key', 'POST /api/webhooks/whatsapp/:key', 'GET /api/webhooks/whatsapp/app', 'POST /api/webhooks/whatsapp/app',
 ]);
 const publicas = rows.filter((r) => r.public).map((r) => `${r.method} ${r.path}`);
 check(publicas.every((p) => PUBLICAS.has(p)), `nenhuma rota pública fora da lista (${publicas.filter((p) => !PUBLICAS.has(p)).join(', ') || 'ok'})`);

@@ -78,6 +78,11 @@ await http('POST', `/api/conversations/${conv.id}/messages`, { body: 'Olá! Rece
 await sleep(400);
 check(calls.some((c) => c.path.endsWith('/109900000001/messages') && c.auth === 'Bearer token-es-teste'), 'envio: resposta sai pelo número conectado com o token da conexão');
 
+// O webhook do app entrega pelo ID do número: num canal conectado pelo Facebook ele não pode ser trocado à mão.
+r = await http('PATCH', `/api/channels/${ch.id}`, { settings: { phoneNumberId: '109900000002' } }, T);
+check(r.status === 400 && /não podem ser trocados/.test(r.data.message), 'segurança: canal conectado pelo Facebook não troca de número à mão');
+check((await http('PATCH', `/api/channels/${ch.id}`, { settings: { phoneNumberId: ch.settings.phoneNumberId, wabaId: ch.settings.wabaId, greeting: 'Olá!' } }, T)).status === 200, 'segurança: salvar o canal sem trocar o número continua funcionando');
+
 // Canal manual não pode "virar" conexão rápida para usar o segredo do servidor.
 const manual = (await http('POST', '/api/channels', { type: 'whatsapp', name: 'Manual', settings: { phoneNumberId: '888' } }, T)).data;
 check((await http('PATCH', `/api/channels/${manual.id}`, { settings: { onboarding: 'embedded' } }, T)).status === 400, 'segurança: canal manual não se passa por conexão rápida');
@@ -97,6 +102,10 @@ await sleep(500);
 const viaAppConv = (await http('GET', '/api/conversations?view=all&search=Cliente%20Via%20App', null, T)).data[0];
 check(viaAppConv?.channel.id === ch.id, 'webhook do app: mensagem entregue no canal do número');
 check(!(await http('GET', '/api/conversations?view=all&search=Intruso', null, T)).data.length, 'webhook do app: não entrega em canal manual');
+
+// Outra empresa digitar o ID num canal manual não impede o dono verdadeiro de conectar.
+const squatter = await http('POST', '/api/auth/signup', { companyName: 'Intrusa', name: 'Intruso', email: 'intruso@conexao.local', password: 'Outra@123456' });
+await http('POST', '/api/channels', { type: 'whatsapp', name: 'Falso', settings: { phoneNumberId: '109900000002' } }, squatter.data.accessToken ?? await login('intruso@conexao.local', 'Outra@123456'));
 
 // Número que já tinha PIN de confirmação em duas etapas: canal fica pendente até informar o PIN.
 r = await http('POST', '/api/channels/whatsapp/embedded-signup', { ...good, phoneNumberId: '109900000002' }, T);
