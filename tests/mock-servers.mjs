@@ -201,6 +201,8 @@ export function startMock(port = 4010) {
     if (req.method === 'GET' && url.pathname.startsWith('/download/audio-')) { res.writeHead(200, { 'Content-Type': 'audio/ogg' }); return res.end(voice(url.pathname.slice(10))); }
     if (req.method === 'GET' && url.pathname.startsWith('/download/')) { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(PNG); }
     if (req.method === 'GET' && (m = url.pathname.match(/^\/v[\d.]+\/([^/]+)$/))) {
+      // Mídia "FORA...": a resposta aponta para um endereço que não é o da Graph API (o token não pode ir para lá).
+      if (m[1].startsWith('FORA')) return json(res, 200, { url: `http://127.0.0.1:${port}/download/${m[1]}`, mime_type: 'image/png', file_size: PNG.length });
       if (m[1].startsWith('audio-')) return json(res, 200, { url: `http://localhost:${port}/download/${m[1]}`, mime_type: 'audio/ogg; codecs=opus', file_size: voice(m[1]).length });
       return json(res, 200, { url: `http://localhost:${port}/download/${m[1]}`, mime_type: 'image/png', file_size: PNG.length });
     }

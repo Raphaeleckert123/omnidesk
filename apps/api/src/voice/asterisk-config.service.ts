@@ -296,7 +296,9 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       endpoints.add(id);
       trunkOut.push(
         `; ---- Tronco do canal "${name}" ----`,
-        `[${id}]`, 'type=endpoint', `transport=${transport}`, 'context=omnidesk-entrada', 'disallow=all', 'allow=alaw,ulaw,g722',
+        // identify_by=ip: o tronco não pede senha na entrada, então só vale o endereço da operadora (ou o cabeçalho do
+        // Kamailio). O padrão do Asterisk também aceita pelo nome, e o nome (t_<id do canal>) não é segredo.
+        `[${id}]`, 'type=endpoint', `transport=${transport}`, 'context=omnidesk-entrada', 'identify_by=ip', 'disallow=all', 'allow=alaw,ulaw,g722',
         `aors=${id}`, ...(hasAuth ? [`outbound_auth=${id}-auth`] : []),
         ...(user ? [`from_user=${user}`] : []), `from_domain=${t.host}`,
         'direct_media=no', ...HARDENING, 'tone_zone=br', 'rtp_symmetric=yes', 'force_rport=yes', 'rewrite_contact=yes', 'dtmf_mode=rfc4733',

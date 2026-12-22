@@ -96,6 +96,7 @@ O bloqueio é feito **duas vezes**: no Caddy e dentro da API. Se um dos dois for
 1. **Pelo 4G do celular (fora da rede)**, abra `https://SEU_DOMINIO/login`: tem que aparecer *"Acesso permitido apenas pela rede da empresa ou pela VPN"*.
    Se abrir o login, o seu roteador está trocando o IP de quem vem da internet por um IP interno (NAT com *masquerade* na entrada). Nesse caso, ajuste o roteador para encaminhar as portas sem trocar o IP de origem.
 2. **Na rede local**, o domínio deve apontar para o **IP interno** do servidor (DNS local do roteador, Pi-hole, ou o arquivo `hosts`). Assim o tráfego não sai para a internet e volta.
+3. **Docker Desktop (Windows ou Mac) não serve para abrir na internet.** Ele entrega todos os acessos de fora do computador como um mesmo IP interno: a restrição a redes privadas não barra ninguém, o bloqueio automático não dispara e o limite de tentativas de login é dividido entre todos. Use no computador só para testes e para a rede local, **sem encaminhar portas no roteador** (para acesso de fora, Tailscale); para abrir na internet, hospede em Linux.
 
 ## 5. Backup
 

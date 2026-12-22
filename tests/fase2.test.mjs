@@ -198,6 +198,12 @@ check(file.status === 200 && file.headers.get('content-type') === 'image/png' &&
 check(file.headers.get('x-content-type-options') === 'nosniff' && file.headers.get('content-security-policy')?.includes('sandbox'), 'mídia: cabeçalhos de proteção');
 check((await fetch(API + imgMsg.media.url.replace(/sig=[^&]+/, 'sig=adulterada'))).status === 404, 'mídia: assinatura adulterada recusada');
 check((await fetch(API + imgMsg.media.url.replace(/exp=\d+/, 'exp=1000'))).status === 404, 'mídia: link expirado recusado');
+// O download leva o token: endereço que não é da Meta não é chamado.
+const fora = signed({ entry: [{ changes: [{ value: { metadata: { phone_number_id: '999' }, contacts: [{ wa_id: phone, profile: { name: 'Cliente Foto' } }],
+  messages: [{ id: 'wamid.FORA', from: phone, type: 'image', image: { id: 'FORA1', mime_type: 'image/png' } }] } }] }] });
+await http('POST', `/api/webhooks/whatsapp/${wa.publicKey}`, undefined, null, fora);
+await sleep(800);
+check(calls.some((c) => c.path.endsWith('/FORA1')) && !calls.some((c) => c.path === '/download/FORA1'), 'whatsapp: o token não vai para endereço que não é da Meta');
 check((await fetch(`${API}/api/media/${imgMsg.media.id}`)).status === 404, 'mídia: sem assinatura não abre');
 
 // Atendente assume e responde

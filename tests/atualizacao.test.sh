@@ -42,6 +42,7 @@ ls backups/antes-atualizacao_*.dump >/dev/null 2>&1; check $? "  …fez backup d
 grep -n "" "$FAKE_LOG" | grep -q "pg_dump" && [ "$(grep -n 'pg_dump' "$FAKE_LOG" | cut -d: -f1)" -lt "$(grep -n ' build' "$FAKE_LOG" | cut -d: -f1)" ]
 check $? "  …backup antes de recompilar"
 grep -q "up -d" "$FAKE_LOG" && grep -q "exec -T api wget" "$FAKE_LOG"; check $? "  …recompilou, subiu e conferiu a API"
+grep -q "pull --ignore-buildable" "$FAKE_LOG" && grep -q "build --pull" "$FAKE_LOG"; check $? "  …com as imagens base atualizadas"
 newver "Versão com defeito" > "$FAKE_BAD"
 : > "$FAKE_LOG"
 FAKE_UNHEALTHY=1 $U --sim >/dev/null; [ $? = 1 ] && [ "$(subject)" = "Melhoria A" ]; check $? "API não sobe na versão nova: volta sozinho para a anterior"

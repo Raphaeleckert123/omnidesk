@@ -10,7 +10,7 @@
 #   2. faz um backup do banco e dos anexos ANTES de mexer em qualquer coisa
 #   3. avança o código (só avanço simples; nunca apaga alterações locais — se houver, ele para)
 #   4. confere o .env com a configuração nova (variável obrigatória nova faltando = para antes de compilar)
-#   5. recompila e reinicia os containers; as migrações do banco rodam sozinhas quando a API sobe
+#   5. baixa as imagens base novas, recompila e reinicia; as migrações do banco rodam sozinhas quando a API sobe
 #   6. espera a API responder; se não responder, VOLTA para a versão anterior sozinho
 #
 # O banco, os anexos e os backups ficam nos volumes do Docker e não são apagados.
@@ -129,7 +129,9 @@ fi
 
 # 4. Recompilar e subir
 say "3/4 Recompilando os containers (pode levar alguns minutos)..."
-$C build >>"$LOG" 2>&1 || rollback "a compilação falhou (detalhes em $LOG)"
+# Imagens base novas trazem as correções de segurança do sistema; sem pedir, o Docker reaproveita as antigas para sempre.
+$C pull --ignore-buildable >>"$LOG" 2>&1 || say "    não consegui baixar imagens novas do sistema; seguindo com as que já estão aqui"
+$C build --pull >>"$LOG" 2>&1 || $C build >>"$LOG" 2>&1 || rollback "a compilação falhou (detalhes em $LOG)"
 $C up -d --remove-orphans >>"$LOG" 2>&1 || rollback "os containers não subiram"
 
 say "4/4 Esperando a API responder (migrações do banco rodam agora)..."

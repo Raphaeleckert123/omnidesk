@@ -23,6 +23,14 @@ export interface WaTemplate {
 const API_VERSION = process.env.WHATSAPP_API_VERSION ?? 'v23.0';
 // Pode ser trocado em testes por um servidor simulado.
 const GRAPH_URL = (process.env.WHATSAPP_GRAPH_URL ?? 'https://graph.facebook.com').replace(/\/$/, '');
+/** Domínios de onde a Meta entrega as mídias (além do próprio endereço configurado da Graph API). */
+const META_MEDIA_DOMAINS = ['fbsbx.com', 'facebook.com', 'fbcdn.net', 'whatsapp.net'];
+function isMetaMediaUrl(url: string) {
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  if (u.origin === new URL(GRAPH_URL).origin) return true;
+  return u.protocol === 'https:' && META_MEDIA_DOMAINS.some((d) => u.hostname === d || u.hostname.endsWith(`.${d}`));
+}
 const MAX_DOWNLOAD = 25 * 1024 * 1024;
 
 /** Cliente da WhatsApp Cloud API (oficial da Meta). */
@@ -128,6 +136,8 @@ export class WhatsAppClient {
     const { token } = await this.creds(channelId);
     const meta = await this.graph<{ url: string; mime_type: string; file_size?: number }>(token, encodeURIComponent(mediaId));
     if (meta.file_size && meta.file_size > MAX_DOWNLOAD) throw new Error('Mídia grande demais');
+    // O token vai junto no download: só para endereços da Meta, nunca para outro que venha na resposta.
+    if (!isMetaMediaUrl(meta.url)) throw new Error(`Link da mídia fora dos endereços da Meta: ${String(meta.url).slice(0, 100)}`);
     const res = await fetch(meta.url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60_000) });
     if (!res.ok) throw new Error(`Download da mídia falhou (HTTP ${res.status})`);
     const buffer = Buffer.from(await res.arrayBuffer());

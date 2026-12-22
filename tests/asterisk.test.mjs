@@ -34,7 +34,7 @@ const heardSpeech = (name) => until(async () => readFileSync(`${WORK}/${name}.lo
 const desk = (name, port, c, extra = []) => phone(name, ['--server', `${MYIP}:15060`, '--bind', `${MYIP}:${port}`, '--user', c.username, `--password=${c.password}`, '--life', '300', ...extra]);
 const carrier = (name, port, extra = []) => phone(name, ['--server', '127.0.0.1:15060', '--bind', `127.0.0.2:${port}`, '--password', 'x', '--no-register', '--life', '300', ...extra]);
 /** Um pedido SIP solto, de um endereço escolhido; devolve a primeira linha da resposta. */
-const probe = (from) => new Promise((resolve) => {
+const probe = (from, user = 'estranho') => new Promise((resolve) => {
   const s = createSocket('udp4');
   const done = (v) => { clearTimeout(timer); s.close(); resolve(v); };
   const timer = setTimeout(() => done('sem resposta'), 4000);
@@ -42,7 +42,7 @@ const probe = (from) => new Promise((resolve) => {
   s.bind(0, from, () => {
     const port = s.address().port;
     s.send([`INVITE sip:1130000000@127.0.0.1:15060 SIP/2.0`, `Via: SIP/2.0/UDP ${from}:${port};branch=z9hG4bKsonda${port};rport`, 'Max-Forwards: 70',
-      `From: <sip:estranho@${from}>;tag=1`, 'To: <sip:1130000000@127.0.0.1>', `Call-ID: sonda-${port}`, 'CSeq: 1 INVITE', `Contact: <sip:estranho@${from}:${port}>`, 'Content-Length: 0', '', ''].join('\r\n'), 15060, '127.0.0.1');
+      `From: <sip:${user}@${from}>;tag=1`, 'To: <sip:1130000000@127.0.0.1>', `Call-ID: sonda-${port}`, 'CSeq: 1 INVITE', `Contact: <sip:${user}@${from}:${port}>`, 'Content-Length: 0', '', ''].join('\r\n'), 15060, '127.0.0.1');
   });
 });
 
@@ -80,6 +80,9 @@ try {
 
   // ---- ACL
   check((await probe('127.0.0.1')).startsWith('SIP/2.0 403'), 'ACL: endereço que não é operadora nem rede liberada é recusado');
+  // 127.0.0.3 passa na ACL (rede liberada), mas não é operadora: saber o nome do tronco não pode bastar para entrar.
+  const byName = await probe('127.0.0.3', `t_${ch.data.id.replaceAll('-', '')}`);
+  check(byName.startsWith('SIP/2.0 401'), `o nome do tronco sozinho não abre a entrada de chamadas (${byName})`);
 
   // ---- Entrada: operadora (G.711 µ-law) -> fila -> aparelho (A-law)
   carrier('operadora', 5080, ['--user', '5551988887777', '--pcmu', '--dial', '1130000000', '--talk', '12']);
