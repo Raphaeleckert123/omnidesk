@@ -57,5 +57,8 @@
     "typescript": "^7.0.2"
   },
   "private": true,
-  "type": "module"
+  "type": "module",
+  "overrides": {
+    "htmlparser2": "^12.0.0"
+  }
 }
