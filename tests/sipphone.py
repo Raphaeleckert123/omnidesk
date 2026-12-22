@@ -22,6 +22,7 @@ ap.add_argument('--pcmu', action='store_true')
 ap.add_argument('--reject', default='')  # operadora com defeito: responde todo INVITE com isto (ex.: "503 Service Unavailable")
 ap.add_argument('--talk', type=float, default=5)
 ap.add_argument('--life', type=float, default=90)
+ap.add_argument('--expires', type=int, default=120)  # validade do registro: este telefone não renova
 a = ap.parse_args()
 
 shost, sport = a.server.split(':')
@@ -149,7 +150,7 @@ reg_from = me + ';tag=' + token()
 reg_call = token() + '@' + bhost
 reg_cseq = 1
 if not a.no_register:
-    request('REGISTER', reg_uri, reg_from, me, reg_call, reg_cseq, extra=['Expires: 120'])
+    request('REGISTER', reg_uri, reg_from, me, reg_call, reg_cseq, extra=['Expires: %d' % a.expires])
 
 out = None  # ligação que este telefone fez
 
@@ -192,7 +193,7 @@ while time.time() - start < a.life:
         if method == 'REGISTER':
             if code == 401 and reg_cseq < 3:
                 reg_cseq += 1
-                request('REGISTER', reg_uri, reg_from, me, reg_call, reg_cseq, extra=['Expires: 120', 'Authorization: ' + authorize(challenge, 'REGISTER', reg_uri)])
+                request('REGISTER', reg_uri, reg_from, me, reg_call, reg_cseq, extra=['Expires: %d' % a.expires, 'Authorization: ' + authorize(challenge, 'REGISTER', reg_uri)])
             elif code == 200 and not registered:
                 registered = True
                 say('registrado')

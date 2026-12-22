@@ -94,7 +94,7 @@ try {
   check((await http('GET', '/api/voice/me', undefined, ana)).data.device === 'desk', 'o painel sabe onde o ramal toca');
   const offline = await http('PUT', '/api/voice/me/state', { status: 'available' }, ana);
   check(offline.status === 400 && /telefone de mesa/.test(offline.data.message), 'aparelho desligado: não fica disponível');
-  desk('mesa-ana', 5070, creds.data, ['--life', '600']); // o teste inteiro passa de 5 minutos
+  desk('mesa-ana', 5070, creds.data, ['--life', '600', '--expires', '600']); // o teste passa de 2 minutos e este telefone não renova o registro
   check(!!(await until(async () => (await http('GET', '/api/voice/device', undefined, ana)).data.online)), 'o aparelho registra no Asterisk com a senha do painel');
   check((await http('PUT', '/api/voice/me/state', { status: 'available' }, ana)).data.status === 'available', 'fica disponível sem o telefone do navegador');
   check(cli('pjsip show endpoints').includes(creds.data.username), 'o Asterisk aceitou a configuração gerada');
