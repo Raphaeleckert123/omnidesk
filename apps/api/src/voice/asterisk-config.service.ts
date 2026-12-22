@@ -27,6 +27,23 @@ export const deskEndpoint = (userId: string) => `d_${userId.replace(/-/g, '')}`;
 export const deskNets = () => (config.voice.sipProxy ? [] : config.voice.deviceNets.filter(deviceNetAllowed));
 /** Nome do tronco SIP de um canal de voz no Asterisk. */
 export const trunkEndpoint = (channelId: string) => `t_${channelId.replace(/-/g, '')}`;
+
+/** Endereços SIP do tronco, exatamente como o Asterisk os conhece (o registro é identificado por eles). */
+export function trunkUris(t: { host: string; port?: number; transport?: string; username?: string }) {
+  const tls = t.transport === 'tls';
+  const port = t.port ?? (tls ? 5061 : 5060);
+  const params = tls ? ';transport=tls' : t.transport === 'tcp' ? ';transport=tcp' : '';
+  return { server: `sip:${t.host}:${port}${params}`, client: `sip:${t.username ?? ''}@${t.host}:${port}${params}` };
+}
+
+/** No arquivo de configuração o ";" começa um comentário: sem o "\\" o Asterisk perde o ";transport=tls". */
+const confValue = (v: string) => v.replace(/;/g, '\\;');
+/**
+ * Tempo de validade do registro, um pouco diferente para cada usuário e senha. O Asterisk só refaz o registro na hora
+ * quando o próprio bloco de registro muda, e trocar a senha mexe em outro: assim, salvar a correção já tenta de novo.
+ */
+const registrationExpiry = (user: string, password: string) =>
+  300 + (createHmac('sha256', SIP_KEY).update(`registro:${user}:${password}`).digest().readUInt16BE(0) % 120);
 /** Nome do interfone (linha interna, sem operadora) de um canal de voz no Asterisk. */
 export const intercomEndpoint = (channelId: string) => `i_${channelId.replace(/-/g, '')}`;
 /** Número interno que identifica o interfone nas telas (6 dígitos fixos por canal). */
@@ -277,11 +294,10 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
       const secrets: TrunkSecrets = ch.secrets ? JSON.parse(decrypt(ch.secrets)) : {};
       const id = trunkEndpoint(ch.id);
       const tls = t.transport === 'tls';
-      const port = t.port ?? (tls ? 5061 : 5060);
       // Com Kamailio, o Asterisk fala com a operadora através dele (UDP na rede interna) e ele leva até a
       // operadora pelo transporte configurado (inclusive TLS).
       const transport = proxy ? 'transport-udp' : tls ? 'transport-tls' : t.transport === 'tcp' ? 'transport-tcp' : 'transport-udp';
-      const uriParams = tls ? ';transport=tls' : t.transport === 'tcp' ? ';transport=tcp' : '';
+      const uris = trunkUris({ ...t, username: t.username && SAFE_CONF_VALUE.test(t.username) ? t.username : undefined });
       // Cadastros antigos com faixa aberta ou endereço do próprio servidor são ignorados aqui também.
       const extra = (t.allowedIps ?? []).filter((ip) => isIpOrCidr(ip) && !tooBroad(ip) && !isForbiddenAddress(ip));
       const hostIps = (await resolveHost(t.host)).filter((ip) => !isForbiddenAddress(ip) || config.voice.trunkAllow.includes(ip));
@@ -307,15 +323,15 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
         'direct_media=no', ...HARDENING, 'tone_zone=br', 'rtp_symmetric=yes', 'force_rport=yes', 'rewrite_contact=yes', 'dtmf_mode=rfc4733',
         'trust_id_inbound=no', 'send_pai=no', 'allow_subscribe=no', ...viaProxy,
         ...(t.srtp && tls ? ['media_encryption=sdes', 'media_encryption_optimistic=no'] : []), '',
-        `[${id}]`, 'type=aor', `contact=sip:${t.host}:${port}${uriParams}`, 'qualify_frequency=60', ...viaProxy, '',
+        `[${id}]`, 'type=aor', `contact=${confValue(uris.server)}`, 'qualify_frequency=60', ...viaProxy, '',
         ...identify,
       );
       if (hasAuth) trunkOut.push(`[${id}-auth]`, 'type=auth', 'auth_type=userpass', `username=${user}`, `password=${password}`, '');
       if (t.register && hasAuth) {
         trunkOut.push(
           `[${id}-reg]`, 'type=registration', `transport=${transport}`, `outbound_auth=${id}-auth`,
-          `server_uri=sip:${t.host}:${port}${uriParams}`, `client_uri=sip:${user}@${t.host}:${port}${uriParams}`, `contact_user=${user}`,
-          'retry_interval=60', 'forbidden_retry_interval=600', 'fatal_retry_interval=600', 'max_retries=10000', 'expiration=300',
+          `server_uri=${confValue(uris.server)}`, `client_uri=${confValue(uris.client)}`, `contact_user=${user}`,
+          'retry_interval=60', 'forbidden_retry_interval=600', 'fatal_retry_interval=600', 'max_retries=10000', `expiration=${registrationExpiry(user!, password!)}`,
           'line=yes', `endpoint=${id}`, ...viaProxy, '',
         );
       }

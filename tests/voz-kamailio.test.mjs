@@ -35,7 +35,7 @@ const section = (name, type) => (conf.split(/\n(?=\[)/).find((s) => s.startsWith
 
 const trunk = section(TRUNK, 'endpoint');
 check(trunk.includes('outbound_proxy=sip:127.0.0.1\\;lr'), 'tronco sai pelo Kamailio (outbound_proxy)');
-check(trunk.includes('transport=transport-udp') && section(TRUNK, 'aor').includes('contact=sip:203.0.113.5:5061;transport=tls'), 'Asterisk fala UDP com o Kamailio; o Kamailio leva até a operadora por TLS');
+check(trunk.includes('transport=transport-udp') && section(TRUNK, 'aor').includes('contact=sip:203.0.113.5:5061\\;transport=tls'), 'Asterisk fala UDP com o Kamailio; o Kamailio leva até a operadora por TLS');
 check(trunk.includes('media_encryption=sdes'), 'áudio criptografado (SRTP) com a operadora continua ligado');
 check(section(`${TRUNK}-reg`, 'registration').includes('outbound_proxy=sip:127.0.0.1\\;lr'), 'registro na operadora também sai pelo Kamailio');
 check(conf.includes('match_header=X-OmniDesk-Src: 203.0.113.5'), 'operadora reconhecida pelo IP real que o Kamailio informa');
