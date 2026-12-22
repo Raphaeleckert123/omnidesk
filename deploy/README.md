@@ -461,8 +461,15 @@ nada. Gravações antigas continuam no disco e funcionam normalmente. Faça back
 O horário de atendimento (*Configurações → Horário de atendimento*) vale para o telefone: fora dele toca o áudio
 *fora do horário* e a chamada encerra.
 
-**Gravações e LGPD:** avise no áudio de saudação que a ligação é gravada. As gravações ficam cifradas como os
-anexos (seção 6), saem do Asterisk assim que são copiadas e só aparecem para quem vê o atendimento.
+**Aviso de gravação (obrigatório):** quando a linha grava, o cliente ouve *"Informamos que esta ligação é gravada"*
+antes de a chamada tocar em um atendente; na ligação de saída, assim que atende. Não precisa enviar nada: há um áudio
+padrão. Para usar a sua voz, envie *Aviso de gravação* em *Áudios gravados*. Se a sua saudação já dizia que a ligação
+é gravada, **tire a frase de lá**, senão o cliente ouve duas vezes. Se o aviso não puder ser tocado, a chamada segue
+**sem gravação**. Ligações entre ramais (colegas) não tocam o aviso. A *ligação com código de acesso* também não: quem
+liga é o robô que dita o código, e o áudio some em 1 hora.
+
+**Gravações e LGPD:** as gravações ficam cifradas como os anexos (seção 6), saem do Asterisk assim que são copiadas e
+só aparecem para quem vê o atendimento.
 
 **Atendentes fora da empresa:** o telefone do painel segue a mesma regra do painel (rede da empresa ou VPN). Pela
 VPN funciona sem nada a mais. Se o áudio não passar (atendente atrás de NAT restrito), configure um servidor TURN em
@@ -474,6 +481,7 @@ Envie o **.wav como saiu da gravação** (locutor, estúdio ou celular; mono ou 
 10 minutos). A central converte para o formato de telefone (8 kHz mono 16 bits) e você pode ouvir o resultado na
 própria tela. MP3 precisa ser salvo como WAV antes.
 
+- **Aviso de gravação**: toca sempre que a linha grava (depois da saudação e do aviso); sem arquivo, vale o padrão.
 - **Aviso**: toca logo depois da saudação (ex.: "Estamos com instabilidade em tal bairro"). Envie para ligar,
   remova para desligar; não precisa reiniciar nada.
 - **Por fila**: cada fila pode ter o seu aviso de entrada e a sua espera (no lugar da espera da linha).

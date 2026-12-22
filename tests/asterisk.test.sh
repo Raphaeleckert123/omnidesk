@@ -31,6 +31,10 @@ for f in "$ROOT"/deploy/asterisk/conf/*.conf; do
       -e "s|/etc/asterisk/keys|$W/etc/keys|g" "$f" > "$W/etc/$(basename "$f")"
 done
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=teste -keyout "$W/etc/keys/asterisk.key" -out "$W/etc/keys/asterisk.crt" 2>/dev/null
+# Como em produção, os áudios da linha (sound:omnidesk/...) ficam dentro da pasta de sons do Asterisk.
+mkdir -p "$W/data/sounds"
+for d in /usr/share/asterisk/*; do [ "${d##*/}" = sounds ] || ln -s "$d" "$W/data/"; done
+ln -s "$W/sounds" "$W/data/sounds/omnidesk"
 MODULES="$(dirname "$(find /usr/lib -name res_pjsip.so -path '*asterisk/modules*' 2>/dev/null | head -1)")"
 cat > "$W/asterisk.conf" <<EOF
 [directories]
@@ -39,7 +43,7 @@ astmoddir => $MODULES
 astvarlibdir => /var/lib/asterisk
 astdbdir => $W/db
 astkeydir => $W/lib
-astdatadir => /usr/share/asterisk
+astdatadir => $W/data
 astagidir => $W/lib
 astspooldir => $W/spool
 astrundir => $W/run

@@ -334,7 +334,7 @@ export default function VoiceAdminPage() {
             </div>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.record} onChange={(e) => setForm({ ...form, record: e.target.checked })} />
-              Gravar chamadas atendidas (avise o cliente no áudio de saudação)
+              Gravar chamadas atendidas (o cliente ouve o aviso de gravação antes de falar com um atendente)
             </label>
 
             <div className="text-sm font-semibold text-slate-700">Ligações de saída (botão Ligar)</div>

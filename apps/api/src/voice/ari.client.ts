@@ -4,6 +4,17 @@ import { RedisService } from '../common/redis.service.js';
 import { config } from '../config.js';
 import { isForbiddenAddress, isPrivateAddress, resolveHost } from './trunk-rules.js';
 
+/**
+ * Ponte de conversa: nasce no modo de mixagem e não troca mais. Numa ponte "mixing" comum o Asterisk muda de modo quando
+ * entra o terceiro participante (o gravador) e um lado recém-atendido podia parar de receber áudio (ligação muda; com o
+ * jitter buffer, cerca de 1 em cada 7 ligações de saída nos testes com Asterisk real).
+ * "video_sfu" é a forma que a ARI oferece de fixar o modo; as chamadas não têm vídeo.
+ */
+export const TALK_BRIDGE = 'mixing,video_sfu';
+
+/** Depois de quanto tempo do fim da ligação a gravação é buscada no Asterisk (se o aviso de "pronta" não chegou). */
+export const RECORDING_COLLECT_MS = Number(process.env.VOIP_COLLECT_MS) || 3_000;
+
 /** Evento recebido do Asterisk (Stasis). `node` = índice do servidor Asterisk que o enviou. */
 export interface AriEvent {
   type: string;

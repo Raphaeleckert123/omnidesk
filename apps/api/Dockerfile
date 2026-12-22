@@ -13,6 +13,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json ./
 COPY public ./public
+COPY assets ./assets
 # /app/voip: pastas compartilhadas com o Asterisk (mesmo uid 1000 dos dois lados)
 RUN mkdir -p /app/storage /app/logs /app/voip/config /app/voip/sounds /app/voip/allow && chown -R node:node /app/storage /app/logs /app/voip
 ENV MEDIA_DIR=/app/storage

@@ -25,10 +25,10 @@ import { cleanDocument, maskDocument } from '../common/documents.js';
 import { InternalCallsService } from './internal-calls.service.js';
 import { VoiceReportsService } from './voice-reports.service.js';
 import { AcdStore, queueScore, type AgentState, type AgentVoiceStatus, type LiveCall } from './acd.store.js';
-import { AriClient, AriError, type AriChannel, type AriEvent } from './ari.client.js';
+import { TALK_BRIDGE, AriClient, AriError, type AriChannel, type AriEvent, RECORDING_COLLECT_MS } from './ari.client.js';
 import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredentials, channelIdFromEndpoint, intercomEndpoint, intercomSipPassword, trunkEndpoint } from './asterisk-config.service.js';
 import { checkAllowed, dialString, failureText, NumberError, numberVariants, outboundRules, parseNumber, OPERATOR_FAILURES } from './outbound.js';
-import { promptPath, queueSounds, type PromptName, type QueuePromptName } from './prompts.js';
+import { promptPath, queueSounds, type PromptName, type QueuePromptName, installDefaultSounds, recordingNotice } from './prompts.js';
 
 /** Segundos para digitar o documento (renova a cada tecla). */
 const DOC_SECONDS = 10;
@@ -105,6 +105,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     this.monitors.onChange = (tenantId, userId) => { this.emitAgent(userId); this.board(tenantId); };
     this.codes.onAgent = (tenantId, userId) => { this.emitAgent(userId); this.board(tenantId); };
     if (!this.ari.enabled) return;
+    void installDefaultSounds().catch((e) => this.logger.error(`Aviso de gravação padrão não instalado (sem ele não há gravação): ${(e as Error).message}`));
     this.ari.onEvent((e) => this.onEvent(e));
     // Asterisk reconectado ou nova instância líder: confere as chamadas guardadas (eventos podem ter se perdido).
     this.ari.onConnect((node) => void this.reconcile(node));
@@ -130,6 +131,8 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     for (let node = 0; node < this.ari.nodeCount; node++) {
       const stored = await this.ari.request<{ name: string }[]>(node, 'GET', '/recordings/stored').catch(() => []);
       for (const { name } of Array.isArray(stored) ? stored : []) {
+        // Ligação ainda no ar: o arquivo está pela metade, salvar agora cortaria o resto da conversa.
+        if (await this.stillRecording(node, name)) continue;
         const key = `${node}:${name}`;
         seen.add(key);
         const since = this.orphans.get(key);
@@ -144,6 +147,24 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     for (const key of this.orphans.keys()) if (!seen.has(key)) this.orphans.delete(key);
   }
   private purging = false;
+
+  private stillRecording(node: number, name: string) {
+    return this.ari.quiet(node, 'GET', `/recordings/live/${name}`);
+  }
+
+  /**
+   * Busca no Asterisk as gravações da chamada que acabou. O aviso de "gravação pronta" às vezes não chega (a ponte é
+   * apagada junto com ele), e sem isto a gravação só apareceria na conversa na varredura de segurança, horas depois.
+   */
+  private collectRecordings(node: number, callId: string) {
+    const prefix = `omni_${callId.replaceAll('-', '')}_`;
+    setTimeout(() => void (async () => {
+      const stored = await this.ari.request<{ name: string }[]>(node, 'GET', '/recordings/stored');
+      for (const { name } of stored) {
+        if (name.startsWith(prefix) && !(await this.stillRecording(node, name))) await this.saveRecording(node, name, 0);
+      }
+    })().catch((e) => this.logger.warn(`Gravação da chamada ${callId}: ${(e as Error).message}`)), RECORDING_COLLECT_MS).unref();
+  }
 
   /**
    * Ligações entre ramais não têm linha: vale o prazo do interfone e, sem ele, o maior prazo das linhas — só quando
@@ -296,7 +317,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         const target = e.playback?.target_uri ?? '';
         if (!target.startsWith('channel:')) return;
         const ref = await this.store.byChannel(target.slice(8));
-        if (ref?.leg === 'c') return this.run(target.slice(8), () => this.playbackDone(ref.callId, e.playback!.id));
+        if (ref?.leg === 'c') return this.run(target.slice(8), () => this.playbackDone(ref.callId, e.playback!.id, e.playback!.state !== 'failed'));
         return;
       }
       case 'RecordingFinished': {
@@ -446,6 +467,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     }
     await this.play(call, 'saudacao');
     await this.play(call, 'aviso');
+    if (v.record) await this.warnRecording(call);
     // Cliente que volta: reconhecido pelo número; sem isso, a URA pode pedir o CPF/CNPJ.
     const known = await this.customers.recognize(contact);
     if (known) await this.note(conv, `👤 Cliente reconhecido pelo telefone: ${known.name}`, { event: 'customer', callId: call.id, customerId: known.id, by: 'phone' }, true);
@@ -485,10 +507,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     if (call.status !== 'ivr') return;
     const channel = await this.channels.findOneBy({ id: call.channelId });
     if (call.step === 'doc') {
-      if (call.playback) {
-        await this.store.patchCall(call.id, { playback: '' });
-        await this.ari.quiet(call.node, 'DELETE', `/playbacks/${call.playback}`);
-      }
+      await this.stopPlayback(call);
       if (digit === '#') return this.documentEntered(call.id);
       if (!/^[0-9]$/.test(digit)) return;
       const digits = `${call.digits ?? ''}${digit}`;
@@ -498,10 +517,6 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     }
     const opt = (this.settings(channel).ivr ?? []).find((o) => o.digit === digit);
     if (!opt) return; // tecla sem opção: continua esperando
-    if (call.playback) {
-      await this.store.patchCall(call.id, { playback: '' });
-      await this.ari.quiet(call.node, 'DELETE', `/playbacks/${call.playback}`);
-    }
     await this.stopPlayback(call); // tecla no meio do menu: o menu para
     await this.toQueue(call.id, opt.queueId || opt.departmentId, opt.priority ?? 0, `URA: tecla ${digit}`);
   }
@@ -820,8 +835,9 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   private async stopPlayback(call: LiveCall) {
-    const playback = (await this.store.getCall(call.id))?.playback;
-    if (!playback) return;
+    const live = await this.store.getCall(call.id);
+    const playback = live?.playback;
+    if (!playback || playback === live.notice) return; // o aviso de gravação não é interrompido
     await this.store.patchCall(call.id, { playback: '' });
     await this.ari.quiet(call.node, 'DELETE', `/playbacks/${playback}`);
   }
@@ -831,9 +847,15 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     if (!(await this.play(call, 'espera'))) await this.ari.quiet(call.node, 'POST', `/channels/${call.chan}/moh`);
   }
 
-  private async playbackDone(callId: string, playbackId: string) {
+  private async playbackDone(callId: string, playbackId: string, ok = true) {
     const call = await this.store.getCall(callId);
-    if (!call || call.playback !== playbackId) return;
+    if (!call) return;
+    if (call.notice === playbackId) {
+      await this.store.patchCall(callId, { notice: '', warned: ok ? 1 : 0 });
+      if (!ok) this.logger.warn(`Chamada ${callId}: o aviso de gravação não tocou; a chamada não será gravada`);
+      if (call.status === 'queued') void this.dispatch(call.tenantId); // liberada para tocar em um atendente
+    }
+    if (call.playback !== playbackId) return;
     await this.store.patchCall(callId, { playback: '' });
     if (call.status === 'queued') await this.waitingAudio(call);
     else if (call.status === 'answered' && call.held) await this.holdAudio(call);
@@ -884,6 +906,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
           await this.store.dequeue(tenantId, w.queue, w.callId);
           continue;
         }
+        if (call.notice && Date.now() < (call.noticeUntil ?? 0)) continue; // ainda ouvindo o aviso de gravação
         let rt = queues.get(w.queue);
         let chosen = rt ? await this.choose(call, rt, free, logged) : [];
         // Ninguém segundo o cache de membros: confere no banco uma vez (alguém pode ter acabado de entrar na fila).
@@ -1061,7 +1084,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     await this.metrics.leaveQueue(call.id, 'answered', call.agent);
     const bridge = `omni-b-${call.id}-${call.transfers}`;
     try {
-      await this.ari.request(call.node, 'POST', `/bridges/${bridge}`, { type: 'mixing', name: `call-${call.id}` });
+      await this.ari.request(call.node, 'POST', `/bridges/${bridge}`, { type: TALK_BRIDGE, name: `call-${call.id}` });
       if (call.playback) await this.ari.quiet(call.node, 'DELETE', `/playbacks/${call.playback}`);
       await this.ari.quiet(call.node, 'DELETE', `/channels/${call.chan}/ring`);
       await this.ari.request(call.node, 'POST', `/bridges/${bridge}/addChannel`, { channel: `${call.chan},${agentChan}` });
@@ -1077,7 +1100,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const v = this.settings(channel);
     await this.store.countAnswered(call.agent, this.today());
     let rec = '';
-    if (v.record) {
+    if (v.record && call.warned) {
       rec = `omni_${call.id.replace(/-/g, '')}_${call.transfers}`;
       try {
         await this.ari.request(call.node, 'POST', `/bridges/${bridge}/record`, { name: rec, format: 'wav', ifExists: 'overwrite', beep: false, terminateOn: 'none' });
@@ -1258,6 +1281,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const talk = call.answered ? Math.round((now - call.answered) / 1000) : null;
     const waited = call.enq ? Math.round(((call.answered || now) - call.enq) / 1000) : null;
     const hold = (call.holdMs ?? 0) + (call.held ? now - call.held : 0);
+    this.collectRecordings(call.node, call.id);
     await this.calls.update(call.id, {
       status: final, endedAt: new Date(now), talkSeconds: talk, ...(call.answered ? {} : { waitSeconds: waited }),
       hangupCause: cause.slice(0, 60), holdSeconds: Math.round(hold / 1000),
@@ -1340,6 +1364,9 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const callId = `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
     const call = await this.calls.findOneBy({ id: callId });
     if (!call) return;
+    // O aviso do Asterisk e a busca no fim da chamada podem chegar juntos: só um salva.
+    const unlock = await this.store.lock(`rec:${name}`, 120_000);
+    if (!unlock) return;
     try {
       // Já salva antes (só faltou apagar do Asterisk): não duplica.
       if (await this.messageRepo.createQueryBuilder('m').where('m.conversationId = :conv', { conv: call.conversationId }).andWhere(`m.meta->>'recordingName' = :name`, { name }).getExists()) {
@@ -1353,11 +1380,13 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         undefined, MAX_RECORDING_BYTES, 'recording',
       );
       if (!call.recordingMediaId) await this.calls.update(call.id, { recordingMediaId: media.id });
+      // Sem o aviso do Asterisk não há duração: calcula pelo tamanho do WAV.
+      const secs = Math.round(duration || (file.length - 44) / (file.readUInt32LE(28) || 16_000));
       const conv = await this.conversations.findOneBy({ id: call.conversationId });
       if (conv) {
         const msg = await this.messaging.save(conv, {
           senderType: 'system', type: 'audio', mediaId: media.id, internal: true,
-          body: `Gravação da chamada${duration ? ` (${fmtDuration(Math.round(duration))})` : ''}`, meta: { callId: call.id, recording: true, recordingName: name },
+          body: `Gravação da chamada${secs ? ` (${fmtDuration(secs)})` : ''}`, meta: { callId: call.id, recording: true, recordingName: name },
         });
         await this.messaging.publish(conv, msg);
       }
@@ -1365,6 +1394,8 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       await this.ari.quiet(node, 'DELETE', `/recordings/stored/${name}`);
     } catch (err) {
       this.logger.error(`Gravação ${name} não foi salva (continua no Asterisk): ${(err as Error).message}`);
+    } finally {
+      await unlock();
     }
   }
 
@@ -1492,10 +1523,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     }
     if (!medias.length) return;
     // A música de espera para durante o anúncio e volta quando ele termina (PlaybackFinished).
-    if (call.playback) {
-      await this.store.patchCall(call.id, { playback: '' });
-      await this.ari.quiet(call.node, 'DELETE', `/playbacks/${call.playback}`);
-    }
+    await this.stopPlayback(call);
     await this.playMedia(call, medias.join(','));
   }
 
@@ -1766,7 +1794,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     }
     const bridge = `omni-b-${call.id}-0`;
     try {
-      await this.ari.request(call.node, 'POST', `/bridges/${bridge}`, { type: 'mixing', name: `call-${call.id}` });
+      await this.ari.request(call.node, 'POST', `/bridges/${bridge}`, { type: TALK_BRIDGE, name: `call-${call.id}` });
       await this.ari.request(call.node, 'POST', `/bridges/${bridge}/addChannel`, { channel: agentChan });
       await this.ari.quiet(call.node, 'POST', `/channels/${agentChan}/ring`);
     } catch (err) {
@@ -1842,9 +1870,13 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const channel = await this.channels.findOneBy({ id: call.channelId });
     const v = this.settings(channel);
     let rec = '';
-    if (v.record) {
+    const notice = v.record ? await recordingNotice(call.channelId) : '';
+    if (notice) {
       rec = `omni_${call.id.replace(/-/g, '')}_0`;
       try {
+        // Quem recebe a ligação ouve que ela é gravada (o atendente ouve junto, e o aviso fica na gravação).
+        // O aviso vem antes: se o Asterisk recusar o pedido de tocar, não grava.
+        await this.ari.request(call.node, 'POST', `/bridges/${call.bridge}/play/omni-p-${randomUUID()}`, { media: notice, lang: 'pt_BR' });
         await this.ari.request(call.node, 'POST', `/bridges/${call.bridge}/record`, { name: rec, format: 'wav', ifExists: 'overwrite', beep: false, terminateOn: 'none' });
       } catch (err) {
         this.logger.warn(`Não foi possível gravar a ligação ${call.id}: ${(err as Error).message}`);
@@ -1852,7 +1884,8 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       }
     }
     const now = Date.now();
-    await this.store.patchCall(call.id, { status: 'answered', rec, answered: now });
+    // warned: quem atendeu ouviu o aviso; se a ligação for transferida, o trecho seguinte também é gravado.
+    await this.store.patchCall(call.id, { status: 'answered', rec, answered: now, warned: rec ? 1 : 0 });
     await this.calls.update(call.id, { status: 'answered', answeredAt: new Date(now), waitSeconds: Math.round((now - call.started) / 1000) });
     const conv = await this.conversations.findOneBy({ id: call.conv });
     if (conv) {
@@ -2170,6 +2203,18 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
   private async play(call: LiveCall, name: PromptName): Promise<boolean> {
     if (!(await this.hasPrompt(call.channelId, name))) return false;
     return !!(await this.playMedia(call, `sound:omnidesk/${call.channelId}/${name}`));
+  }
+
+  /**
+   * Aviso obrigatório: a linha grava, então o cliente ouve que vai ser gravado antes de a chamada tocar em alguém.
+   * A gravação só começa para quem ouviu o aviso até o fim (warned).
+   */
+  private async warnRecording(call: LiveCall) {
+    const media = await recordingNotice(call.channelId);
+    const id = media ? await this.playMedia(call, media) : '';
+    // O prazo é só para o caso de o aviso do fim da reprodução se perder: a chamada toca, sem gravar.
+    if (id) await this.store.patchCall(call.id, { notice: id, noticeUntil: Date.now() + 120_000 });
+    else this.logger.warn(`Chamada ${call.id}: aviso de gravação indisponível; a chamada não será gravada`);
   }
 
   private async playMedia(call: LiveCall, media: string): Promise<string> {

@@ -31,6 +31,11 @@ export interface LiveCall {
   chan: string;
   /** Saída: linha reserva por onde está discando, quando a operadora da linha (channelId) falhou. */
   via?: string;
+  /** Aviso de gravação ainda tocando (id da reprodução); até acabar, a chamada não toca em ninguém. */
+  notice?: string;
+  noticeUntil?: number;
+  /** 1 = o cliente ouviu o aviso: só então a chamada é gravada. */
+  warned?: number;
   conv: string;
   contact: string;
   contactName: string;
@@ -108,7 +113,7 @@ export interface AgentState {
   lastEnd: number;
 }
 
-const NUM = new Set(['node', 'prio', 'enq', 'started', 'answered', 'ivrUntil', 'ringAt', 'held', 'transfers', 'missed', 'qenq', 'overflows', 'bprio', 'announcedAt', 'holdMs', 'qrtt', 'qjit', 'qloss', 'qmos', 'sampledAt']);
+const NUM = new Set(['node', 'prio', 'enq', 'started', 'answered', 'ivrUntil', 'ringAt', 'held', 'transfers', 'missed', 'qenq', 'overflows', 'bprio', 'announcedAt', 'holdMs', 'qrtt', 'qjit', 'qloss', 'qmos', 'sampledAt', 'noticeUntil', 'warned']);
 const DAY = 86_400;
 
 /** Score da fila: prioridade (0-9, maior primeiro) e depois chegada. */

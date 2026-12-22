@@ -104,7 +104,8 @@ PT = 0 if a.pcmu else 8
 SDP = ('v=0\r\no=- 1 1 IN IP4 %s\r\ns=-\r\nc=IN IP4 %s\r\nt=0 0\r\nm=audio %d RTP/AVP %d 101\r\n'
        'a=rtpmap:%d %s/8000\r\na=rtpmap:101 telephone-event/8000\r\na=ptime:20\r\na=sendrecv\r\n') % (bhost, bhost, RTPPORT, PT, PT, 'PCMU' if a.pcmu else 'PCMA')
 
-media = {'on': False, 'peer': None, 'tx': 0, 'rx': 0}
+# voz: quadros recebidos com fala (o tom que os telefones de teste mandam só usa dois valores de amostra).
+media = {'on': False, 'peer': None, 'tx': 0, 'rx': 0, 'voz': 0}
 
 
 def media_peer(body):
@@ -131,8 +132,10 @@ def rtp_loop():
 def rtp_read():
     while True:
         try:
-            rtp.recvfrom(2000)
+            data, _ = rtp.recvfrom(2000)
             media['rx'] += 1
+            if len(set(data[12:])) > 10:
+                media['voz'] += 1
         except OSError:
             pass
 
@@ -176,7 +179,7 @@ while time.time() - start < a.life:
         out['hangup_at'] = 0
         request('BYE', out['target'], out['from'], out['to_tagged'], out['callid'], out['cseq'] + 1, extra=['Route: ' + r for r in out['routes']])
         media['on'] = False
-        say('desliguei rx=%d tx=%d' % (media['rx'], media['tx']))
+        say('desliguei rx=%d tx=%d voz=%d' % (media['rx'], media['tx'], media['voz']))
     try:
         data, src = sock.recvfrom(65535)
     except socket.timeout:
@@ -238,7 +241,7 @@ while time.time() - start < a.life:
     elif method == 'BYE':
         reply(h, '200 OK')
         media['on'] = False
-        say('fim rx=%d tx=%d' % (media['rx'], media['tx']))
+        say('fim rx=%d tx=%d voz=%d' % (media['rx'], media['tx'], media['voz']))
     elif method == 'CANCEL':
         reply(h, '200 OK')
     elif method != 'ACK':

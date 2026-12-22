@@ -1,11 +1,12 @@
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config } from '../config.js';
 import { toTelephonyWav } from './wav.js';
 
 /** Áudios que o administrador pode enviar para cada canal de voz. */
 export const PROMPTS = {
-  saudacao: 'Saudação (toca ao atender; avise aqui se a chamada é gravada)',
+  saudacao: 'Saudação (toca ao atender)',
+  gravacao: 'Aviso de gravação (sempre toca quando a linha grava). Sem enviar, vale o aviso padrão',
   aviso: 'Aviso temporário, logo após a saudação (ex.: instabilidade na região). Remova para desligar',
   documento: 'Pedido do documento (ex.: "Digite seu CPF ou CNPJ e tecle jogo da velha")',
   menu: 'Menu da URA (ex.: "Para financeiro, tecle 1...")',
@@ -53,6 +54,24 @@ export async function savePrompt(folder: string, name: string, upload: Buffer) {
   await writeFile(tmp, audio.wav, { mode: 0o640 });
   await rename(tmp, promptPath(folder, name));
   return audio;
+}
+
+/** Áudios que vêm com a API, numa pasta à parte dentro do volume que o Asterisk lê. */
+const DEFAULT_SOUNDS = '_padrao';
+export async function installDefaultSounds() {
+  const dir = join(config.voice.soundsDir, DEFAULT_SOUNDS);
+  await mkdir(dir, { recursive: true });
+  const tmp = join(dir, `.gravacao.${process.pid}.${Date.now()}.tmp`);
+  await copyFile(new URL('../../assets/aviso_gravacao.wav', import.meta.url), tmp);
+  await rename(tmp, promptPath(DEFAULT_SOUNDS, 'gravacao'));
+}
+
+/** Aviso de gravação da linha (o enviado pelo administrador ou o padrão). '' se nenhum existe: aí não se grava. */
+export async function recordingNotice(channelId: string): Promise<string> {
+  for (const folder of [channelId, DEFAULT_SOUNDS]) {
+    if (await access(promptPath(folder, 'gravacao')).then(() => true, () => false)) return `sound:omnidesk/${folder}/gravacao`;
+  }
+  return '';
 }
 
 export const removePrompt = (folder: string, name: string) => rm(promptPath(folder, name), { force: true });

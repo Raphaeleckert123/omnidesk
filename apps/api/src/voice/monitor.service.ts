@@ -5,7 +5,7 @@ import type { AuthUser } from '../common/types.js';
 import { RedisService } from '../common/redis.service.js';
 import { config } from '../config.js';
 import { AcdStore, type LiveCall } from './acd.store.js';
-import { AriClient } from './ari.client.js';
+import { TALK_BRIDGE, AriClient } from './ari.client.js';
 import { AsteriskConfigService } from './asterisk-config.service.js';
 
 /** listen = só ouve; whisper = fala só com o atendente; barge = entra na conversa (os três se ouvem). */
@@ -177,7 +177,7 @@ export class VoiceMonitorService {
     }
     if (!s.bridge) {
       s.bridge = `omni-mon-${s.id}`;
-      await this.ari.request(s.node, 'POST', `/bridges/${s.bridge}`, { type: 'mixing' });
+      await this.ari.request(s.node, 'POST', `/bridges/${s.bridge}`, { type: TALK_BRIDGE });
       await this.ari.request(s.node, 'POST', `/bridges/${s.bridge}/addChannel`, { channel: s.chan });
     }
     s.snoop = `omni-snp-${randomUUID()}`;

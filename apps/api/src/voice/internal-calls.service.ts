@@ -11,7 +11,7 @@ import type { InternalCallStatus } from '../entities/internal-call.entity.js';
 import { MediaService } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { AcdStore } from './acd.store.js';
-import { AriClient, type AriChannel } from './ari.client.js';
+import { TALK_BRIDGE, AriClient, RECORDING_COLLECT_MS, type AriChannel } from './ari.client.js';
 import { AsteriskConfigService, userIdFromEndpoint } from './asterisk-config.service.js';
 
 const MAX_RECORDING_BYTES = 200 * 1024 * 1024;
@@ -153,7 +153,7 @@ export class InternalCallsService {
     try {
       await this.ari.quiet(call.node, 'DELETE', `/channels/${call.a}/ring`);
       await this.ari.request(call.node, 'POST', `/channels/${call.a}/answer`);
-      await this.ari.request(call.node, 'POST', `/bridges/${call.bridge}`, { type: 'mixing', name: `int-${id}` });
+      await this.ari.request(call.node, 'POST', `/bridges/${call.bridge}`, { type: TALK_BRIDGE, name: `int-${id}` });
       await this.ari.request(call.node, 'POST', `/bridges/${call.bridge}/addChannel`, { channel: `${call.a},${call.b}` });
     } catch (err) {
       this.logger.warn(`Ligação interna ${id}: falha ao conectar: ${(err as Error).message}`);
@@ -207,6 +207,16 @@ export class InternalCallsService {
       talkSeconds: call.status === 'answered' && call.answered ? Math.round((now - call.answered) / 1000) : null,
     });
     this.notify({ ...call, status: call.status }, true);
+    this.collectRecording(call.node, id);
+  }
+
+  /** Busca a gravação da ligação que acabou, sem depender do aviso de "gravação pronta" do Asterisk. */
+  private collectRecording(node: number, id: string) {
+    const name = `omni_i_${id.replaceAll('-', '')}`;
+    setTimeout(() => void (async () => {
+      if (!(await this.ari.quiet(node, 'GET', `/recordings/stored/${name}`))) return;
+      if (!(await this.ari.quiet(node, 'GET', `/recordings/live/${name}`))) await this.saveRecording(node, name);
+    })().catch((e) => this.logger.warn(`Gravação ${name}: ${(e as Error).message}`)), RECORDING_COLLECT_MS).unref();
   }
 
   /** Apaga as gravações entre ramais mais antigas que o prazo. A ligação continua no histórico. */
@@ -227,13 +237,16 @@ export class InternalCallsService {
     if (!m) return;
     const h = m[1]!;
     const id = `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-    const call = await this.calls.findOneBy({ id });
-    if (!call) return;
-    if (call.recordingMediaId) { // já salva (só faltou apagar do Asterisk)
-      await this.ari.quiet(node, 'DELETE', `/recordings/stored/${name}`);
-      return;
-    }
+    // O aviso do Asterisk e a busca no fim da ligação podem chegar juntos: só um salva.
+    const unlock = await this.store.lock(`rec:${name}`, 120_000);
+    if (!unlock) return;
     try {
+      const call = await this.calls.findOneBy({ id });
+      if (!call) return;
+      if (call.recordingMediaId) { // já salva (só faltou apagar do Asterisk)
+        await this.ari.quiet(node, 'DELETE', `/recordings/stored/${name}`);
+        return;
+      }
       const file = await this.ari.request<Buffer>(node, 'GET', `/recordings/stored/${name}/file`);
       if (!Buffer.isBuffer(file) || file.length < 44) throw new Error('arquivo vazio');
       // Sem conversa de cliente: o anexo fica ligado à própria ligação interna.
@@ -246,6 +259,8 @@ export class InternalCallsService {
       await this.ari.quiet(node, 'DELETE', `/recordings/stored/${name}`);
     } catch (err) {
       this.logger.error(`Gravação ${name} não foi salva (continua no Asterisk): ${(err as Error).message}`);
+    } finally {
+      await unlock();
     }
   }
 

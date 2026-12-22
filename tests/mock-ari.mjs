@@ -53,6 +53,8 @@ export function startMockAri({ port = 4020, password }) {
     st.recordings.delete(rec.name);
     const duration = Math.max(1, Math.round((Date.now() - rec.started) / 1000));
     st.stored.set(rec.name, WAV);
+    // No Asterisk real o aviso de "gravação pronta" às vezes se perde.
+    if (st.noRecordingEvent) return;
     emit({ type: 'RecordingFinished', recording: { name: rec.name, format: 'wav', state: 'done', duration, target_uri: `bridge:${rec.bridge}` } });
   }
 
@@ -167,7 +169,7 @@ export function startMockAri({ port = 4020, password }) {
       if (p === '/control/state') {
         return send(200, {
           channels: [...st.channels.values()].map((c) => ({ id: c.id, kind: c.kind, endpoint: c.endpoint, bridge: c.bridge ?? null, state: c.state })),
-          bridges: [...st.bridges.entries()].map(([id, br]) => ({ id, channels: [...br.channels], recording: br.recording ?? null })),
+          bridges: [...st.bridges.entries()].map(([id, br]) => ({ id, type: br.type, channels: [...br.channels], recording: br.recording ?? null })),
           originates: st.originates, snoops: st.snoops, dials: st.dials, reloads: st.reloads, plays: st.plays, stored: [...st.stored.keys()], recordings: [...st.recordings.keys()],
           mutes: st.mutes, mohs: st.mohs, variables: st.variables, rings: st.rings, unauthorized: st.unauthorized, sockets: sockets.size,
         });
@@ -228,10 +230,12 @@ export function startMockAri({ port = 4020, password }) {
         const pid = sub2 ?? randomUUID();
         const media = q.get('media') ?? '';
         st.plays.push({ chan: id, media, id: pid });
-        const ms = /\/espera$/.test(media) ? st.longPlayMs : st.playMs;
+        // failPlay: final do nome de um áudio que o Asterisk não consegue tocar.
+        const failed = !!st.failPlay && media.endsWith(st.failPlay);
+        const ms = /\/espera$/.test(media) ? st.longPlayMs : /\/gravacao$/.test(media) ? st.noticeMs ?? st.playMs : st.playMs;
         const pb = { chan: id, timer: setTimeout(() => {
           st.playbacks.delete(pid);
-          emit({ type: 'PlaybackFinished', playback: { id: pid, media_uri: media, target_uri: `channel:${id}`, state: 'done' } });
+          emit({ type: 'PlaybackFinished', playback: { id: pid, media_uri: media, target_uri: `channel:${id}`, state: failed ? 'failed' : 'done' } });
         }, ms) };
         st.playbacks.set(pid, pb);
         return send(201, { id: pid, media_uri: media, target_uri: `channel:${id}`, state: 'queued' });
@@ -249,7 +253,7 @@ export function startMockAri({ port = 4020, password }) {
     if (res0 === 'bridges') {
       if (m === 'POST' && !sub) {
         if (st.bridges.has(id)) return send(409, { message: `Bridge with id '${id}' already exists` });
-        st.bridges.set(id, { channels: new Set() });
+        st.bridges.set(id, { channels: new Set(), type: q.get('type') });
         return send(200, { id, bridge_type: 'mixing', channels: [] });
       }
       const br = st.bridges.get(id);
@@ -274,6 +278,12 @@ export function startMockAri({ port = 4020, password }) {
         br.recording = name;
         return send(201, { name, format: 'wav', state: 'recording', target_uri: `bridge:${id}` });
       }
+      if (sub === 'play' && m === 'POST') {
+        const pid = sub2 ?? randomUUID();
+        const media = q.get('media') ?? '';
+        st.plays.push({ bridge: id, media, id: pid });
+        return send(201, { id: pid, media_uri: media, target_uri: `bridge:${id}`, state: 'queued' });
+      }
       if (m === 'DELETE' && !sub) {
         st.bridges.delete(id);
         for (const x of br.channels) { const c = st.channels.get(x); if (c) c.bridge = null; }
@@ -282,10 +292,13 @@ export function startMockAri({ port = 4020, password }) {
       }
       return send(404, {});
     }
-    if (res0 === 'recordings' && id === 'stored' && !sub && m === 'GET') return send(200, [...st.stored.keys()].map((name) => ({ name, format: 'wav' })));
+    // Como no Asterisk, a lista de gravações guardadas inclui o arquivo que ainda está sendo gravado.
+    if (res0 === 'recordings' && id === 'stored' && !sub && m === 'GET') return send(200, [...new Set([...st.stored.keys(), ...st.recordings.keys()])].map((name) => ({ name, format: 'wav' })));
+    if (res0 === 'recordings' && id === 'live' && m === 'GET') return st.recordings.has(sub) ? send(200, { name: sub, format: 'wav', state: 'recording' }) : send(404, { message: 'Recording not found' });
     if (res0 === 'recordings' && id === 'stored') {
       const name = sub;
       if (!st.stored.has(name)) return send(404, { message: 'Recording not found' });
+      if (!sub2 && m === 'GET') return send(200, { name, format: 'wav' });
       if (sub2 === 'file' && m === 'GET') return send(200, st.stored.get(name));
       if (m === 'DELETE') { st.stored.delete(name); return send(204); }
     }

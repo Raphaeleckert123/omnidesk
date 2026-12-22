@@ -174,6 +174,10 @@ let st = await ctl('state');
 check(st.plays.some((p) => p.chan === c1.chan && p.media === `sound:omnidesk/${CH}/saudacao`), 'saudação tocada');
 await until(async () => (await ctl('state')).plays.some((p) => p.chan === c1.chan && p.media.endsWith('/menu')), 'menu');
 check((await ctl('state')).plays.some((p) => p.chan === c1.chan && p.media.endsWith('/menu')), 'menu da URA tocado');
+const heard = (await ctl('state')).plays.filter((p) => p.chan === c1.chan).map((p) => p.media.split('/').slice(-2).join('/'));
+check(heard.join(' ') === `${CH}/saudacao _padrao/gravacao ${CH}/menu`, `linha que grava: saudação, aviso de gravação e menu (${heard.join(' ')})`);
+const std = readFileSync(join(SOUNDS_DIR, '_padrao', 'gravacao.wav'));
+check(std.readUInt32LE(24) === 8000 && std.readUInt16LE(22) === 1 && std.length > 16000, 'aviso padrão instalado em 8 kHz mono na pasta do Asterisk');
 await ctl('dtmf', { chan: c1.chan, digit: '2' });
 const ans1 = await until(async () => { const c = await callBy(c1.call.id); return c?.status === 'answered' ? c : null; }, 'atendida');
 check(ans1?.departmentId === D.Suporte, 'tecla 2 levou para a fila do Suporte');
@@ -181,6 +185,8 @@ check([ana.user.id, bruno.user.id].includes(ans1?.agentUserId), 'atendida por um
 st = await ctl('state');
 const br1 = st.bridges.find((b) => b.channels.includes(c1.chan));
 check(br1?.channels.length === 2 && !!br1.recording, 'cliente e atendente na mesma ponte, com gravação');
+// Ponte que já nasce em mixagem: a troca de modo no meio da chamada deixava ligações mudas (ver asterisk.test).
+check(br1?.type === 'mixing,video_sfu', `ponte da conversa fixa no modo de mixagem (${br1?.type})`);
 const agent1 = ans1.agentUserId === ana.user.id ? ana : bruno;
 const conv1 = (await http('GET', `/api/conversations/${ans1.conversationId}`, null, A)).data;
 check(conv1.status === 'open' && conv1.assignedUser?.id === agent1.user.id, 'conversa aberta e atribuída ao atendente');
@@ -392,6 +398,7 @@ const agentLeg = st10.originates.find((o) => o.callId === o1.data?.callId);
 check(agentLeg?.endpoint === ep(bruno.user.id), 'primeiro toca o ramal do próprio atendente');
 const br11 = st10.bridges.find((b) => b.channels.includes(dial1?.id));
 check(br11?.channels.length === 2 && !!br11.recording, 'atendente e cliente na mesma ponte, com gravação');
+check(st10.plays.some((p) => p.bridge === br11?.id && p.media === 'sound:omnidesk/_padrao/gravacao'), 'ligação de saída: quem atende ouve o aviso de gravação');
 check((await meStatus(bruno.accessToken)).status === 'oncall', 'atendente em ligação');
 check((await raw('POST', '/api/voice/calls/outbound', { conversationId: conv10 }, bruno.accessToken)).status === 409, 'não liga de novo no meio de uma ligação');
 
@@ -485,9 +492,11 @@ await ctl('dial-extension', { endpoint: ep(sup.user.id), exten: extBruno });
 const busyRow = await until(async () => (await db.query(`SELECT status FROM voice_internal_calls WHERE "fromUserId" = $1 AND status = 'busy'`, [sup.user.id])).rows[0] ?? null, 'ocupado');
 check(busyRow?.status === 'busy', 'ramal em ligação interna dá ocupado para um terceiro');
 await sleep(300);
+await ctl('config', { noRecordingEvent: true });
 await ctl('hangup', { chan: d1.chan });
-const icDone = await until(async () => (await intList(bruno.accessToken)).find((x) => x.id === ic?.id && x.status === 'completed' && x.recording) ?? null, 'gravação arquivada', 8000, 200);
-check(!!icDone && icDone.talkSeconds !== null, 'ligação interna encerrada e arquivada no histórico de quem recebeu');
+const icDone = await until(async () => (await intList(bruno.accessToken)).find((x) => x.id === ic?.id && x.status === 'completed' && x.recording) ?? null, 'gravação arquivada', 2000, 100);
+check(!!icDone && icDone.talkSeconds !== null, 'ligação interna encerrada e arquivada no histórico de quem recebeu, mesmo sem o aviso do Asterisk');
+await ctl('config', { noRecordingEvent: false });
 const recRes = icDone ? await fetch(API + icDone.recording.url) : null;
 const recBuf = recRes ? Buffer.from(await recRes.arrayBuffer()) : Buffer.alloc(0);
 check(recRes?.status === 200 && recBuf.subarray(0, 4).toString() === 'RIFF', 'gravação da ligação interna pode ser ouvida (link assinado)');
@@ -535,6 +544,81 @@ await until(async () => (await notesOf(pid4.call.conversationId)).some((b) => b.
 check((await notesOf(pid4.call.conversationId)).some((b) => b.includes('não informou o documento')), 'sem digitar nada: segue depois do prazo');
 await ctl('hangup', { chan: pid4.chan });
 await http('PATCH', `/api/channels/${CH}`, { settings: { voice: { identifyDocument: false } } }, A);
+
+// ---------------- Aviso de gravação obrigatório ----------------
+// Uma linha que grava não entrega a chamada a ninguém antes de o cliente ouvir que vai ser gravado.
+const noticePlays = async (chan) => (await ctl('state')).plays.filter((p) => p.chan === chan && p.media.endsWith('/gravacao'));
+await http('PATCH', `/api/channels/${CH}`, { settings: { voice: { ivr: [{ digit: '2', departmentId: D.Suporte }], ivrTimeoutSeconds: 5, maxWaitSeconds: 600, record: true } } }, A);
+await http('PUT', '/api/voice/me/state', { status: 'paused' }, ana.accessToken);
+await http('PUT', '/api/voice/me/state', { status: 'available' }, bruno.accessToken);
+check((await upload(CH, 'gravacao', wav(), A)).status === 201, 'administrador envia o próprio aviso de gravação');
+await ctl('config', { noticeMs: 2500 });
+const av1 = await ring('5511955550001');
+await until(async () => (await noticePlays(av1.chan)).length, 'aviso tocando');
+check((await noticePlays(av1.chan))[0]?.media === `sound:omnidesk/${CH}/gravacao`, 'o aviso enviado pelo administrador vale no lugar do padrão');
+await ctl('dtmf', { chan: av1.chan, digit: '2' }); // tecla no meio do aviso
+await sleep(900);
+check((await callBy(av1.call.id)).status === 'queued', 'durante o aviso a chamada entra na fila mas não toca em ninguém (a tecla não corta o aviso)');
+check(!(await ctl('state')).originates.some((o) => o.callId === av1.call.id), 'nenhum ramal chamado antes do fim do aviso');
+const av1ans = await until(async () => { const c = await callBy(av1.call.id); return c?.status === 'answered' ? c : null; }, 'atendida depois do aviso', 8000);
+check(!!av1ans, 'fim do aviso: a chamada toca e é atendida');
+check((await ctl('state')).bridges.some((b) => b.channels.includes(av1.chan) && !!b.recording), 'quem ouviu o aviso é gravado');
+await ctl('hangup', { chan: av1.chan });
+await until(async () => (await callBy(av1.call.id))?.status === 'completed', 'fim av1');
+
+// O Asterisk não conseguiu tocar o aviso: atende, mas não grava.
+await ctl('config', { noticeMs: 30, failPlay: '/gravacao' });
+const av2 = await ring('5511955550002');
+await ctl('dtmf', { chan: av2.chan, digit: '2' });
+await until(async () => (await callBy(av2.call.id))?.status === 'answered', 'atendida sem aviso');
+check((await ctl('state')).bridges.some((b) => b.channels.includes(av2.chan) && !b.recording), 'aviso que não tocou: a chamada segue, mas sem gravação');
+await ctl('hangup', { chan: av2.chan });
+await until(async () => (await callBy(av2.call.id))?.status === 'completed', 'fim av2');
+await ctl('config', { noticeMs: null, failPlay: null });
+
+check((await http('DELETE', `/api/voice/channels/${CH}/prompts/gravacao`, null, A)).status === 200, 'aviso próprio removido');
+await http('PATCH', `/api/channels/${CH}`, { settings: { voice: { record: false } } }, A);
+const av3 = await ring('5511955550003');
+await ctl('dtmf', { chan: av3.chan, digit: '2' });
+await until(async () => (await callBy(av3.call.id))?.status === 'answered', 'atendida av3');
+check((await noticePlays(av3.chan)).length === 0, 'linha que não grava não toca o aviso');
+await ctl('hangup', { chan: av3.chan });
+await until(async () => (await callBy(av3.call.id))?.status === 'completed', 'fim av3');
+
+// Ligação feita e depois transferida: quem já ouviu o aviso continua sendo gravado no trecho seguinte.
+await http('PATCH', `/api/channels/${CH}`, { settings: { voice: { record: true, outbound: { enabled: true, maxPerAgentHour: 30 } } } }, A);
+await ctl('config', { customer: { mode: 'answer', delayMs: 60 } });
+await http('PUT', '/api/voice/me/state', { status: 'paused' }, ana.accessToken);
+await http('PUT', '/api/voice/me/state', { status: 'available' }, bruno.accessToken);
+const oT = await raw('POST', '/api/voice/calls/outbound', { conversationId: conv10 }, bruno.accessToken);
+await until(async () => (await callBy(oT.data?.callId))?.status === 'answered', 'saída atendida');
+await http('PUT', '/api/voice/me/state', { status: 'available' }, ana.accessToken);
+check((await http('POST', `/api/voice/calls/${oT.data?.callId}/transfer`, { departmentId: D.Comercial }, bruno.accessToken)).status === 201, 'ligação feita é transferida');
+await until(async () => { const c = await callBy(oT.data?.callId); return c?.status === 'answered' && c.agentUserId === ana.user.id; }, 'saída transferida atendida');
+const stT = await ctl('state');
+const custT = stT.dials.find((d) => d.callId === oT.data?.callId)?.id;
+check(stT.bridges.some((b) => b.channels.includes(custT) && !!b.recording), 'depois da transferência a ligação feita continua gravada');
+await ctl('hangup', { chan: custT });
+await until(async () => (await callBy(oT.data?.callId))?.status === 'completed', 'fim oT');
+await ctl('config', { customer: {} });
+
+// ---------------- A gravação não depende do aviso do Asterisk ----------------
+// Ligação no ar não pode ser salva pela varredura (ficaria pela metade). Encerrada, é salva mesmo sem o aviso de "pronta".
+await http('PUT', '/api/voice/me/state', { status: 'paused' }, ana.accessToken);
+await http('PUT', '/api/voice/me/state', { status: 'available' }, bruno.accessToken);
+const lg = await ring('5511955550004');
+await ctl('dtmf', { chan: lg.chan, digit: '2' });
+await until(async () => (await callBy(lg.call.id))?.status === 'answered', 'atendida (longa)');
+const lgRec = `omni_${lg.call.id.replaceAll('-', '')}_0`;
+const lgAudios = async () => (await msgs((await callBy(lg.call.id)).conversationId)).filter((m) => m.type === 'audio').length;
+await sleep(6000); // mais que a idade de "gravação esquecida" somada a duas varreduras
+check((await ctl('state')).recordings.includes(lgRec) && !(await callBy(lg.call.id)).recordingMediaId, 'a varredura não salva a gravação de uma ligação em andamento');
+await ctl('config', { noRecordingEvent: true });
+await ctl('hangup', { chan: lg.chan });
+check(!!(await until(async () => (await callBy(lg.call.id)).recordingMediaId, 'gravação buscada no fim', 2000)), 'sem o aviso do Asterisk, a gravação é buscada no fim da ligação');
+await sleep(500);
+check((await lgAudios()) === 1, 'gravação salva uma vez só');
+await ctl('config', { noRecordingEvent: false });
 
 anaSock.close();
 supSock.close();

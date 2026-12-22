@@ -9,7 +9,7 @@ import { config } from '../config.js';
 import { Channel } from '../entities/index.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { AcdStore } from './acd.store.js';
-import { AriClient, type AriChannel } from './ari.client.js';
+import { TALK_BRIDGE, AriClient, type AriChannel } from './ari.client.js';
 import { AsteriskConfigService } from './asterisk-config.service.js';
 
 /** Nome das gravações destas ligações no Asterisk (nunca vão para o histórico nem para o armazenamento de mídia). */
@@ -245,7 +245,7 @@ export class CodeCallService {
     await this.save(c);
     try {
       await this.ari.request(c.node, 'POST', `/channels/${c.chan}/answer`);
-      await this.ari.request(c.node, 'POST', `/bridges/${c.bridge}`, { type: 'mixing' });
+      await this.ari.request(c.node, 'POST', `/bridges/${c.bridge}`, { type: TALK_BRIDGE });
       await this.ari.request(c.node, 'POST', `/bridges/${c.bridge}/record`, {
         name: this.recordingName(c.id), format: 'wav', maxDurationSeconds: MAX_RECORD_SECONDS, ifExists: 'overwrite', beep: false,
       });

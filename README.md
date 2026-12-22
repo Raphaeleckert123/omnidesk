@@ -92,7 +92,7 @@ Primeira parte da Fase 5. Uma linha de telefone (tronco SIP da operadora) entra 
 | **Filas (ACD)** | Fila por setor com prioridade, habilidade do atendente (1 a 10), quem está livre há mais tempo, tempo de toque, pós-atendimento, espera máxima com transbordo para outro setor. Quem não atende ou recusa é pausado e a chamada vai ao próximo. |
 | **Telefone no navegador** | O atendente atende no painel (WebRTC), com espera, transferência para setor ou pessoa e pausas com motivo. |
 | **Supervisão ao vivo** | Filas, atendentes, chamadas em curso, nível de serviço, espera e conversa médias do dia; pausar ou tirar atendente, encerrar chamada. |
-| **Gravação** | Chamadas atendidas gravadas e guardadas cifradas no atendimento (cada ligação vira uma conversa com a linha do tempo da chamada e notas). Opcional: armazenamento compatível com S3 e prazo de guarda (LGPD). |
+| **Gravação** | Chamadas atendidas gravadas e guardadas cifradas no atendimento (cada ligação vira uma conversa com a linha do tempo da chamada e notas). O cliente sempre ouve o aviso de gravação antes (áudio padrão ou o seu). Opcional: armazenamento compatível com S3 e prazo de guarda (LGPD). |
 | **Clicar para ligar** | Ligação de saída a partir do atendimento, gravada, com regras contra fraude (tipos de número, limites por hora, por dia e simultâneas, horário). |
 | **Relatórios** | Por dia, hora, setor e atendente, com nível de serviço e abandono; planilha CSV. |
 | **Segurança da linha** | Só IPs da operadora falam com o PABX, bloqueio automático (fail2ban), SIP sobre TLS e áudio criptografado (SRTP), limite de linhas. |

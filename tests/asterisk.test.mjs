@@ -29,7 +29,9 @@ const phone = (name, args) => {
   procs.push(spawn('python3', ['-u', PHONE, ...args], { stdio: ['ignore', out, out] }));
   logs.push(name);
 };
-const desk = (name, port, c, extra = []) => phone(name, ['--server', `${MYIP}:15060`, '--bind', `${MYIP}:${port}`, '--user', c.username, '--password', c.password, '--life', '300', ...extra]);
+/** Quadros com fala que o telefone ouviu (dito por ele ao fim da ligação). */
+const heardSpeech = (name) => until(async () => readFileSync(`${WORK}/${name}.log`, 'utf8').match(/voz=(\d+)/)?.[1], 10_000);
+const desk = (name, port, c, extra = []) => phone(name, ['--server', `${MYIP}:15060`, '--bind', `${MYIP}:${port}`, '--user', c.username, `--password=${c.password}`, '--life', '300', ...extra]);
 const carrier = (name, port, extra = []) => phone(name, ['--server', '127.0.0.1:15060', '--bind', `127.0.0.2:${port}`, '--password', 'x', '--no-register', '--life', '300', ...extra]);
 /** Um pedido SIP solto, de um endereço escolhido; devolve a primeira linha da resposta. */
 const probe = (from) => new Promise((resolve) => {
@@ -55,6 +57,9 @@ const login = async (who) => (await http('POST', '/api/auth/login', { email: `${
 try {
   const [admin, ana, bruno] = [await login('admin'), await login('ana'), await login('bruno')];
   const dept = (await http('GET', '/api/departments', undefined, admin)).data.find((d) => d.name.startsWith('Suporte'));
+  // A operadora precisa estar no ar antes de a linha ser criada: o Asterisk consulta o tronco e marca como fora quem não responde.
+  carrier('operadora-atende', 5060, ['--user', 'operadora']);
+  await sleep(500);
   const ch = await http('POST', '/api/channels', {
     type: 'voice', name: 'Linha de teste',
     settings: { trunk: { host: '127.0.0.2', register: false }, defaultDepartmentId: dept.id, voice: { record: true, outbound: { enabled: true, manualDial: 'everyone' } } },
@@ -86,18 +91,44 @@ try {
   check(!!(await until(async () => (await http('GET', '/api/voice/me', undefined, ana)).data.status !== 'oncall', 25_000)), 'a operadora desliga e o atendente é liberado');
   const call = await until(async () => (await db.query(`SELECT * FROM voice_calls WHERE direction <> 'out' ORDER BY "startedAt" DESC LIMIT 1`)).rows.find((r) => r.status === 'completed'));
   check(!!call && call.talkSeconds >= 3, `registrada como atendida (${call?.status}, ${call?.talkSeconds}s)`);
+  // Linha que grava: antes de tocar no atendente, quem ligou ouve o aviso (cerca de 3 s de fala, em quadros de 20 ms).
+  const heardIn = Number(await heardSpeech('operadora'));
+  check(heardIn > 50, `quem ligou ouviu o aviso de gravação (${heardIn} quadros com fala)`);
   check(!!(await until(async () => (await db.query(`SELECT 1 FROM messages WHERE "conversationId" = $1 AND meta->>'recordingName' IS NOT NULL`, [call?.conversationId])).rows[0], 25_000)), 'a gravação vai para a conversa');
 
   // ---- Saída: o botão Ligar toca o aparelho e depois a operadora
   await http('PUT', '/api/voice/me/state', { status: 'available' }, ana);
-  carrier('operadora-atende', 5060, ['--user', 'operadora']);
-  await sleep(800);
   const out = await http('POST', '/api/voice/calls/outbound', { number: '51 99999-0000' }, ana);
   check(out.status === 201, `o atendente clica em ligar (${out.status} ${out.status === 201 ? '' : JSON.stringify(out.data)})`);
   check(!!(await until(async () => (await db.query('SELECT status FROM voice_calls WHERE id = $1', [out.data.callId])).rows[0]?.status === 'answered', 25_000)), 'o aparelho toca, a operadora atende e as duas pontas se juntam');
-  await sleep(3000);
+  await sleep(2000);
+  await sleep(1000);
   check((await http('POST', `/api/voice/calls/${out.data.callId}/hangup`, undefined, ana)).status < 300, 'desliga pelo painel');
   check(!!(await until(async () => (await db.query(`SELECT 1 FROM voice_calls WHERE id = $1 AND status = 'completed'`, [out.data.callId])).rows[0])), 'saída encerrada e registrada');
+  const heardOut = Number(await heardSpeech('operadora-atende'));
+  check(heardOut > 50, `na ligação de saída o cliente também ouve o aviso (${heardOut} quadros com fala)`);
+  // E o aviso fica na própria gravação: é a prova de que o cliente foi avisado.
+  const recorded = await until(async () => (await db.query('SELECT "conversationId" AS conv, "recordingMediaId" AS media FROM voice_calls WHERE id = $1 AND "recordingMediaId" IS NOT NULL', [out.data.callId])).rows[0], 25_000);
+  const audioUrl = recorded && (await http('GET', `/api/conversations/${recorded.conv}/messages`, undefined, admin)).data.find((m) => m.mediaId === recorded.media)?.media?.url;
+  const wav = audioUrl ? Buffer.from(await (await fetch(API + audioUrl)).arrayBuffer()) : Buffer.alloc(0);
+  let spoken = 0;
+  for (let i = 44; i + 320 <= wav.length; i += 320) {
+    if (new Set(Array.from({ length: 160 }, (_, n) => wav.readInt16LE(i + n * 2))).size > 20) spoken++;
+  }
+  check(spoken > 50, `o aviso está dentro da gravação (${spoken} quadros com fala)`);
+
+  // Várias seguidas: o cliente precisa ouvir em todas (parte delas ficava muda quando a ponte passava a gravar).
+  const carrierRx = () => [...readFileSync(`${WORK}/operadora-atende.log`, 'utf8').matchAll(/fim rx=(\d+)/g)].map((m) => Number(m[1]));
+  for (let i = 0; i < 6; i++) {
+    await http('PUT', '/api/voice/me/state', { status: 'available' }, ana);
+    const more = await http('POST', '/api/voice/calls/outbound', { number: `51 99999-002${i}` }, ana);
+    await until(async () => (await db.query('SELECT status FROM voice_calls WHERE id = $1', [more.data.callId])).rows[0]?.status === 'answered', 25_000, 100);
+    await sleep(1500);
+    await http('POST', `/api/voice/calls/${more.data.callId}/hangup`, undefined, ana);
+    await until(async () => carrierRx().length >= i + 2, 10_000, 100);
+  }
+  const heardEach = carrierRx().map((total, i, all) => total - (all[i - 1] ?? 0));
+  check(heardEach.length === 7 && heardEach.every((packets) => packets > 40), `o cliente recebe áudio em todas as ligações de saída (${heardEach.join(', ')})`);
 
   // ---- Linha reserva: a operadora da linha responde 503 e a ligação sai pela outra
   const broken = await http('POST', '/api/channels', {
