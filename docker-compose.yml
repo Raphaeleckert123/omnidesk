@@ -76,6 +76,9 @@ services:
       # Redes internas que podem falar SIP com o Asterisk além das operadoras (ver deploy/README.md, seção 9).
       VOIP_SIP_TRUSTED_NETS: ${VOIP_SIP_TRUSTED_NETS:-}
       VOIP_TRUNK_ALLOW: ${VOIP_TRUNK_ALLOW:-}
+      # Telefone de mesa / ATA: rede dos aparelhos e o endereço que se digita neles (vazio = desligado).
+      VOIP_DEVICE_NETS: ${VOIP_DEVICE_NETS:-}
+      VOIP_DEVICE_HOST: ${VOIP_DEVICE_HOST:-}
       VOIP_TRUNK_MAX_CALLS: ${VOIP_TRUNK_MAX_CALLS:-}
       VOIP_MAX_CALLS_PER_TENANT: ${VOIP_MAX_CALLS_PER_TENANT:-}
       VOIP_MAX_CALLS: ${VOIP_MAX_CALLS:-}

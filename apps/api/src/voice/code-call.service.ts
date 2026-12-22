@@ -10,7 +10,7 @@ import { Channel } from '../entities/index.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { AcdStore } from './acd.store.js';
 import { AriClient, type AriChannel } from './ari.client.js';
-import { agentEndpoint } from './asterisk-config.service.js';
+import { AsteriskConfigService } from './asterisk-config.service.js';
 
 /** Nome das gravações destas ligações no Asterisk (nunca vão para o histórico nem para o armazenamento de mídia). */
 export const CODE_PREFIX = 'omni_code_';
@@ -61,6 +61,7 @@ export class CodeCallService {
     private readonly ari: AriClient,
     private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
+    private readonly asteriskConfig: AsteriskConfigService,
   ) {}
 
   private get r() { return this.redis.client; }
@@ -158,7 +159,7 @@ export class CodeCallService {
 
   private async online(node: number, userId: string) {
     try {
-      const ep = await this.ari.request<{ state?: string }>(node, 'GET', `/endpoints/PJSIP/${agentEndpoint(userId)}`);
+      const ep = await this.ari.request<{ state?: string }>(node, 'GET', `/endpoints/PJSIP/${await this.asteriskConfig.endpointFor(userId)}`);
       return ep.state === 'online';
     } catch {
       return false;
@@ -199,7 +200,7 @@ export class CodeCallService {
     await this.ari.quiet(node, 'POST', `/channels/${c.chan}/ring`);
     try {
       await this.ari.request(node, 'POST', `/channels/${c.achan}`, {
-        endpoint: config.voice.agentDial.replace('{endpoint}', agentEndpoint(c.userId)), app: config.voice.app, appArgs: `code,${c.id}`,
+        endpoint: await this.asteriskConfig.dialFor(c.userId), app: config.voice.app, appArgs: `code,${c.id}`,
         timeout: RING_SECONDS, callerId: `"Código de acesso" <${c.from.replace(/[^0-9+]/g, '') || '0'}>`,
       });
     } catch (err) {

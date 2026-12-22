@@ -388,6 +388,34 @@ Proteção contra fraude (o que mais dá prejuízo num PABX), tudo conferido na 
 
 Ligações recusadas por regra ficam no registro de auditoria (`voice.outbound_blocked`).
 
+### Telefone de mesa ou ATA
+
+O atendente pode receber as ligações num telefone IP (Grandstream, Yealink, Intelbras etc.) ou num telefone comum
+ligado a um ATA, em vez do navegador. A fila, a URA, a gravação e o painel continuam iguais.
+
+1. No `.env` do servidor, informe a rede dos aparelhos e o IP do servidor nessa rede, e rode `omni up -d`:
+   ```sh
+   VOIP_DEVICE_NETS=192.168.0.0/24
+   VOIP_DEVICE_HOST=192.168.0.10
+   ```
+   Rede local pode ser uma faixa ampla; endereço público só `/24` ou menor. Sem essa variável o recurso fica desligado.
+2. Libere a porta SIP para essa rede: `ufw allow from 192.168.0.0/24 to any port 5060 proto udp` (o áudio usa a mesma
+   faixa UDP que já está aberta).
+3. O atendente abre o telefone do painel → aba **Áudio** → **Configurar um aparelho**. Aparecem servidor, usuário e
+   senha (a senha só aparece nessa hora). No aparelho: conta SIP, transporte **UDP**, porta 5060, áudio G.711 ou G.722;
+   use o usuário também como "ID de autenticação".
+4. Quando o painel mostrar **Aparelho conectado**, escolha **Telefone de mesa** e clique em *Entrar no telefone*.
+
+No aparelho chegam as ligações da fila, as transferências e os retornos; o botão **Ligar** do painel toca o aparelho e,
+quando o atendente atende, a central chama o cliente. Do teclado do aparelho só saem ligações para os ramais (1001,
+1002...): ligação para fora é sempre pelo painel, onde valem as regras de saída. Espera e transferência também pelo painel.
+
+- Trocar a senha do atendente pelo administrador, ou desativá-lo, cancela o acesso do aparelho.
+- Senha errada várias vezes no aparelho faz o fail2ban bloquear o IP por 24 h. Para destravar:
+  `omni exec fail2ban fail2ban-client set omnidesk-asterisk unbanip 192.168.0.50`.
+- O SIP desses aparelhos vai sem cifra: use só na rede da empresa ou por VPN.
+- Precisa da instalação de produção (o Asterisk na rede do servidor). Com Kamailio na frente, o recurso ainda não existe.
+
 ### Relatórios
 
 *Telefone → Relatórios*: chamadas por dia, por hora, por setor e por atendente no período escolhido (até 1 ano),

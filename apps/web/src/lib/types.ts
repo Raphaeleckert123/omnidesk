@@ -100,6 +100,8 @@ export interface VoiceCallView {
 
 export interface VoiceMe {
   enabled: boolean; connected: boolean; status: VoiceAgentStatus; since: number | null; reason: string; call: VoiceCallView | null;
+  /** Onde o ramal toca: neste navegador ou no telefone de mesa/ATA. */
+  device: 'web' | 'desk';
   /** Ligação que este usuário está monitorando agora. */
   monitoring: { callId: string; mode: MonitorMode; contactName: string; agentName: string; connected: boolean } | null;
 }

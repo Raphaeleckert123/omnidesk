@@ -12,7 +12,7 @@ import { MediaService } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { AcdStore } from './acd.store.js';
 import { AriClient, type AriChannel } from './ari.client.js';
-import { agentEndpoint, AsteriskConfigService, userIdFromEndpoint } from './asterisk-config.service.js';
+import { AsteriskConfigService, userIdFromEndpoint } from './asterisk-config.service.js';
 
 const MAX_RECORDING_BYTES = 200 * 1024 * 1024;
 const DAY = 86_400;
@@ -134,7 +134,7 @@ export class InternalCallsService {
     await this.ari.quiet(node, 'POST', `/channels/${live.a}/ring`);
     try {
       await this.ari.request(node, 'POST', `/channels/${live.b}`, {
-        endpoint: config.voice.agentDial.replace('{endpoint}', agentEndpoint(callee.id)), app: config.voice.app, appArgs: `intb,${id}`,
+        endpoint: await this.asteriskConfig.dialFor(callee.id), app: config.voice.app, appArgs: `intb,${id}`,
         timeout: 30, callerId: `"${caller.name.replace(/["<>]/g, '').slice(0, 60)}" <${base.fromExt}>`,
       });
     } catch (err) {

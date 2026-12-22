@@ -62,6 +62,8 @@ interface PhoneCtx {
   hangupInternal(): void;
   busy: boolean;
   join(): Promise<void>;
+  /** Troca onde o ramal toca (sai do PABX; é só entrar de novo). */
+  switchDevice(device: 'web' | 'desk'): Promise<void>;
   leave(): Promise<void>;
   setStatus(status: 'available' | 'paused', reason?: string): Promise<void>;
   answer(): void;
@@ -273,10 +275,19 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     s.on('confirmed', () => bump((n) => n + 1));
   }, []);
 
+  // Ramal no telefone de mesa: quem toca é o aparelho, este navegador não registra ramal nenhum.
+  const desk = useRef(false);
+  desk.current = me?.device === 'desk';
+
   const join = useCallback(async () => {
     setError('');
     setBusy(true);
     try {
+      if (desk.current) {
+        stopUa();
+        await putState('available');
+        return;
+      }
       // Pede o microfone antes de entrar: sem ele não adianta receber chamadas.
       const mic = await navigator.mediaDevices.getUserMedia({ audio: micConstraints(prefsRef.current) })
         .catch(() => navigator.mediaDevices.getUserMedia({ audio: true })).catch(() => null);
@@ -369,10 +380,17 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     setBusy(false);
   }, [putState, stopUa]);
 
+  const switchDevice = useCallback(async (device: 'web' | 'desk') => {
+    setError('');
+    await api.put('/voice/device', { device });
+    if (device === 'desk') stopUa();
+    setMe(await api.get<VoiceMe>('/voice/me'));
+  }, [stopUa]);
+
   const setStatus = useCallback(async (status: 'available' | 'paused', reason?: string) => {
     setError('');
     try {
-      if (status === 'available' && !ua.current) return void (await join());
+      if (status === 'available' && !ua.current && !desk.current) return void (await join());
       await putState(status, reason);
     } catch (e) { setError((e as Error).message); }
   }, [join, putState]);
@@ -393,6 +411,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     // Quatro dígitos = ramal de um colega: liga direto pelo PABX, sem operadora.
     const ext = target.number?.trim() ?? '';
     if (!target.conversationId && EXTENSION.test(ext)) {
+      if (desk.current) { setError(`Para falar com o ramal ${ext}, disque no seu telefone de mesa.`); return false; }
       const agent = ua.current;
       const c = creds.current;
       if (!agent || !c) return false;
@@ -422,6 +441,12 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   function startDialLater(t: { conversationId?: string; number?: string }) { return startDialRef.current(t); }
 
   const dial = useCallback(async (target: { conversationId?: string; number?: string }) => {
+    if (desk.current) {
+      if (me?.status === 'offline') {
+        try { await putState('available'); } catch (e) { setError((e as Error).message); return false; }
+      }
+      return startDial(target);
+    }
     if (ua.current && reg === 'registered' && me && me.status !== 'offline') return startDial(target);
     // Telefone desligado: entra no telefone e liga assim que o ramal conectar.
     return new Promise<boolean>((resolve) => {
@@ -432,7 +457,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
 
   const monitor = useCallback(async (callId: string, mode: MonitorMode) => {
     setError('');
-    if (!ua.current || reg !== 'registered') {
+    if (!desk.current && (!ua.current || reg !== 'registered')) {
       const ready = await new Promise<boolean>((resolve) => {
         pendingListen.current = resolve;
         void join().then(() => { if (!ua.current) { pendingListen.current = null; resolve(false); } });
@@ -479,7 +504,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   const value: PhoneCtx = {
     liveSince, muted, toggleMute, sendDtmf, quality, audioPrefs: prefs, setAudioPrefs,
     internal, extensions, loadExtensions, hangupInternal,
-    me, reg, error, incoming, busy, join, leave, setStatus, answer, reject,
+    me, reg, error, incoming, busy, join, leave, setStatus, switchDevice, answer, reject,
     hangup: () => callAction((id) => api.post(`/voice/calls/${id}/hangup`)),
     hold: (on) => callAction((id) => api.post(`/voice/calls/${id}/hold`, { on })),
     transfer: (dest) => callAction((id) => api.post(`/voice/calls/${id}/transfer`, dest)),

@@ -93,6 +93,10 @@ jobs:
         env:
           API_LOG: ${{ runner.temp }}/api.log
         run: tests/ci.sh
+      - name: Asterisk de verdade
+        run: sudo apt-get install -y -qq asterisk asterisk-modules
+      - name: Ligações com o Asterisk de verdade
+        run: tests/asterisk.test.sh
       - name: Log da API (se falhar)
         if: failure()
         run: tail -200 "${{ runner.temp }}/api.log" || true

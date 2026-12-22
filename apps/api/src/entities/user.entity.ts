@@ -30,6 +30,11 @@ export class User {
   /** Incrementado para invalidar todas as sessões (troca de senha, desativação). */
   @Column({ type: 'int', default: 0 }) tokenVersion: number;
 
+  /** Onde o ramal toca: no navegador ou no telefone de mesa/ATA. */
+  @Column({ type: 'varchar', length: 8, default: 'web' }) voiceDevice: 'web' | 'desk';
+  /** Sorteio que entra na senha SIP do telefone de mesa. Vazio = sem aparelho. */
+  @Column({ type: 'varchar', length: 48, nullable: true, select: false }) deskKey: string | null;
+
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updatedAt: Date;
 }

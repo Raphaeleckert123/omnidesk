@@ -106,9 +106,11 @@ export const config = {
     /** Como o Asterisk chama o ramal do atendente. Com Kamailio, liga pelo Kamailio, onde o ramal estiver registrado. */
     agentDial: process.env.VOIP_AGENT_DIAL || (process.env.VOIP_SIP_PROXY ? `PJSIP/kamailio/sip:{endpoint}@${sipProxy(process.env.VOIP_SIP_PROXY)}` : 'PJSIP/{endpoint}'),
     /**
-     * Redes internas que podem falar SIP com o Asterisk além das operadoras: o Caddy (WebSocket dos ramais) e a
-     * própria máquina. Todo o resto é recusado pela ACL do PJSIP.
+     * Telefone de mesa e ATA: redes de onde esses aparelhos registram (IP ou faixa, ex.: 192.168.0.0/24). Vazio =
+     * recurso desligado. O que se digita no aparelho como servidor vai em VOIP_DEVICE_HOST.
      */
+    deviceNets: (process.env.VOIP_DEVICE_NETS || '').split(/[\s,]+/).filter(Boolean),
+    deviceHost: process.env.VOIP_DEVICE_HOST?.trim() || '',
     /** Grava as ligações entre ramais (padrão: sim). VOIP_RECORD_INTERNAL=false desliga. */
     recordInternal: process.env.VOIP_RECORD_INTERNAL !== 'false',
     /** Hosts/IPs de operadora que o administrador do servidor libera (rede local em instalação compartilhada, ou
@@ -120,7 +122,11 @@ export const config = {
     maxCalls: Number(process.env.VOIP_MAX_CALLS) || 2000,
     /** Ligações do mesmo número na mesma linha a cada 10 minutos. */
     callsPerNumber: Number(process.env.VOIP_CALLS_PER_NUMBER) || 30,
-    /** Com Kamailio e sem redes informadas pelo operador, só o próprio proxy fala SIP com o Asterisk. */
+    /**
+     * Redes internas que podem falar SIP com o Asterisk além das operadoras: o Caddy (WebSocket dos ramais) e a
+     * própria máquina. Todo o resto é recusado pela ACL do PJSIP.
+     * Com Kamailio e sem redes informadas pelo operador, só o próprio proxy fala SIP com o Asterisk.
+     */
     trustedNetsSet: !!process.env.VOIP_SIP_TRUSTED_NETS?.trim(),
     trustedNets: (process.env.VOIP_SIP_TRUSTED_NETS || '127.0.0.0/8,172.16.0.0/12').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean),
     /** Servidores STUN/TURN para o navegador (JSON). Na rede local/VPN normalmente não precisa. */

@@ -10,7 +10,7 @@ import { sel } from '../common/types.js';
 import { config } from '../config.js';
 import { Channel, User } from '../entities/index.js';
 import { AriClient } from './ari.client.js';
-import { isForbiddenAddress, resolveHost, tooBroad } from './trunk-rules.js';
+import { deviceNetAllowed, isForbiddenAddress, resolveHost, tooBroad } from './trunk-rules.js';
 
 export const CONFIG_FILE = 'pjsip_omnidesk.conf';
 export const DIALPLAN_FILE = 'extensions_omnidesk.conf';
@@ -21,13 +21,17 @@ const FIRST_EXTENSION = 1001;
 /** Nada de transferir por SIP (REFER) e ligação sem áudio nenhum por minutos cai sozinha. */
 const HARDENING = ['allow_transfer=no', 'rtp_timeout=120', 'rtp_timeout_hold=900'];
 export const agentEndpoint = (userId: string) => `a_${userId.replace(/-/g, '')}`;
+/** Ramal do mesmo atendente no telefone de mesa ou ATA (SIP comum, sem WebRTC). */
+export const deskEndpoint = (userId: string) => `d_${userId.replace(/-/g, '')}`;
+/** Redes de onde os aparelhos podem registrar. Com Kamailio na frente o recurso ainda não existe. */
+export const deskNets = () => (config.voice.sipProxy ? [] : config.voice.deviceNets.filter(deviceNetAllowed));
 /** Nome do tronco SIP de um canal de voz no Asterisk. */
 export const trunkEndpoint = (channelId: string) => `t_${channelId.replace(/-/g, '')}`;
 /** Nome do interfone (linha interna, sem operadora) de um canal de voz no Asterisk. */
 export const intercomEndpoint = (channelId: string) => `i_${channelId.replace(/-/g, '')}`;
 /** Número interno que identifica o interfone nas telas (6 dígitos fixos por canal). */
 export const intercomNumber = (channelId: string) => `9${String(parseInt(channelId.slice(0, 8), 16) % 100_000).padStart(5, '0')}`;
-export const userIdFromEndpoint = (name: string) => fromHex(name, 'a_');
+export const userIdFromEndpoint = (name: string) => fromHex(name, 'a_') ?? fromHex(name, 'd_');
 export const channelIdFromEndpoint = (name: string) => fromHex(name, 't_') ?? fromHex(name, 'i_');
 
 function fromHex(name: string, prefix: string): string | null {
@@ -45,6 +49,11 @@ const SIP_KEY = Buffer.from(hkdfSync('sha256', config.encryptionKey, Buffer.allo
  */
 export function agentSipPassword(userId: string, tokenVersion: number) {
   return createHmac('sha256', SIP_KEY).update(`${userId}:${tokenVersion}`).digest('base64url').slice(0, 32);
+}
+
+/** Senha SIP do telefone de mesa: derivada da chave mestra e do sorteio guardado no usuário (gerar outro troca a senha). */
+export function deskSipPassword(userId: string, deskKey: string) {
+  return createHmac('sha256', SIP_KEY).update(`mesa:${userId}:${deskKey}`).digest('base64url').slice(0, 24);
 }
 
 /** Senha SIP do interfone: derivada da chave mestra e da chave pública do canal. Só permite chamar a própria fila. */
@@ -142,6 +151,19 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
     return this.endpoints.has(name);
   }
 
+  /** Ramal onde o atendente recebe ligações agora: o do navegador ou o do aparelho de mesa. */
+  async endpointFor(userId: string): Promise<string> {
+    if (!deskNets().length) return agentEndpoint(userId);
+    const u = await this.users.findOne({ where: { id: userId }, select: { id: true, voiceDevice: true } });
+    return u?.voiceDevice === 'desk' ? deskEndpoint(userId) : agentEndpoint(userId);
+  }
+
+  /** O que a central disca para tocar o atendente. O aparelho de mesa registra direto no Asterisk. */
+  async dialFor(userId: string): Promise<string> {
+    const endpoint = await this.endpointFor(userId);
+    return endpoint === deskEndpoint(userId) ? `PJSIP/${endpoint}` : config.voice.agentDial.replace('{endpoint}', endpoint);
+  }
+
   /** Agenda uma sincronização (várias chamadas seguidas viram uma só). */
   sync(force = false, onlyNode?: number): Promise<void> {
     if (!this.ari.enabled) return Promise.resolve();
@@ -205,7 +227,7 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
     });
     const tenants = [...new Set(voice.map((c) => c.tenantId))];
     const agents = tenants.length
-      ? await this.users.find({ where: { tenantId: In(tenants), active: true }, select: sel<User>('id', 'tenantId', 'name', 'tokenVersion'), order: { createdAt: 'ASC' } })
+      ? await this.users.find({ where: { tenantId: In(tenants), active: true }, select: sel<User>('id', 'tenantId', 'name', 'tokenVersion', 'deskKey'), order: { createdAt: 'ASC' } })
       : [];
 
     const out: string[] = [
@@ -235,6 +257,9 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
     const proxy = config.voice.sipProxy;
     const trusted = proxy && !config.voice.trustedNetsSet ? ['127.0.0.1'] : config.voice.trustedNets;
     const permit = new Set<string>(trusted.filter(isIpOrCidr));
+    const devices = deskNets();
+    for (const net of devices) permit.add(net);
+    if (config.voice.deviceNets.length > devices.length && !proxy) this.logger.warn('VOIP_DEVICE_NETS: entrada ignorada (rede ampla demais ou endereço inválido)');
     const operators = new Set<string>(); // nunca banidas pelo firewall (um IP forjado derrubaria o telefone)
     if (proxy) {
       // O Kamailio é quem fala SIP com o Asterisk: precisa estar na ACL (rede interna ou o IP dele).
@@ -337,6 +362,17 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
         `from_domain=${fromDomain}`, '',
         `[${id}-auth]`, 'type=auth', 'auth_type=userpass', `username=${id}`, `password=${agentSipPassword(u.id, u.tokenVersion)}`, '',
         `[${id}]`, 'type=aor', 'max_contacts=1', 'remove_existing=yes', 'qualify_frequency=0', '',
+      );
+      // Telefone de mesa / ATA: mesmo atendente, SIP comum pela rede informada. Só recebe e disca ramais.
+      if (!devices.length || !u.deskKey) continue;
+      const desk = deskEndpoint(u.id);
+      endpoints.add(desk);
+      out.push(
+        `[${desk}]`, 'type=endpoint', 'transport=transport-udp', `context=${internal(u.tenantId)}`, ...HARDENING, 'disallow=all', 'allow=alaw,ulaw,g722',
+        `auth=${desk}-auth`, `aors=${desk}`, `callerid="${display}" <${extensions.get(u.id)}>`, 'trust_id_inbound=no', 'allow_subscribe=no', 'device_state_busy_at=1',
+        'direct_media=no', 'rtp_symmetric=yes', 'force_rport=yes', 'rewrite_contact=yes', 'dtmf_mode=rfc4733', `from_domain=${fromDomain}`, '',
+        `[${desk}-auth]`, 'type=auth', 'auth_type=userpass', `username=${desk}`, `password=${deskSipPassword(u.id, u.deskKey)}`, '',
+        `[${desk}]`, 'type=aor', 'max_contacts=1', 'remove_existing=yes', 'qualify_frequency=30', '',
       );
     }
     return { text: out.join('\n'), dialplan: dialplan.join('\n'), endpoints, operators: [...operators].sort() };

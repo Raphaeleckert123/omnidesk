@@ -989,7 +989,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const number = call.cb ? call.to : call.from;
     let ringing = 0;
     for (const [achan, userId] of this.legs(call)) {
-      const endpoint = config.voice.agentDial.replace('{endpoint}', agentEndpoint(userId));
+      const endpoint = await this.asteriskConfig.dialFor(userId);
       try {
         await this.ari.request(call.node, 'POST', `/channels/${achan}`, {
           endpoint, app: config.voice.app, appArgs: `agent,${call.id}`, timeout: ringSeconds,
@@ -1543,6 +1543,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const watchedAgent = watched?.agent ? await this.users.findOne({ where: { id: watched.agent }, select: { id: true, name: true } }) : null;
     return {
       enabled: this.ari.enabled, connected: await this.ari.connected(),
+      device: this.ari.enabled && (await this.asteriskConfig.endpointFor(user.id)).startsWith('d_') ? 'desk' : 'web',
       monitoring: mon ? { ...mon, contactName: watched?.contactName ?? '', agentName: watchedAgent?.name ?? '' } : null,
       status: a?.status ?? 'offline', since: a?.since ?? null, reason: a?.reason ?? '',
       call: call && !['completed', 'abandoned'].includes(call.status) ? this.callView(call, dept?.name) : null,
@@ -1559,7 +1560,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     if (cur?.status === 'oncall' || cur?.status === 'ringing') return this.myState(user);
     if (status === 'available') {
       if (!(await this.memberOfAny(user))) throw new BadRequestException('Você não está em nenhum setor: peça ao administrador para incluir você numa fila');
-      if (!(await this.endpointOnline(user.id))) throw new BadRequestException('Seu ramal não está conectado. Abra o telefone do painel e permita o microfone.');
+      if (!(await this.endpointOnline(user.id))) throw new BadRequestException(await this.offlineMessage(user.id));
     }
     await this.setAgentStatus(user.tenantId, user.id, status, status === 'paused' ? (reason?.slice(0, 60) || 'Pausa') : '');
     if (status === 'available') await this.dispatch(user.tenantId);
@@ -1641,7 +1642,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     if (!['available', 'paused', 'wrapup'].includes(prev)) {
       throw new ConflictException(prev === 'offline' ? 'Entre no PABX (telefone do painel) antes de ligar' : 'Você já está em uma chamada');
     }
-    if (!(await this.endpointOnline(user.id))) throw new BadRequestException('Seu ramal não está conectado. Abra o telefone do painel e permita o microfone.');
+    if (!(await this.endpointOnline(user.id))) throw new BadRequestException(await this.offlineMessage(user.id));
 
     // 5) Limites (trava por empresa para os simultâneos não passarem do teto com cliques ao mesmo tempo).
     const release = await this.store.lock(`out:${tenantId}`, 5_000);
@@ -1728,7 +1729,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     this.board(tenantId);
 
     // 7) Toca o ramal do atendente. O telefone do painel reconhece o cabeçalho e atende sozinho.
-    const endpoint = config.voice.agentDial.replace('{endpoint}', agentEndpoint(user.id));
+    const endpoint = await this.asteriskConfig.dialFor(user.id);
     try {
       await this.ari.request(call.node, 'POST', `/channels/${call.achan}`, {
         endpoint, app: config.voice.app, appArgs: `out,${call.id}`, timeout: 30,
@@ -2149,12 +2150,18 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     return rt?.queue.wrapUpSeconds ?? this.settings(await this.channels.findOneBy({ id: call.channelId })).wrapUpSeconds;
   }
 
+  private async offlineMessage(userId: string) {
+    return (await this.asteriskConfig.endpointFor(userId)).startsWith('d_')
+      ? 'O telefone de mesa não está registrado no servidor. Confira o aparelho, ou volte a atender pelo navegador (aba Áudio do telefone).'
+      : 'Seu ramal não está conectado. Abra o telefone do painel e permita o microfone.';
+  }
+
   private async endpointOnline(userId: string) {
     // Com proxy SIP na frente (VOIP_AGENT_DIAL apontando para o Kamailio), o registro do ramal fica no proxy:
     // quem cuida do ramal fora do ar é a própria oferta (falha ao ligar = atendente sai do PABX).
     if (!config.voice.agentDial.startsWith('PJSIP/{endpoint}')) return true;
     try {
-      const ep = await this.ari.request<{ state?: string }>(0, 'GET', `/endpoints/PJSIP/${agentEndpoint(userId)}`);
+      const ep = await this.ari.request<{ state?: string }>(0, 'GET', `/endpoints/PJSIP/${await this.asteriskConfig.endpointFor(userId)}`);
       return ep.state === 'online';
     } catch {
       return false;

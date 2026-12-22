@@ -6,7 +6,7 @@ import { RedisService } from '../common/redis.service.js';
 import { config } from '../config.js';
 import { AcdStore, type LiveCall } from './acd.store.js';
 import { AriClient } from './ari.client.js';
-import { agentEndpoint } from './asterisk-config.service.js';
+import { AsteriskConfigService } from './asterisk-config.service.js';
 
 /** listen = só ouve; whisper = fala só com o atendente; barge = entra na conversa (os três se ouvem). */
 export const MONITOR_MODES = ['listen', 'whisper', 'barge'] as const;
@@ -50,6 +50,7 @@ export class VoiceMonitorService {
     private readonly store: AcdStore,
     private readonly ari: AriClient,
     private readonly audit: AuditService,
+    private readonly asteriskConfig: AsteriskConfigService,
   ) {}
 
   private get r() { return this.redis.client; }
@@ -89,7 +90,7 @@ export class VoiceMonitorService {
 
   private async online(node: number, userId: string) {
     try {
-      const ep = await this.ari.request<{ state?: string }>(node, 'GET', `/endpoints/PJSIP/${agentEndpoint(userId)}`);
+      const ep = await this.ari.request<{ state?: string }>(node, 'GET', `/endpoints/PJSIP/${await this.asteriskConfig.endpointFor(userId)}`);
       return ep.state === 'online';
     } catch {
       return false;
@@ -138,7 +139,7 @@ export class VoiceMonitorService {
     this.onChange?.(user.tenantId, user.id);
     try {
       await this.ari.request(call.node, 'POST', `/channels/${s.chan}`, {
-        endpoint: config.voice.agentDial.replace('{endpoint}', agentEndpoint(user.id)), app: config.voice.app, appArgs: `monitor,${s.id}`, timeout: 20,
+        endpoint: await this.asteriskConfig.dialFor(user.id), app: config.voice.app, appArgs: `monitor,${s.id}`, timeout: 20,
         callerId: `"Monitoria: ${call.contactName.replace(/"/g, '')}" <${call.from.replace(/[^0-9+]/g, '') || '0'}>`,
       }, { variables: { 'PJSIP_HEADER(add,X-OmniDesk-Call)': call.id } });
     } catch (err) {

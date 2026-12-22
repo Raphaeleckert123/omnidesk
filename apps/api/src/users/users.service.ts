@@ -93,6 +93,8 @@ export class UsersService {
         patch.permissionsRevoked = finalRole === 'admin' ? [] : d.revoked;
       }
       if (dto.password) patch.passwordHash = await AuthService.hashPassword(dto.password);
+      // Senha trocada pelo administrador ou conta desativada: o telefone de mesa também perde o acesso.
+      if (dto.password || dto.active === false) { patch.deskKey = null; patch.voiceDevice = 'web'; }
       if (revokeSessions) patch.tokenVersion = user.tokenVersion + 1;
       if (Object.keys(patch).length) await em.update(User, id, patch);
 

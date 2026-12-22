@@ -9,6 +9,7 @@ import {
 } from '@/components/icons';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { DeskPhoneSettings } from './desk-phone';
 import { duration } from '@/lib/format';
 import { micConstraints, requestOpenConversation, usePhone, type CallQuality } from '@/lib/phone';
 import { openCodeCall, useCanReceiveCode } from '@/components/code-call';
@@ -122,7 +123,8 @@ export function PhoneDock() {
   const { status } = me;
   const live = status !== 'offline';
   // Página recarregada ou aberta em outra aba: a central ainda o dá como disponível, mas aqui não há ramal no ar.
-  const detached = live && phone.reg === 'off';
+  const desk = me.device === 'desk';
+  const detached = live && phone.reg === 'off' && !desk;
   const own = phone.extensions.find((x) => x.userId === user?.id)?.number;
   const colleagues = phone.extensions.filter((x) => x.userId !== user?.id);
   const since = call?.answeredAt ?? phone.liveSince;
@@ -179,6 +181,7 @@ export function PhoneDock() {
           <div className="truncate text-sm font-semibold">{VOICE_STATUS_LABEL[status]}{status === 'paused' && me.reason ? ` · ${me.reason}` : ''}</div>
           <div className="text-[11px] text-slate-500">
             {own ? <>Ramal <b>{own}</b></> : 'Telefone'}
+            {desk && <span> · no telefone de mesa</span>}
             {detached && <span className="text-red-700"> · não conectado nesta aba</span>}
             {live && phone.reg === 'connecting' && <span className="text-amber-700"> · conectando...</span>}
             {!me.connected && live && <span className="text-red-700"> · servidor de voz fora do ar</span>}
@@ -210,6 +213,14 @@ export function PhoneDock() {
           </div>
         )}
 
+        {desk && call && status === 'ringing' && (
+          <div className="rounded-xl bg-sky-50 p-3 text-center">
+            <div className="text-sm font-semibold text-sky-900">{peerName || 'Chamada'}</div>
+            <div className="text-xs text-sky-800">{call.from}{call.departmentName ? ` · ${call.departmentName}` : ''}</div>
+            <div className="mt-1 text-xs font-medium text-sky-900">Tocando no seu telefone de mesa</div>
+          </div>
+        )}
+
         {call && status === 'oncall' && call.direction === 'out' && call.status !== 'answered' && (
           <div className="space-y-2 rounded-xl bg-sky-50 p-3">
             <div className="text-sm font-semibold text-sky-900">Ligando para {peerName}</div>
@@ -231,8 +242,8 @@ export function PhoneDock() {
               {timer && <div className="text-lg font-semibold tabular-nums text-slate-700">{timer}</div>}
             </div>
             <div className="grid grid-cols-4 gap-1.5">
-              <RoundAction label={phone.muted ? 'Ativar' : 'Mudo'} active={phone.muted} onClick={phone.toggleMute}>{phone.muted ? <IconMicOff /> : <IconMic />}</RoundAction>
-              <RoundAction label="Teclado" active={tab === 'keys'} onClick={() => setTab(tab === 'keys' ? 'phone' : 'keys')}><IconKeypad /></RoundAction>
+              {desk ? <span /> : <RoundAction label={phone.muted ? 'Ativar' : 'Mudo'} active={phone.muted} onClick={phone.toggleMute}>{phone.muted ? <IconMicOff /> : <IconMic />}</RoundAction>}
+              {desk ? <span /> : <RoundAction label="Teclado" active={tab === 'keys'} onClick={() => setTab(tab === 'keys' ? 'phone' : 'keys')}><IconKeypad /></RoundAction>}
               {call ? <RoundAction label={call.held ? 'Retomar' : 'Espera'} active={call.held} onClick={() => phone.hold(!call.held)}><IconPause /></RoundAction> : <span />}
               {call ? <RoundAction label="Transferir" onClick={() => setTransferOpen(true)}><IconTransfer /></RoundAction> : <span />}
             </div>
@@ -282,11 +293,16 @@ export function PhoneDock() {
               ))}
             </div>
             {!inCall && <Button className="w-full" disabled={dialing || !number.trim()} onClick={() => dial(number)}><IconPhone size={15} /> Ligar</Button>}
-            {inCall && <p className="text-center text-[11px] text-slate-500">As teclas vão para a ligação (menus de atendimento automático).</p>}
+            {inCall && <p className="text-center text-[11px] text-slate-500">{desk ? 'Na ligação, digite pelo teclado do aparelho.' : 'As teclas vão para a ligação (menus de atendimento automático).'}</p>}
           </div>
         )}
 
-        {tab === 'audio' && <AudioSettings />}
+        {tab === 'audio' && (
+          <div className="space-y-3">
+            <DeskPhoneSettings />
+            {!desk && <AudioSettings />}
+          </div>
+        )}
 
         <div className="flex gap-1.5">
           {(!live || detached) && <Button className="flex-1" disabled={phone.busy} onClick={phone.join}><IconPhone size={15} /> {detached ? 'Reconectar telefone' : 'Entrar no telefone'}</Button>}

@@ -27,6 +27,16 @@ export const isPrivateAddress = (value: string) => { const p = parse(value); ret
 /** Faixa larga demais abriria o PABX para muita gente: no mínimo /24 (IPv4) ou /48 (IPv6). */
 export const tooBroad = (value: string) => { const p = parse(value); return p.bits < (p.fam === 'ipv6' ? 48 : 24) || p.ip === '0.0.0.0'; };
 
+/**
+ * Rede de onde telefones de mesa podem registrar (definida por quem administra o servidor). Rede local pode ser
+ * ampla (a partir de /8); endereço público, só /24 ou menor. "Qualquer um" nunca.
+ */
+export const deviceNetAllowed = (value: string) => {
+  const p = parse(value);
+  if (!isIP(p.ip) || !Number.isInteger(p.bits) || p.bits > (p.fam === 'ipv6' ? 128 : 32) || isForbiddenAddress(value)) return false;
+  return isPrivateAddress(value) ? p.bits >= (p.fam === 'ipv6' ? 16 : 8) : !tooBroad(value);
+};
+
 /** Duas faixas (ou IPs) têm algum endereço em comum? */
 export function overlaps(a: string, b: string): boolean {
   const [x, y] = [parse(a), parse(b)];

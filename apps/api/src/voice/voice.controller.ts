@@ -16,6 +16,7 @@ import { isPromptName, isQueuePromptName, promptPath, PROMPTS, QUEUE_PROMPTS, qu
 import { MAX_PROMPT_BYTES } from './wav.js';
 import { VoiceQueuesService } from './queues.service.js';
 import { InternalCallsService } from './internal-calls.service.js';
+import { DeskPhoneService } from './desk-phone.service.js';
 import { VoiceService } from './voice.service.js';
 import { MONITOR_MODES, type MonitorMode } from './monitor.service.js';
 import { CodeCallService } from './code-call.service.js';
@@ -34,6 +35,10 @@ async function wavFile(path: string) {
 class StateDto {
   @IsIn(['available', 'paused', 'offline']) status: 'available' | 'paused' | 'offline';
   @IsOptional() @Transform(trim) @IsString() @MaxLength(60) reason?: string;
+}
+
+class DeviceDto {
+  @IsIn(['web', 'desk']) device: 'web' | 'desk';
 }
 
 class SupervisorStateDto {
@@ -107,6 +112,7 @@ export class VoiceController {
     private readonly internal: InternalCallsService,
     private readonly codes: CodeCallService,
     private readonly audit: AuditService,
+    private readonly desk: DeskPhoneService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(DepartmentMember) private readonly members: Repository<DepartmentMember>,
   ) {}
@@ -115,6 +121,27 @@ export class VoiceController {
   @Get('softphone')
   softphone(@CurrentUser() user: AuthUser) {
     return this.voice.softphone(user);
+  }
+
+  /** Telefone de mesa / ATA do próprio atendente. */
+  @Get('device')
+  device(@CurrentUser() user: AuthUser) {
+    return this.desk.status(user);
+  }
+
+  @Post('device')
+  createDevice(@CurrentUser() user: AuthUser) {
+    return this.desk.create(user);
+  }
+
+  @Put('device')
+  useDevice(@CurrentUser() user: AuthUser, @Body() dto: DeviceDto) {
+    return this.desk.use(user, dto.device);
+  }
+
+  @Delete('device')
+  removeDevice(@CurrentUser() user: AuthUser) {
+    return this.desk.remove(user);
   }
 
   @Get('extensions')

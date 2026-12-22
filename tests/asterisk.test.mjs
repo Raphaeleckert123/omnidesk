@@ -1,0 +1,123 @@
+// Ligações reais: Asterisk de verdade + API + telefones SIP de teste (sipphone.py). Rodado por asterisk.test.sh.
+// "Operadora" = telefone sem registro em 127.0.0.2 (o IP cadastrado no tronco); "mesa" = telefone de mesa.
+import { spawn, execFileSync } from 'node:child_process';
+import { openSync, readFileSync } from 'node:fs';
+import { createSocket } from 'node:dgram';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(new URL('../apps/api/package.json', import.meta.url));
+const { Client } = require('pg');
+const API = process.env.API_URL ?? 'http://localhost:3001';
+const { WORK, AST_CONF, DATABASE_URL, SEED_PASSWORD } = process.env;
+const MYIP = process.env.VOIP_DEVICE_HOST.split(':')[0];
+const PHONE = fileURLToPath(new URL('./sipphone.py', import.meta.url));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0;
+const check = (c, l) => { console.log(`${c ? 'OK  ' : 'FALHA'} ${l}`); if (!c) fails++; };
+const http = async (method, path, body, token) => {
+  const r = await fetch(API + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const t = await r.text(); let data; try { data = JSON.parse(t); } catch { data = t; }
+  return { status: r.status, data };
+};
+const cli = (cmd) => execFileSync('asterisk', ['-C', AST_CONF, '-rx', cmd]).toString();
+const until = async (fn, ms = 20_000, step = 300) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn(); if (v) return v; await sleep(step); } return null; };
+const procs = [];
+const logs = [];
+const phone = (name, args) => {
+  const out = openSync(`${WORK}/${name}.log`, 'w');
+  procs.push(spawn('python3', ['-u', PHONE, ...args], { stdio: ['ignore', out, out] }));
+  logs.push(name);
+};
+const desk = (name, port, c, extra = []) => phone(name, ['--server', `${MYIP}:15060`, '--bind', `${MYIP}:${port}`, '--user', c.username, '--password', c.password, '--life', '300', ...extra]);
+const carrier = (name, port, extra = []) => phone(name, ['--server', '127.0.0.1:15060', '--bind', `127.0.0.2:${port}`, '--password', 'x', '--no-register', '--life', '300', ...extra]);
+/** Um pedido SIP solto, de um endereço escolhido; devolve a primeira linha da resposta. */
+const probe = (from) => new Promise((resolve) => {
+  const s = createSocket('udp4');
+  const done = (v) => { clearTimeout(timer); s.close(); resolve(v); };
+  const timer = setTimeout(() => done('sem resposta'), 4000);
+  s.on('message', (m) => done(m.toString().split('\r\n')[0]));
+  s.bind(0, from, () => {
+    const port = s.address().port;
+    s.send([`INVITE sip:1130000000@127.0.0.1:15060 SIP/2.0`, `Via: SIP/2.0/UDP ${from}:${port};branch=z9hG4bKsonda${port};rport`, 'Max-Forwards: 70',
+      `From: <sip:estranho@${from}>;tag=1`, 'To: <sip:1130000000@127.0.0.1>', `Call-ID: sonda-${port}`, 'CSeq: 1 INVITE', `Contact: <sip:estranho@${from}:${port}>`, 'Content-Length: 0', '', ''].join('\r\n'), 15060, '127.0.0.1');
+  });
+});
+
+const { deviceNetAllowed } = await import(new URL('../apps/api/dist/voice/trunk-rules.js', import.meta.url));
+check(['192.168.0.0/24', '10.0.0.0/8', '200.1.2.0/24', '200.1.2.3'].every(deviceNetAllowed)
+  && !['0.0.0.0/0', '::/0', '200.1.0.0/16', '127.0.0.1', '192.168.0.0/4', '10.0.0.0/33', 'casa'].some(deviceNetAllowed),
+  'rede de aparelhos: a local pode ser ampla, a pública só /24, "qualquer um" nunca');
+
+const db = new Client({ connectionString: DATABASE_URL });
+await db.connect();
+const login = async (who) => (await http('POST', '/api/auth/login', { email: `${who}@teste.invalid`, password: SEED_PASSWORD })).data.accessToken;
+try {
+  const [admin, ana, bruno] = [await login('admin'), await login('ana'), await login('bruno')];
+  const dept = (await http('GET', '/api/departments', undefined, admin)).data.find((d) => d.name.startsWith('Suporte'));
+  const ch = await http('POST', '/api/channels', {
+    type: 'voice', name: 'Linha de teste',
+    settings: { trunk: { host: '127.0.0.2', register: false }, defaultDepartmentId: dept.id, voice: { record: true, outbound: { enabled: true, manualDial: 'everyone' } } },
+  }, admin);
+  check(ch.status === 201, `linha criada (${ch.status})`);
+
+  // ---- Telefone de mesa
+  const creds = await http('POST', '/api/voice/device', undefined, ana);
+  check(creds.status === 201 && /^d_[0-9a-f]{32}$/.test(creds.data.username) && creds.data.password?.length === 24, 'o atendente gera o acesso do aparelho');
+  check((await http('PUT', '/api/voice/device', { device: 'desk' }, ana)).data.device === 'desk', 'e escolhe atender no telefone de mesa');
+  check((await http('GET', '/api/voice/me', undefined, ana)).data.device === 'desk', 'o painel sabe onde o ramal toca');
+  const offline = await http('PUT', '/api/voice/me/state', { status: 'available' }, ana);
+  check(offline.status === 400 && /telefone de mesa/.test(offline.data.message), 'aparelho desligado: não fica disponível');
+  desk('mesa-ana', 5070, creds.data);
+  check(!!(await until(async () => (await http('GET', '/api/voice/device', undefined, ana)).data.online)), 'o aparelho registra no Asterisk com a senha do painel');
+  check((await http('PUT', '/api/voice/me/state', { status: 'available' }, ana)).data.status === 'available', 'fica disponível sem o telefone do navegador');
+  check(cli('pjsip show endpoints').includes(creds.data.username), 'o Asterisk aceitou a configuração gerada');
+
+  // ---- ACL
+  check((await probe('127.0.0.1')).startsWith('SIP/2.0 403'), 'ACL: endereço que não é operadora nem rede liberada é recusado');
+
+  // ---- Entrada: operadora (G.711 µ-law) -> fila -> aparelho (A-law)
+  carrier('operadora', 5080, ['--user', '5551988887777', '--pcmu', '--dial', '1130000000', '--talk', '12']);
+  check(!!(await until(async () => (await http('GET', '/api/voice/me', undefined, ana)).data.status === 'oncall', 25_000)), 'ligação de fora chega ao aparelho e é atendida');
+  await sleep(5000);
+  const rows = cli('pjsip show channelstats').split('\n').filter((l) => /\s(alaw|ulaw)\s/.test(l));
+  const counts = rows.map((l) => { const n = l.trim().split(/\s+/); const i = n.findIndex((x) => /^(alaw|ulaw)$/.test(x)); return { rx: Number(n[i + 1]?.replace('K', '000')), tx: Number(n[i + 5]?.replace('K', '000')) }; });
+  check(counts.length === 2 && counts.every((c) => c.rx > 150 && c.tx > 150), `áudio nos dois sentidos nas duas pontas ${JSON.stringify(counts)}`);
+  check(!!(await until(async () => (await http('GET', '/api/voice/me', undefined, ana)).data.status !== 'oncall', 25_000)), 'a operadora desliga e o atendente é liberado');
+  const call = await until(async () => (await db.query(`SELECT * FROM voice_calls WHERE direction <> 'out' ORDER BY "startedAt" DESC LIMIT 1`)).rows.find((r) => r.status === 'completed'));
+  check(!!call && call.talkSeconds >= 3, `registrada como atendida (${call?.status}, ${call?.talkSeconds}s)`);
+  check(!!(await until(async () => (await db.query(`SELECT 1 FROM messages WHERE "conversationId" = $1 AND meta->>'recordingName' IS NOT NULL`, [call?.conversationId])).rows[0], 25_000)), 'a gravação vai para a conversa');
+
+  // ---- Saída: o botão Ligar toca o aparelho e depois a operadora
+  await http('PUT', '/api/voice/me/state', { status: 'available' }, ana);
+  carrier('operadora-atende', 5060, ['--user', 'operadora']);
+  await sleep(800);
+  const out = await http('POST', '/api/voice/calls/outbound', { number: '51 99999-0000' }, ana);
+  check(out.status === 201, `o atendente clica em ligar (${out.status} ${out.status === 201 ? '' : JSON.stringify(out.data)})`);
+  check(!!(await until(async () => (await db.query('SELECT status FROM voice_calls WHERE id = $1', [out.data.callId])).rows[0]?.status === 'answered', 25_000)), 'o aparelho toca, a operadora atende e as duas pontas se juntam');
+  await sleep(3000);
+  check((await http('POST', `/api/voice/calls/${out.data.callId}/hangup`, undefined, ana)).status < 300, 'desliga pelo painel');
+  check(!!(await until(async () => (await db.query(`SELECT 1 FROM voice_calls WHERE id = $1 AND status = 'completed'`, [out.data.callId])).rows[0])), 'saída encerrada e registrada');
+
+  // ---- Entre dois aparelhos: o colega disca o ramal no teclado
+  const bcreds = await http('POST', '/api/voice/device', undefined, bruno);
+  await http('PUT', '/api/voice/device', { device: 'desk' }, bruno);
+  await sleep(1500);
+  const ext = (await http('GET', '/api/voice/extensions', undefined, ana)).data.find((x) => x.name.startsWith('Ana')).number;
+  desk('mesa-bruno', 5072, bcreds.data, ['--dial', ext, '--talk', '6']);
+  const last = async (status) => (await db.query('SELECT status FROM voice_internal_calls ORDER BY "startedAt" DESC LIMIT 1')).rows.find((r) => r.status === status);
+  check(!!(await until(() => last('answered'), 25_000)), 'ramal discado no teclado do aparelho é atendido');
+  check(!!(await until(() => last('completed'))), 'e fica no histórico de ramais');
+
+  // ---- Remover o acesso
+  await http('DELETE', '/api/voice/device', undefined, ana);
+  check(!!(await until(async () => !cli('pjsip show endpoints').includes(creds.data.username))), 'removido o acesso, o ramal do aparelho some do Asterisk');
+} catch (e) {
+  console.log('ERRO', e.stack);
+  fails++;
+}
+for (const p of procs) p.kill('SIGKILL');
+await db.end();
+if (fails) for (const n of logs) console.log(`--- ${n}:`, readFileSync(`${WORK}/${n}.log`, 'utf8').trim().split('\n').join(' | '));
+console.log(fails ? `\n${fails} falha(s)` : '\nPABX com Asterisk real: todos os testes passaram');
+process.exit(fails ? 1 : 0);
