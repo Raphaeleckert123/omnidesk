@@ -150,7 +150,8 @@ check(voltas === 12 && vistas.size === 12 * 30, 'muitos resultados: 30 por vez, 
 
 const alvo = achou[0].messageId;
 const em = (await http('GET', `${H}/${longo}/messages?around=${alvo}`, undefined, bruno)).data;
-check(em.messages[0].id === alvo && em.hasBefore === false && em.hasAfter === true, 'abre direto na mensagem achada');
+// A primeira e a segunda mensagem têm a mesma hora: a ordem entre elas é a do identificador.
+check(em.messages.slice(0, 2).some((x) => x.id === alvo) && em.hasBefore === false && em.hasAfter === true, 'abre direto na mensagem achada');
 const ids = em.messages.map((m) => m.id);
 let last = ids.at(-1), mais = true;
 for (let i = 0; i < 5; i++) {
