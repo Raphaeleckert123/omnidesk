@@ -20,7 +20,7 @@ check "um motor na porta 3001 da própria máquina" 'grep -q "replicas: 1" "$T/u
 dc "$T/tres.env" > "$T/tres.yml" 2> "$T/tres.err"
 check "quantidade de motores automática por padrão" 'grep -q "API_ENGINES_MAX: \"\"" "$T/um.yml" && grep -q "API_INSTANCES: \"\"" "$T/um.yml"'
 check "três motores, cada navegador sempre no mesmo" 'grep -q "replicas: 3" "$T/tres.yml" && grep -q "published: 3011-3013" "$T/tres.yml" && grep -q "API_BALANCE: lb_policy cookie omni_motor" "$T/tres.yml" && grep -q "API_INSTANCES: \"3\"" "$T/tres.yml"'
-check "cópia contínua do banco ligada por padrão, sem porta nem senha" 'sed -n "/^  wal:/,/^  [a-z]/p" "$T/um.yml" | grep -q "PGHOST: /var/run/postgresql" && ! sed -n "/^  wal:/,/^  [a-z]/p" "$T/um.yml" | grep -qE "published|PASSWORD" && grep -q "max_slot_wal_keep_size=4GB" "$T/um.yml"'
+check "cópia contínua do banco ligada por padrão, sem porta nem senha" 'sed -n "/^  wal:/,/^  [a-z]/p" "$T/um.yml" | grep -q "PGHOST: /var/run/postgresql" && ! sed -n "/^  wal:/,/^  [a-z]/p" "$T/um.yml" | grep -qE "published|PASSWORD"'
 check "portas dos motores fechadas para fora" '! sed -n "/^  api:/,/^  [a-z]/p" "$T/tres.yml" | grep "host_ip" | grep -qv 127.0.0.1'
 
 caddy() { docker run --rm -e DOMAIN=http://localhost -e ACME_EMAIL=avisos@exemplo.invalid -e "API_UPSTREAMS=$1" -e "API_BALANCE=$2" -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy adapt --config /etc/caddy/Caddyfile; }

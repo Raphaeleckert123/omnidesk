@@ -61,7 +61,7 @@ espera() { # $1 = segundos, $2 = condição
 }
 ate() { espera 60 "[ \$(seg \"\$(estado until)\") -ge $1 ]"; } # espera a cópia alcançar o instante $1
 id_banco() { sql "SELECT system_identifier FROM pg_control_system()"; }
-nbases() { ls "$T/backups/continuo/$1/" | grep -c '^base_.*json$'; }
+nbases() { ls "$T/backups/continuo/$1/" 2>/dev/null | grep -c '^base_.*json$'; }
 escreve() { # uma mensagem a cada 0,2 s, com a hora, como a operação faria
   while :; do echo "INSERT INTO messages (at) VALUES (clock_timestamp());"; sleep 0.2; done | dc exec -T postgres psql -U omni -d omni -q >/dev/null 2>&1 &
   ESCRITOR=$!
@@ -79,6 +79,7 @@ ate "$(date +%s)"
 if [ "$PARTE" = engano ]; then
 is "$(ls "$D" | grep -v '^base_.*json$' | grep -vc '\.age$')" 0 "tudo cifrado: nenhum trecho em claro na pasta"
 is "$(estado encrypted) $(estado error)" "true " "situação para o painel: cifrada e sem erro"
+is "$(docker run --rm -u 1000:1000 -v "$T/backups/continuo":/c --entrypoint sh "$BACKUP_IMAGE" -c 'cat /c/estado.json /c/*/base_*.json /c/*/*.age > /dev/null && echo sim' 2>&1)" sim "a API (usuário 1000) consegue ler tudo o que envia para a nuvem"
 
 echo "== Alguém apaga tudo por engano"
 sleep 3; M=$(date +%s); sleep 2
@@ -116,16 +117,27 @@ dc restart -t 5 postgres >/dev/null 2>&1; kill "$ESCRITOR" 2>/dev/null; escreve
 ate "$(date +%s)"; check $? "banco reiniciado: a cópia continua"
 is "$(nbases "$B1")" "$n" "e continua a mesma sequência"
 
+echo "== Troca da chave de criptografia no painel"
+age-keygen -o "$T/nova.key" 2>/dev/null
+sql "CREATE TABLE backup_settings (id int, \"ageRecipient\" text, hour int)"; sql "INSERT INTO backup_settings VALUES (1, '$(grep -o 'age1.*' "$T/nova.key")', 3)"
+espera 60 "[ \$(nbases $B1) -gt $n ]"; check $? "chave nova: outra cópia-base, já cifrada com ela"; n=$(nbases "$B1")
+ate "$(date +%s)"; r=$(BACKUP_DIR="$T/backups" AGE_KEY="$T/nova.key" sh deploy/restore.sh --momento ultimo --teste 2>&1); echo "$r" | grep -q 'contacts  *20000'; check $? "e só a chave nova já basta para restaurar"
+
 echo "== Parada longa: o banco não pode encher o disco por causa da cópia"
-dc stop wal >/dev/null 2>&1
+# Como se a versão anterior voltasse: o serviço some e o banco é recriado sem saber dele.
+dc rm -sf wal >/dev/null 2>&1; dc up -d --force-recreate --no-deps postgres >/dev/null 2>&1; espera 60 '[ -n "$(id_banco)" ]'
 sql "CREATE TABLE peso (x text)"; for _ in 1 2 3; do sql "INSERT INTO peso SELECT repeat(md5(random()::text), 20) FROM generate_series(1, 100000)"; sql "CHECKPOINT"; done
 is "$(sql "SELECT wal_status FROM pg_replication_slots")" lost "o diário parado passou do limite e foi descartado"
 [ "$(sql "SELECT sum(size) / 1048576 FROM pg_ls_waldir()" | cut -d. -f1)" -lt 1200 ]; check $? "o diário guardado no banco ficou limitado"
-dc start wal >/dev/null 2>&1; espera 90 "[ \$(nbases $B1) -gt $n ]"; check $? "na volta percebe o buraco e faz outra cópia-base"
+dc up -d wal >/dev/null 2>&1; espera 90 "[ \$(nbases $B1) -gt $n ]"; check $? "na volta percebe o buraco e faz outra cópia-base"
 ate "$(date +%s)"; check $? "e segue valendo"
 
 echo "== Alguém apaga um trecho na pasta"
-n=$(nbases "$B1"); f=$(ls "$D" | grep -E '^[0-9A-F]{24}' | tail -3 | head -1); docker run --rm -v "$D":/d --entrypoint rm "$BACKUP_IMAGE" -f -- "/d/$f"
+sequencia() { docker run --rm -v "$D":/d --entrypoint cat "$BACKUP_IMAGE" /d/.sequencia; }
+trechos() { set -- $(sequencia); echo $((0x${2#????????????????} - 0x${1#????????????????} + 1)); }
+espera 60 '[ "$(trechos)" -ge 3 ]' # um do meio: o último o banco ainda tem e reenvia
+f=$(ls "$D" | grep -A1 "^$(sequencia | cut -d' ' -f1)" | tail -1); [ -n "$f" ]; check $? "(apagando $f, da sequência em uso)"
+n=$(nbases "$B1"); docker run --rm -v "$D":/d --entrypoint rm "$BACKUP_IMAGE" -f -- "/d/$f"
 dc restart -t 5 wal >/dev/null 2>&1; espera 90 "[ \$(nbases $B1) -gt $n ]"; check $? "percebe que falta um trecho e faz outra cópia-base"
 
 fi

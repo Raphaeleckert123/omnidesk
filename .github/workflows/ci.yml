@@ -69,7 +69,7 @@ jobs:
       - name: age (criptografia dos backups)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq age
       - name: Engano de usuário, quedas e perda total do servidor
-        run: tests/continuo.test.sh
+        run: sudo bash tests/continuo.test.sh # root, como o Docker de um servidor: a pasta é do usuário da API
 
   e2e:
     name: Testes de ponta a ponta

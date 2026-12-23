@@ -27,6 +27,7 @@ OWNER=${BACKUP_FILE_OWNER:-}
 RCPT=${BACKUP_AGE_RECIPIENT:-}
 HOUR=${BACKUP_HOUR:-3}
 SLOT=omnidesk_continuo
+MAX_WAL=$(printf %s "${BACKUP_CONTINUOUS_MAX_WAL:-4GB}" | tr -cd '0-9kMGTB')
 ID=""; OUT=""; IN=""; RECV=""; BASE=""; ERROR=""; RCPT_OK=1
 SAFE=0; LAST_SNAP=""; PENDING=""; PENDING_AT=0; PENDING_SNAP=""
 NEXT_BASE=0; NEXT_CLOSE=0; NEXT_STATE=0; NEXT_CHECK=0; NEXT_TOOLS=0; PAUSED=0
@@ -108,7 +109,7 @@ check_chain() {
   set -- $(chain); [ -n "${2:-}" ] || return 0
   want=$(($(seg_no "$2") - $(seg_no "$1") + 1))
   have=$(ls "$OUT" | awk -v a="$1" -v b="$2" '/^[0-9A-F]+\.gz(\.age)?$/ && length($0) >= 27 { s = substr($0, 1, 24); if (s != p && s >= a && s <= b) n++; p = s } END { print n + 0 }')
-  [ "$have" -ge "$want" ] || { log "há $have de $want trechos em $OUT: arquivos foram apagados; uma cópia-base nova será feita"; set_chain "$2" "$2"; }
+  [ "$have" -ge "$want" ] || { log "há $have de $want trechos em $OUT: arquivos foram apagados; uma cópia-base nova será feita"; rm -f -- "${OUT:?}/.sequencia"; }
 }
 
 # Mais nova cópia-base que serve para o presente: na sequência atual e cifrada com a chave atual.
@@ -190,6 +191,11 @@ clean_old() {
   done
 }
 
+limit_wal() {
+  [ "$(db "SELECT setting::bigint = pg_size_bytes('$MAX_WAL') / 1048576 FROM pg_settings WHERE name = 'max_slot_wal_keep_size'")" != t ] || return 0
+  db "ALTER SYSTEM SET max_slot_wal_keep_size = '$MAX_WAL'" && db "SELECT pg_reload_conf()" >/dev/null && sleep 1
+  [ "$(db "SELECT setting::bigint > 0 FROM pg_settings WHERE name = 'max_slot_wal_keep_size'")" = t ]
+}
 drop_slot() { db "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '$SLOT' AND NOT active" >/dev/null; }
 
 ensure_receiver() {
@@ -207,6 +213,9 @@ ensure_receiver() {
         # não ter mais aquele ponto.
         take_segments || return 1
         find "$IN" -type f -name '*.partial' -delete
+        # O limite fica gravado no banco, e não no compose: vale mesmo que este serviço suma (versão antiga de volta, por
+        # exemplo). Sem ele, o banco guardaria o diário à espera desta cópia até encher o disco.
+        limit_wal || { ERROR="não consegui limitar o diário guardado no banco (BACKUP_CONTINUOUS_MAX_WAL=$MAX_WAL)"; return 1; }
         db "SELECT pg_create_physical_replication_slot('$SLOT', true)" >/dev/null || { ERROR="não consegui reservar o diário do banco"; return 1; } ;;
     lost) log "este serviço ficou parado tempo demais e o banco já descartou o diário que faltava"; drop_slot; return 1 ;;
   esac
@@ -252,6 +261,7 @@ if [ "$ON" != true ]; then
 fi
 
 load_key
+limit_wal || true # o limite pode ter mudado no .env
 log "ligada: guarda os últimos $DAYS dias${RCPT:+, cifrada}"
 [ -n "$RCPT" ] || log "AVISO: sem chave pública (painel > Backups) a cópia fica em claro e não vai para a nuvem"
 while :; do

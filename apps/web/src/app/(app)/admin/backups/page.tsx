@@ -55,7 +55,8 @@ function ContinuousCard({ c }: { c: Continuous }) {
   const state = !c.on ? { label: 'Desligada', color: 'gray' as const }
     : c.stopped ? { label: 'Parada', color: 'red' as const }
       : !c.from ? { label: c.error ? 'Com problema' : 'Começando', color: c.error ? 'red' as const : 'blue' as const }
-        : c.error || local > 5 || c.cloud?.error ? { label: 'Com atraso ou aviso', color: 'yellow' as const } : { label: 'Em dia', color: 'green' as const };
+        : c.error || local > 5 || c.cloud?.error ? { label: 'Com atraso ou aviso', color: 'yellow' as const }
+          : !Number.isFinite(cloud) ? { label: 'Só neste servidor', color: 'yellow' as const } : { label: 'Em dia', color: 'green' as const };
   return (
     <Card className="p-4">
       <div className="flex flex-wrap items-center gap-2">
