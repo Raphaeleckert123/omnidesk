@@ -140,6 +140,10 @@ espera 60 '[ "$(trechos)" -ge 3 ]' # um do meio: o último o banco ainda tem e r
 f=$(ls "$D" | grep -A1 "^$(sequencia | cut -d' ' -f1)" | tail -1); [ -n "$f" ]; check $? "(apagando $f, da sequência em uso)"
 n=$(nbases "$B1"); docker run --rm -v "$D":/d --entrypoint rm "$BACKUP_IMAGE" -f -- "/d/$f"
 dc restart -t 5 wal >/dev/null 2>&1; espera 90 "[ \$(nbases $B1) -gt $n ]"; check $? "percebe que falta um trecho e faz outra cópia-base"
+# Com o banco parado, uma cópia-base que começou antes da sequência nova não serve, e nenhum trecho a mais vai chegar.
+kill "$ESCRITOR" 2>/dev/null; ESCRITOR=""; sleep 10; set -- $(sequencia)
+docker run --rm -v "$D":/d --entrypoint sh "$BACKUP_IMAGE" -c "echo '{\"label\":\"2026-01-01_000000\",\"file\":\"base_2026-01-01_000000.tar.gz\",\"startWal\":\"000000010000000000000001\",\"endWal\":\"$2\"}' > /d/.base.json"
+espera 15 '! docker run --rm -v "$D":/d --entrypoint ls "$BACKUP_IMAGE" /d/.base.json >/dev/null 2>&1' && [ "$(sequencia)" = "$1 $2" ]; check $? "cópia-base que não alcança a sequência é descartada na hora, mesmo com o banco parado"
 
 fi
 

@@ -148,7 +148,7 @@ tend_base() {
     set -- $(chain); s=$(json "$OUT/.base.json" startWal); e=$(json "$OUT/.base.json" endWal); l=$(json "$OUT/.base.json" label)
     if within "$s" "$@" && within "$e" "$@"; then
       own "$OUT/.base.json"; mv "$OUT/.base.json" "$OUT/base_$l.json"; log "cópia-base $l pronta"; ERROR=""; clean
-    elif [ -n "${2:-}" ] && [ "$(seg_no "$2")" -gt "$(seg_no "$e")" ]; then
+    elif [ -n "${2:-}" ] && [ "$(seg_no "$2")" -ge "$(seg_no "$e")" ]; then # já chegou até o fim dela e o começo ficou de fora
       log "a cópia-base $l ficou sem parte do diário; outra será feita"
       f=$(json "$OUT/.base.json" file); rm -f -- "${OUT:?}/${f:?}" "${OUT:?}/.base.json"
     fi
