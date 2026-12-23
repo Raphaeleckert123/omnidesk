@@ -2,6 +2,8 @@
 // distribuição pela fila com habilidade, gravação de todas. Usa o Asterisk falso (mock-ari.mjs), então mede a
 // central do OmniDesk (API + Redis + banco), não o áudio. Parâmetros por variável de ambiente:
 //   CARGA_ATENDENTES=200 CARGA_CHAMADAS=1000 CARGA_POR_SEGUNDO=25 CARGA_CONVERSA_MS=6000
+//   CARGA_REACAO_MS=1000  tempo máximo (p95) para a fila oferecer a chamada a quem está livre. Numa avalanche ele mede mais a
+//                         máquina do que a fila; o ci.sh usa um limite folgado nela e um rígido no ritmo de operação.
 import { createHmac, randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { createRequire } from 'node:module';
@@ -12,6 +14,7 @@ const AGENTS = Number(process.env.CARGA_ATENDENTES ?? 200);
 const CALLS = Number(process.env.CARGA_CHAMADAS ?? 1000);
 const RATE = Number(process.env.CARGA_POR_SEGUNDO ?? 25);
 const TALK = Number(process.env.CARGA_CONVERSA_MS ?? 6000);
+const REACTION = Number(process.env.CARGA_REACAO_MS ?? 1000);
 const require = createRequire(new URL('../apps/api/package.json', import.meta.url));
 const { Client } = require('pg');
 const db = new Client({ connectionString: process.env.DATABASE_URL });
@@ -153,7 +156,7 @@ check(busyLevels.every((l) => levels.get(l).every((n) => n > 0)), `rodízio just
 check(usedLevels.length < 2 || avg(usedLevels[0]) >= avg(usedLevels[usedLevels.length - 1]), `nível mais alto atende mais (média ${avg(usedLevels[0]).toFixed(1)} contra ${avg(usedLevels[usedLevels.length - 1]).toFixed(1)} no mais baixo usado)`);
 console.log(`     trabalho distribuído entre ${new Set(answered.map((x) => x.agent)).size} de ${AGENTS} atendentes`);
 const p95r = pct(reaction, 95);
-check(p95r < 1000, `fila reage rápido: chamada oferecida ao atendente livre em p50 ${pct(reaction, 50)} ms / p95 ${p95r} ms`);
+check(p95r < REACTION, `fila reage rápido: chamada oferecida ao atendente livre em p50 ${pct(reaction, 50)} ms / p95 ${p95r} ms (limite ${REACTION})`);
 console.log(`
 Resumo da carga
   chamadas: ${CALLS} em ${sendSeconds.toFixed(1)} s (${(CALLS / sendSeconds).toFixed(1)}/s); tudo encerrado em ${totalSeconds.toFixed(1)} s

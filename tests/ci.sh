@@ -173,7 +173,10 @@ node voz-numero.test.mjs
 unset VOIP_DEVICE_NETS VOIP_DEVICE_HOST
 fresh
 # Carga (nível call center). Valores menores aqui para o CI ser rápido; ver o cabeçalho do arquivo.
-CARGA_ATENDENTES="${CARGA_ATENDENTES:-60}" CARGA_CHAMADAS="${CARGA_CHAMADAS:-400}" CARGA_POR_SEGUNDO="${CARGA_POR_SEGUNDO:-20}" \
+# Ritmo de uma operação muito grande (3 chamadas por segundo = 10.800 por hora): aqui a fila tem de ser rápida.
+CARGA_ATENDENTES=60 CARGA_CHAMADAS=45 CARGA_POR_SEGUNDO=3 CARGA_CONVERSA_MS=2000 CARGA_REACAO_MS=300 node voz-carga.mjs
+# Avalanche: 20 por segundo. Aqui importa não perder, não repetir e distribuir certo.
+CARGA_REACAO_MS="${CARGA_REACAO_MS:-6000}" CARGA_ATENDENTES="${CARGA_ATENDENTES:-60}" CARGA_CHAMADAS="${CARGA_CHAMADAS:-400}" CARGA_POR_SEGUNDO="${CARGA_POR_SEGUNDO:-20}" \
   CARGA_CONVERSA_MS="${CARGA_CONVERSA_MS:-2000}" node voz-carga.mjs
 # Kamailio na frente dos Asterisk: configuração gerada para o Asterisk e senha temporária dos ramais.
 export VOIP_SIP_PROXY=127.0.0.1 VOIP_KAMAILIO_SECRET="ci-kam-$(openssl rand -hex 16)"
