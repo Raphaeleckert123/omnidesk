@@ -99,6 +99,8 @@ services:
       VOIP_SIP_PROXY: ${VOIP_SIP_PROXY:-}
       VOIP_CALLBACK_RETRY_MS: ${VOIP_CALLBACK_RETRY_MS:-}
       VOIP_KAMAILIO_SECRET: ${VOIP_KAMAILIO_SECRET:-}
+      # Como guardar as gravações novas: opus (compactada, padrão) ou wav.
+      RECORDING_FORMAT: ${RECORDING_FORMAT:-}
       # Gravações (ou todos os anexos) num armazenamento externo compatível com S3. Vazio = disco do servidor.
       MEDIA_S3_ENDPOINT: ${MEDIA_S3_ENDPOINT:-}
       MEDIA_S3_REGION: ${MEDIA_S3_REGION:-}

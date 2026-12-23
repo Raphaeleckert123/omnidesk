@@ -1,6 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { openFile, sealFile } from '../common/crypto.js';
-import { Readable } from 'node:stream';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -122,7 +121,7 @@ export class MediaService {
   async open(id: string) {
     const m = await this.repo.findOneBy({ id });
     if (!m) return null;
-    return { media: m, stream: Readable.from([await this.read(m)]) };
+    return { media: m, file: await this.read(m) };
   }
 
   async read(m: Media): Promise<Buffer> {

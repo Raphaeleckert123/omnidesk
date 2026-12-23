@@ -18,6 +18,7 @@ import { VoiceMonitorService, type MonitorMode } from './monitor.service.js';
 import { CODE_PREFIX, CodeCallService } from './code-call.service.js';
 import type { CallStatus } from '../entities/voice-call.entity.js';
 import type { VoiceSettings } from '../entities/channel.entity.js';
+import { compactRecording } from '../media/audio/recording-audio.js';
 import { MediaService } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { CustomersService } from '../customers/customers.service.js';
@@ -1396,8 +1397,9 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       }
       const file = await this.ari.request<Buffer>(node, 'GET', `/recordings/stored/${name}/file`);
       if (!Buffer.isBuffer(file) || file.length < 44) throw new Error('arquivo vazio');
+      const audio = await compactRecording(file);
       const { media } = await this.media.save(
-        { tenantId: call.tenantId, conversationId: call.conversationId, buffer: file, mimeType: 'audio/wav', fileName: `gravacao-${call.direction === 'out' ? call.toNumber : call.fromNumber}-${call.startedAt.toISOString().slice(0, 10)}.wav` },
+        { tenantId: call.tenantId, conversationId: call.conversationId, buffer: audio.buffer, mimeType: audio.mimeType, fileName: `gravacao-${call.direction === 'out' ? call.toNumber : call.fromNumber}-${call.startedAt.toISOString().slice(0, 10)}.${audio.ext}` },
         undefined, MAX_RECORDING_BYTES, 'recording',
       );
       if (!call.recordingMediaId) await this.calls.update(call.id, { recordingMediaId: media.id });

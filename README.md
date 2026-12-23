@@ -95,7 +95,7 @@ Primeira parte da Fase 5. Uma linha de telefone (tronco SIP da operadora) entra 
 | **Filas (ACD)** | Fila por setor com prioridade, habilidade do atendente (1 a 10), quem está livre há mais tempo, tempo de toque, pós-atendimento, espera máxima com transbordo para outro setor. Quem não atende ou recusa é pausado e a chamada vai ao próximo. |
 | **Telefone no navegador** | O atendente atende no painel (WebRTC), com espera, transferência para setor ou pessoa e pausas com motivo. |
 | **Supervisão ao vivo** | Filas, atendentes, chamadas em curso, nível de serviço, espera e conversa médias do dia; pausar ou tirar atendente, encerrar chamada. |
-| **Gravação** | Chamadas atendidas gravadas e guardadas cifradas no atendimento (cada ligação vira uma conversa com a linha do tempo da chamada e notas). O cliente sempre ouve o aviso de gravação antes (áudio padrão ou o seu). Opcional: armazenamento compatível com S3 e prazo de guarda (LGPD). |
+| **Gravação** | Chamadas atendidas gravadas e guardadas cifradas no atendimento (cada ligação vira uma conversa com a linha do tempo da chamada e notas), já compactadas (Opus, cerca de 9 vezes menores). O cliente sempre ouve o aviso de gravação antes (áudio padrão ou o seu). Opcional: armazenamento compatível com S3 e prazo de guarda (LGPD). |
 | **Clicar para ligar** | Ligação de saída a partir do atendimento, gravada, com regras contra fraude (tipos de número, limites por hora, por dia e simultâneas, horário). O número pode ser digitado sem DDD (vale o DDD local da linha) e com `+` ou `00` para outro país; o código da operadora de longa distância entra sozinho nas ligações para outro DDD. |
 | **Número de saída por ramal** | O administrador escolhe com qual número cada ramal liga (o mesmo pode servir a vários), no navegador, no telefone de mesa ou no ATA. |
 | **Telefone de mesa ou ATA** | Recebe da fila e disca ramais e números de fora pelo teclado, com as mesmas regras do botão Ligar. A central descobre o endereço do aparelho sozinha, avisa se ele mudar e permite travar o ramal naquele endereço. |
@@ -285,6 +285,7 @@ node ia-modulo.test.mjs                 # transcrição, avaliação do atendent
 node lgpd.test.mjs                      # LGPD: relatório do titular, anonimização e prazos de guarda
 node api-webhooks.test.mjs              # API pública, chaves, permissões e webhooks (assinatura, novas tentativas)
 node canais.test.mjs                    # Telegram, Messenger, Instagram e e-mail (IMAP/SMTP de teste)
+node gravacao.test.mjs                  # compactação das gravações: tamanho, duração, som e volta ao original na dúvida
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
 node voz-numero.test.mjs                # número de saída por ramal, telefone de mesa ligando para fora, endereço e trava (API com VOIP_DEVICE_NETS)

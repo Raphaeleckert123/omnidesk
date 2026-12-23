@@ -219,6 +219,9 @@ check(m1.some((m) => m.type === 'call' && /Chamada recebida/.test(m.body)) && m1
 check(m1.some((m) => m.type === 'audio' && m.internal && m.mediaId), 'gravação anexada como nota interna');
 const recTr = await until(async () => (await msgs(ans1.conversationId)).find((m) => m.type === 'audio' && m.media?.transcript?.status === 'done') ?? null, 'transcrição da gravação', 8000, 200);
 check(!!recTr && /Áudio de teste com \d+ bytes/.test(recTr.media.transcript.text), 'gravação da ligação transcrita automaticamente');
+const recMedia = recTr?.media;
+check(recMedia?.mimeType === 'audio/ogg' && /^gravacao-.+\.ogg$/.test(recMedia.fileName) && recMedia.size < 1644 / 4, `gravação guardada compactada (${recMedia?.size} bytes; o original tinha 1644)`);
+check(Number(/com (\d+) bytes/.exec(recTr?.media.transcript.text ?? '')?.[1]) > 3000, 'servidor de transcrição local recebe o áudio aberto em WAV');
 const recSum = await until(async () => (await http('GET', `/api/conversations/${ans1.conversationId}`, null, A)).data?.aiInsights?.summary ?? null, 'resumo da ligação', 8000, 400);
 check(!!recSum, 'ligação resumida pela IA a partir da transcrição');
 const recRev = await until(async () => (await db.query('SELECT score FROM conversation_reviews WHERE "conversationId" = $1', [ans1.conversationId])).rows[0] ?? null, 'avaliação da ligação', 8000, 200);
@@ -234,7 +237,13 @@ if (S3) {
   const url = recMsg?.media?.url;
   const dl = url ? await fetch(API + url) : null;
   const dlBuf = dl ? Buffer.from(await dl.arrayBuffer()) : Buffer.alloc(0);
-  check(dl?.status === 200 && dlBuf.subarray(0, 4).toString('latin1') === 'RIFF', 'gravação toca no painel (baixada do S3 e decifrada)');
+  check(dl?.status === 200 && dlBuf.subarray(0, 4).toString('latin1') === 'OggS', 'gravação toca no painel (baixada do S3 e decifrada)');
+  // O tocador pede trechos para pular no áudio (e o Safari só toca assim).
+  const parte = async (range) => { const r = await fetch(API + url, { headers: { Range: range } }); return { status: r.status, faixa: r.headers.get('content-range'), corpo: Buffer.from(await r.arrayBuffer()) }; };
+  const n = dlBuf.length, meio = await parte('bytes=10-49'), fim = await parte('bytes=-20'), resto = await parte('bytes=100-');
+  check(dl.headers.get('accept-ranges') === 'bytes' && meio.status === 206 && meio.faixa === `bytes 10-49/${n}` && meio.corpo.equals(dlBuf.subarray(10, 50)), 'dá para pedir só um trecho da gravação');
+  check(fim.status === 206 && fim.corpo.equals(dlBuf.subarray(n - 20)) && resto.status === 206 && resto.corpo.equals(dlBuf.subarray(100)), 'o final e "daqui em diante" também');
+  check((await parte(`bytes=${n}-`)).status === 416 && (await parte('bytes=abc')).status === 200, 'trecho fora do arquivo é recusado; pedido sem sentido recebe o arquivo inteiro');
 }
 const convEnd = (await http('GET', `/api/conversations/${ans1.conversationId}`, null, A)).data;
 check(convEnd.status === 'closed', 'conversa encerrada no fim da chamada');
@@ -499,7 +508,7 @@ check(!!icDone && icDone.talkSeconds !== null, 'ligação interna encerrada e ar
 await ctl('config', { noRecordingEvent: false });
 const recRes = icDone ? await fetch(API + icDone.recording.url) : null;
 const recBuf = recRes ? Buffer.from(await recRes.arrayBuffer()) : Buffer.alloc(0);
-check(recRes?.status === 200 && recBuf.subarray(0, 4).toString() === 'RIFF', 'gravação da ligação interna pode ser ouvida (link assinado)');
+check(recRes?.status === 200 && recBuf.subarray(0, 4).toString() === 'OggS', 'gravação da ligação interna pode ser ouvida (link assinado), também compactada');
 const recKey = icDone ? (await db.query('SELECT "storageKey" FROM media WHERE id = (SELECT "recordingMediaId" FROM voice_internal_calls WHERE id = $1)', [icDone.id])).rows[0]?.storageKey : null;
 check(!!recKey, 'gravação guardada como anexo cifrado');
 check((await until(async () => (await meStatus(bruno.accessToken)).status === 'available', 'Bruno volta')) === true, 'depois da ligação interna o atendente volta para a fila');

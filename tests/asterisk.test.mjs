@@ -134,10 +134,17 @@ try {
   // E o aviso fica na própria gravação: é a prova de que o cliente foi avisado.
   const recorded = await until(async () => (await db.query('SELECT "conversationId" AS conv, "recordingMediaId" AS media FROM voice_calls WHERE id = $1 AND "recordingMediaId" IS NOT NULL', [out.data.callId])).rows[0], 25_000);
   const audioUrl = recorded && (await http('GET', `/api/conversations/${recorded.conv}/messages`, undefined, admin)).data.find((m) => m.mediaId === recorded.media)?.media?.url;
-  const wav = audioUrl ? Buffer.from(await (await fetch(API + audioUrl)).arrayBuffer()) : Buffer.alloc(0);
+  // Guardada compactada (Opus): abre em WAV de 16 kHz para procurar a fala.
+  const { opusToWav } = await import(new URL('../apps/api/dist/media/audio/opus-codec.js', import.meta.url));
+  const stored = audioUrl ? Buffer.from(await (await fetch(API + audioUrl)).arrayBuffer()) : Buffer.alloc(0);
+  check(stored.subarray(0, 4).toString('latin1') === 'OggS', `a gravação de verdade do Asterisk é guardada compactada (${stored.length} bytes)`);
+  const wav = opusToWav(stored) ?? Buffer.alloc(0);
   let spoken = 0;
-  for (let i = 44; i + 320 <= wav.length; i += 320) {
-    if (new Set(Array.from({ length: 160 }, (_, n) => wav.readInt16LE(i + n * 2))).size > 20) spoken++;
+  for (let i = 44; i + 640 <= wav.length; i += 640) {
+    // Quadros de 20 ms com volume de fala (o silêncio compactado tem um resto de ruído baixo).
+    let sum = 0;
+    for (let n = 0; n < 320; n++) sum += wav.readInt16LE(i + n * 2) ** 2;
+    if (Math.sqrt(sum / 320) > 200) spoken++;
   }
   check(spoken > 50, `o aviso está dentro da gravação (${spoken} quadros com fala)`);
 

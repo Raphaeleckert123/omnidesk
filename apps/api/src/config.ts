@@ -102,6 +102,8 @@ export const config = {
     configDir: process.env.VOIP_CONFIG_DIR || '/app/voip/config',
     /** Pasta compartilhada com o Asterisk onde ficam os áudios da URA. */
     soundsDir: process.env.VOIP_SOUNDS_DIR || '/app/voip/sounds',
+    /** Como as gravações novas são guardadas: opus (compactada, ~1/8 do tamanho) ou wav (como sai do Asterisk). */
+    recordingFormat: process.env.RECORDING_FORMAT?.trim().toLowerCase() === 'wav' ? 'wav' : 'opus',
     /** Endereço WebSocket (WSS) que o softphone do painel usa para registrar o ramal. */
     sipWsUrl: process.env.VOIP_SIP_WS_URL || `${publicApi.replace(/^http/, 'ws')}/sip`,
     /** Domínio SIP dos ramais dos atendentes. */

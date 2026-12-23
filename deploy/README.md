@@ -530,9 +530,22 @@ A central não usa o MAC: ele não chega até o servidor quando há um roteador 
 nível de serviço, abandono, espera e conversa médias, entrada e saída. *Baixar planilha* gera um CSV (abre no Excel).
 O nível de serviço usa a *Meta de atendimento* de cada linha (padrão 20 segundos).
 
+### Tamanho das gravações
+
+Toda gravação nova é guardada **compactada em Opus**, o mesmo som das mensagens de voz do WhatsApp: cerca de 0,1 MB por
+minuto, 9 vezes menos que o WAV que sai do Asterisk. Para ter uma ideia, 300 atendentes falando 8 horas sem parar passam de
+uns 138 GB para uns 15 GB por dia.
+
+- A compactação roda fora do atendimento, em segundo plano. Antes de apagar o original do Asterisk, o sistema abre o arquivo
+  pronto e confere duração e volume, segundo a segundo. Se algo não bate, ou se há gravação demais na fila, **guarda o WAV**.
+- As gravações **que já existem não são tocadas**: continuam em WAV e tocam como antes.
+- Toca em Chrome, Edge, Firefox e Android. No iPhone e no Mac, precisa do Safari 18.4 ou mais novo.
+- Transcrição: os serviços na nuvem recebem o arquivo compactado; o servidor local recebe WAV, porque alguns só leem isso.
+- Quer guardar em WAV? `RECORDING_FORMAT=wav` no `.env`.
+
 ### Gravações em armazenamento externo e prazo de guarda
 
-Gravações ocupam disco rápido. Para mandá-las a um armazenamento compatível com S3 (AWS S3, Backblaze B2, Wasabi,
+Mesmo compactadas, gravações ocupam disco. Para mandá-las a um armazenamento compatível com S3 (AWS S3, Backblaze B2, Wasabi,
 MinIO...), preencha no `.env`:
 
 | Variável | Exemplo |
@@ -684,6 +697,10 @@ disso sozinho:
   8 núcleos = 6, e nunca mais de 8. Com 1 ou 2 núcleos, ou pouca memória, fica em um.
 - **Quando já não adianta** (todos cheios, processador do servidor no limite ou falta de memória), avisa no menu de quem
   administra o servidor: *hora de aumentar o servidor*. Motor novo não cria processador; só usa o que está sobrando.
+
+Medido numa máquina de 4 núcleos, com o teste de carga e tudo nela (`MOTORES=` vazio em `tests/carga.sh`), começando em 1
+motor: com 300 atendentes o p95 da resposta caiu de 139 para 63 ms quando o segundo entrou; com 450, de 448 para 149 ms com
+o terceiro. Nenhum pedido falhou; as telas que trocaram de motor voltaram sozinhas.
 
 Acompanhe em *Configurações → Servidor*: motores ligados, quanto cada um trabalha e as últimas mudanças. Quem vê: as contas
 de `PLATFORM_ADMIN_EMAILS` (ou `BACKUP_ADMIN_EMAILS`); sem nenhuma, os administradores da primeira empresa cadastrada.

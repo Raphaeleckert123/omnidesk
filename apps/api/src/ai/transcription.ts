@@ -1,6 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { safeFetch } from '../common/safe-fetch.js';
 import type { TranscriptionSettings } from '../entities/tenant.entity.js';
+import { opusSeconds } from '../media/audio/ogg-opus.js';
+import { parseWav, splitWav } from '../media/audio/wav-file.js';
+import { decodeOpus } from '../media/audio/recording-audio.js';
 import { AiError } from './providers.js';
 
 /**
@@ -46,6 +49,12 @@ export interface TranscribeConfig { provider: TranscriptionSettings['provider'];
 
 /** Transcreve o arquivo. Gravações WAV longas são divididas em partes e as transcrições, juntadas. */
 export async function transcribeAudio(cfg: TranscribeConfig, file: Buffer, mimeType: string, fileName: string): Promise<{ text: string; seconds: number | null }> {
+  const compact = opusSeconds(file);
+  // Servidor local: vários (whisper.cpp, por exemplo) só leem WAV. O áudio compactado vai aberto.
+  if (compact !== null && cfg.provider === 'local') {
+    const open = await decodeOpus(file);
+    if (open) { file = open; mimeType = 'audio/wav'; fileName = fileName.replace(/(\.\w+)?$/, '.wav'); }
+  }
   const wav = parseWav(file);
   const parts = wav && file.length > MAX_UPLOAD ? splitWav(file, wav, MAX_UPLOAD) : [file];
   if (!wav && file.length > MAX_UPLOAD) throw new AiError('invalid_output', 'Áudio maior que 24 MB');
@@ -53,7 +62,7 @@ export async function transcribeAudio(cfg: TranscribeConfig, file: Buffer, mimeT
   for (const [i, part] of parts.entries()) {
     texts.push(await upload(cfg, part, mimeType, parts.length > 1 ? fileName.replace(/(\.\w+)?$/, `-${i + 1}$1`) : fileName));
   }
-  return { text: texts.map((t) => t.trim()).filter(Boolean).join('\n'), seconds: wav ? Math.round(wav.dataBytes / wav.byteRate) : null };
+  return { text: texts.map((t) => t.trim()).filter(Boolean).join('\n'), seconds: wav ? Math.round(wav.dataBytes / wav.byteRate) : compact && Math.max(1, Math.round(compact)) };
 }
 
 async function upload(cfg: TranscribeConfig, file: Buffer, mimeType: string, fileName: string): Promise<string> {
@@ -89,54 +98,4 @@ async function upload(cfg: TranscribeConfig, file: Buffer, mimeType: string, fil
   const text = typeof res.body === 'string' ? res.body : (res.body as { text?: unknown })?.text;
   if (typeof text !== 'string') throw new AiError('invalid_output', 'O serviço de transcrição devolveu uma resposta fora do formato');
   return text;
-}
-
-// ---------- WAV (gravações das ligações) ----------
-
-interface WavInfo { headerEnd: number; dataStart: number; dataBytes: number; byteRate: number; blockAlign: number; fmt: Buffer }
-
-/** Lê o cabeçalho de um WAV PCM. null = não é WAV. */
-export function parseWav(b: Buffer): WavInfo | null {
-  if (b.length < 44 || b.toString('latin1', 0, 4) !== 'RIFF' || b.toString('latin1', 8, 12) !== 'WAVE') return null;
-  let pos = 12;
-  let fmt: Buffer | null = null;
-  while (pos + 8 <= b.length) {
-    const id = b.toString('latin1', pos, pos + 4);
-    const size = b.readUInt32LE(pos + 4);
-    if (id === 'fmt ') fmt = b.subarray(pos + 8, pos + 8 + size);
-    if (id === 'data') {
-      if (!fmt || fmt.length < 16) return null;
-      const byteRate = fmt.readUInt32LE(8);
-      const blockAlign = fmt.readUInt16LE(12);
-      if (!byteRate || !blockAlign) return null;
-      const dataStart = pos + 8;
-      return { headerEnd: dataStart, dataStart, dataBytes: Math.min(size, b.length - dataStart), byteRate, blockAlign, fmt };
-    }
-    pos += 8 + size + (size % 2);
-  }
-  return null;
-}
-
-/** Divide o WAV em partes menores que `max`, cada uma com cabeçalho próprio (cortes alinhados às amostras). */
-export function splitWav(b: Buffer, w: WavInfo, max: number): Buffer[] {
-  const per = Math.floor((max - 64) / w.blockAlign) * w.blockAlign;
-  const out: Buffer[] = [];
-  for (let off = 0; off < w.dataBytes; off += per) {
-    const data = b.subarray(w.dataStart + off, w.dataStart + Math.min(off + per, w.dataBytes));
-    out.push(wavFile(w.fmt, data));
-  }
-  return out;
-}
-
-function wavFile(fmt: Buffer, data: Buffer): Buffer {
-  const head = Buffer.alloc(12 + 8 + fmt.length + 8);
-  head.write('RIFF', 0, 'latin1');
-  head.writeUInt32LE(head.length - 8 + data.length, 4);
-  head.write('WAVE', 8, 'latin1');
-  head.write('fmt ', 12, 'latin1');
-  head.writeUInt32LE(fmt.length, 16);
-  fmt.copy(head, 20);
-  head.write('data', 20 + fmt.length, 'latin1');
-  head.writeUInt32LE(data.length, 24 + fmt.length);
-  return Buffer.concat([head, data]);
 }

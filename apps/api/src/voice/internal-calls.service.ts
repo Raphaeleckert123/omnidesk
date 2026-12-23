@@ -8,6 +8,7 @@ import { isSupervisor, sel, type AuthUser } from '../common/types.js';
 import { config } from '../config.js';
 import { InternalCall, User } from '../entities/index.js';
 import type { InternalCallStatus } from '../entities/internal-call.entity.js';
+import { compactRecording } from '../media/audio/recording-audio.js';
 import { MediaService } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { AcdStore } from './acd.store.js';
@@ -250,8 +251,9 @@ export class InternalCallsService {
       const file = await this.ari.request<Buffer>(node, 'GET', `/recordings/stored/${name}/file`);
       if (!Buffer.isBuffer(file) || file.length < 44) throw new Error('arquivo vazio');
       // Sem conversa de cliente: o anexo fica ligado à própria ligação interna.
+      const audio = await compactRecording(file);
       const { media } = await this.media.save(
-        { tenantId: call.tenantId, conversationId: call.id, buffer: file, mimeType: 'audio/wav', fileName: `ramal-${call.fromExt}-para-${call.toExt}-${call.startedAt.toISOString().slice(0, 10)}.wav` },
+        { tenantId: call.tenantId, conversationId: call.id, buffer: audio.buffer, mimeType: audio.mimeType, fileName: `ramal-${call.fromExt}-para-${call.toExt}-${call.startedAt.toISOString().slice(0, 10)}.${audio.ext}` },
         undefined, MAX_RECORDING_BYTES, 'recording',
       );
       await this.calls.update(call.id, { recordingMediaId: media.id });

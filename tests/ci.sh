@@ -157,6 +157,7 @@ trap 'stop_api; kill "$ARI_PID" "$S3_PID" 2>/dev/null || true' EXIT
 fresh
 node plataforma.test.mjs
 fresh
+node gravacao.test.mjs
 node voz.test.mjs
 node voz-filas.test.mjs
 node voz-metricas.test.mjs

@@ -44,10 +44,11 @@ O PABX é um Asterisk que só cuida do áudio; a API decide URA, filas e transfe
 | Softphone flutuante, minimizável, fora da barra lateral; tom das teclas (DTMF) | **A** | Tom das teclas é novo e ainda não foi confirmado pelo usuário. |
 | URA, fila ACD, espera com áudio, transferência, conferência, transbordo | **B** | `tests/voz.test.mjs` com Asterisk simulado (`mock-ari.mjs`). |
 | Carga de voz (250 atendentes, 248 ligações simultâneas) | **B** | `tests/voz-carga.mjs`, simulada. |
-| Escala automática dos motores (liga, divide as telas, repõe, desliga) | **B** | `tests/motores.test.mjs`, com processos de verdade: nenhum pedido perdido subindo de 1 para 3 e descendo. **Falta** observar um dia inteiro de movimento real. |
+| Escala automática dos motores (liga, divide as telas, repõe, desliga) | **B** | `tests/motores.test.mjs`, com processos de verdade: nenhum pedido perdido subindo de 1 para 3 e descendo. Com a carga geral (`tests/carga.sh`) numa máquina de 4 núcleos, começando em 1 motor: 300 atendentes de 139 para 63 ms (p95 da resposta) com 2 motores, 450 atendentes de 448 para 149 ms com 3, nenhum erro. **Falta** observar um dia inteiro de movimento real. |
 | Carga geral: 450 atendentes de chat com 3 motores, ou 200 de chat e 250 de voz com backup rodando | **B** | `tests/carga.sh`, em 4 vCPUs. Resposta p95 ≤ 173 ms, sem erros. Áudio real medido à parte, sem WebRTC. |
 | Número de saída por ramal, discagem para fora pelo telefone de mesa ou ATA, endereço do aparelho e trava | **B** | `tests/voz-numero.test.mjs` (simulado) e `tests/asterisk.test.mjs` (Asterisk real, operadora e aparelho simulados). **Falta** confirmar com a operadora e com um aparelho físico: cada operadora lê o número num cabeçalho. |
 | Kamailio na frente de vários Asterisk | **B** | Testa só a configuração gerada e o segredo dos ramais. |
+| Gravações novas compactadas em Opus, com conferência antes de apagar o original | **B** | `tests/gravacao.test.mjs` com voz de telefone (9 vezes menor, mesma duração) e `tests/asterisk.test.mjs` com gravação de um Asterisk de verdade. **Falta** ouvir uma ligação real da operadora. |
 | Gravações em armazenamento S3 externo e prazo de guarda | **B** | S3 simulado que confere a assinatura. |
 | Fail2ban, firewall, SIP/TLS | **C** | Arquivos prontos em `deploy/`; sem teste com tráfego real. |
 | **Tronco SIP de operadora (ligações de fora para dentro e de dentro para fora)** | **C** | **Nunca foi testado com uma linha real.** Depende do número fixo (ver pendências). |
