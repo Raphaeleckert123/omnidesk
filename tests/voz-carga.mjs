@@ -27,11 +27,13 @@ function api(method, path, body, token, localAddress) {
   return new Promise((resolve, reject) => {
     const u = new URL(API + path);
     const data = body ? JSON.stringify(body) : undefined;
-    if (!/^(localhost|127\.)/.test(u.hostname)) localAddress = undefined; // API em outra máquina: sai pelo endereço normal
+    // API em outra máquina: sai pelo endereço normal e diz o do atendente como faria o proxy de entrada.
+    const from = localAddress && !/^(localhost|127\.)/.test(u.hostname) ? localAddress.replace(/^127\./, '10.') : undefined;
+    if (from) localAddress = undefined;
     const req = request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method, localAddress,
       // O endereço de origem é IPv4: força IPv4 também no destino (localhost pode resolver para ::1 primeiro).
       family: localAddress ? 4 : undefined,
-      headers: { ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) } }, (res) => {
+      headers: { ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(from ? { 'X-Forwarded-For': from } : {}) } }, (res) => {
       let t = '';
       res.on('data', (c) => (t += c));
       res.on('end', () => { let d; try { d = JSON.parse(t); } catch { d = t; } resolve({ status: res.statusCode, data: d }); });

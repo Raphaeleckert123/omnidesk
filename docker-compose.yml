@@ -35,6 +35,7 @@ services:
   api:
     build: ./apps/api
     restart: unless-stopped
+    init: true # repassa a ordem de parar mesmo enquanto a API ainda está subindo
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }

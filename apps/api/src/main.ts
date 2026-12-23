@@ -92,7 +92,9 @@ async function bootstrap() {
   app.useGlobalFilters(new SafeExceptionFilter());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   app.useStaticAssets(join(process.cwd(), 'public'), { index: false, maxAge: config.isProd ? '1h' : 0 });
-  app.enableShutdownHooks();
+  // No contêiner a API é o processo 1, que ignora o sinal que o Nest reenvia no fim: sem o process.exit ela solta tudo,
+  // mas fica viva até o Docker matar (10 s parada em cada atualização).
+  app.enableShutdownHooks([], { useProcessExit: true });
 
   const io = new RedisIoAdapter(app, config.redisUrl);
   await io.connect();
