@@ -285,6 +285,9 @@ node api-webhooks.test.mjs              # API pública, chaves, permissões e we
 node canais.test.mjs                    # Telegram, Messenger, Instagram e e-mail (IMAP/SMTP de teste)
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
+node escala.test.mjs                    # vários atendentes no mesmo IP, limites por pessoa e listas atualizadas pelo tempo real
+sh carga.sh                             # teste de carga completo num ambiente separado (Docker), com backup rodando e gráficos
+sh producao.test.sh                     # Compose e Caddy de produção: sobem sem os itens opcionais e com várias instâncias
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
 node voz-linha.test.mjs                 # diagnóstico das linhas: registro, resposta da operadora e última falha
 node endurecimento.test.mjs             # tentativas com sessão aberta, renovação simultânea, reset do 2FA, conta do admin da plataforma
@@ -492,7 +495,7 @@ Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 | ~~3. IA~~ | ✅ Concluída: assistente nos fluxos com base de conhecimento, copiloto, classificação e resumo, vários provedores (Claude, ChatGPT, Gemini, local...), transcrição de áudios e ligações, avaliação do atendente e melhoria de escrita |
 | 4. Integrações | ✅ Chaves de API com permissões, API pública, webhooks de saída assinados, documentação OpenAPI. Falta: conectores prontos para CRM/ERP |
 | 5. Voz e gestão | ✅ PABX virtual (URA, filas, telefone no navegador, supervisão, gravação, clicar para ligar, relatórios, gravações em S3, Kamailio). ✅ Pesquisa de satisfação (texto). ✅ Telegram, Instagram, Messenger e e-mail. Falta: rtpengine, pesquisa por teclas na ligação |
-| 6. Endurecimento | ✅ LGPD (relatório do titular, anonimização, prazos de guarda). Falta: testes de carga, pentest externo |
+| 6. Endurecimento | ✅ LGPD (relatório do titular, anonimização, prazos de guarda). ✅ Teste de carga com backup rodando (`tests/carga.sh`). Falta: pentest externo |
 
 ## Licença
 

@@ -617,7 +617,39 @@ caso, os clientes) de que as ligações podem ser monitoradas: isso é exigênci
 
 ### Capacidade e crescimento
 
-Medido com o teste de carga do repositório (`tests/voz-carga.mjs`, Asterisk simulado, 1 instância da API, 1 Postgres,
+**Meça no seu servidor.** `sh tests/carga.sh` monta um ambiente separado (não toca na instalação), enche o banco com 200 mil
+atendimentos, simula atendentes e clientes em degraus até o limite, repete com o backup rodando e grava os gráficos em
+`tests/carga/saida/relatorio.html`. Ele usa todo o processador: rode num servidor igual ao de produção, fora do horário de uso.
+
+Medido em 4 vCPUs com o simulador na mesma máquina, cada atendente com 4 conversas ao mesmo tempo e uma mensagem do cliente
+a cada 30 s em cada uma (ritmo bem acima do comum). O tempo é o de enviar uma resposta em 95% das vezes:
+
+| Atendentes de chat | 1 motor (instância da API) | 3 motores |
+|---|---|---|
+| 160 | 83 ms | |
+| 300 | 276 ms | 128 ms |
+| 450 | passou do limite | 173 ms |
+| 600 | | passou do limite: os 4 núcleos cheios |
+
+Com 3 motores, 200 atendentes de chat, 250 no telefone (248 ligações ao mesmo tempo) e o backup rodando, tudo na mesma
+máquina: 139 ms, nenhum erro, e todas as ligações atendidas e gravadas (Asterisk simulado).
+
+**Ligar mais motores.** Cada um usa cerca de um núcleo, então um só não aproveita um servidor de vários. No `.env`:
+
+```
+API_INSTANCES=3
+API_PORTS=3011-3013
+API_UPSTREAMS=127.0.0.1:3011 127.0.0.1:3012 127.0.0.1:3013
+```
+
+O Caddy divide as pessoas entre eles e, se um parar, manda para os outros. Deixe pelo menos um núcleo para o banco e outro
+para o Asterisk. O número não muda sozinho com o movimento.
+
+**Áudio de verdade** (Asterisk 20 com ligações SIP dos dois lados, G.711, ponte e gravação, na mesma máquina): 80 ligações
+usaram 0,7 núcleo, 160 usaram 1,2 e 320 usaram 2, sem perder pacotes. Atendente no navegador usa WebRTC, que é cifrado e
+custa mais; isso não foi medido.
+
+Só a telefonia, medida com o teste de carga do repositório (`tests/voz-carga.mjs`, Asterisk simulado, 1 instância da API, 1 Postgres,
 1 Redis e o próprio teste, todos na mesma máquina de 4 vCPUs): **3.000 chamadas a 30 por segundo, 300 atendentes, 262 ligações simultâneas,
 todas atendidas e gravadas**, sem chamada oferecida duas vezes nem atendente com duas ligações. Espera na fila até
 atender: p50 0,3 s, p95 0,5 s. Tempo para a fila tocar o ramal quando um atendente fica livre: p50 13 ms, p95 39 ms.
@@ -625,13 +657,9 @@ atender: p50 0,3 s, p95 0,5 s. Tempo para a fila tocar o ramal quando um atenden
 Relatórios, medidos com 1 milhão de ligações num ano na mesma máquina: hoje e 7 dias em até 0,1 s, 30 dias em 0,4 s,
 90 dias em 1,6 s e o ano inteiro em 4 s.
 
-Isso mede a central do OmniDesk (filas, distribuição, banco). O limite de áudio de um Asterisk depende da máquina
-e da criptografia do WebRTC; como referência, um servidor de 4 a 8 vCPUs sem conversão de codec costuma levar algumas
-centenas de ligações simultâneas. Meça com SIPp no seu servidor antes de crescer.
-
 Para ir além de um servidor:
 
-1. **Mais instâncias da API**: já funciona. Uma delas recebe os eventos do Asterisk (eleição no Redis; se cair,
+1. **Mais instâncias da API** (os motores acima). Uma delas recebe os eventos do Asterisk (eleição no Redis; se cair,
    outra assume em até 15 s); a distribuição usa trava no Redis, então duas instâncias nunca oferecem a mesma chamada.
 2. **Mais servidores Asterisk**: `ARI_URL=http://asterisk1:8088,http://asterisk2:8088`. Cada chamada fica no
    Asterisk por onde entrou.

@@ -143,6 +143,7 @@ const uso = (de, ate) => { // consumo dos contêineres (gravado pelo carga.sh)
   const media = (v, k) => Math.round(v.reduce((a, b) => a + b[k], 0) / v.length);
   return Object.fromEntries(Object.entries(partes).map(([k, v]) => [k, { cpu: media(Object.values(v), 'cpu'), memMB: media(Object.values(v), 'mem') }]));
 };
+const estadoBackup = () => (existsSync('/saida/backup-rodando') ? 'rodou o tempo todo' : existsSync('/saida/backup-fim') && readFileSync('/saida/backup-fim', 'utf8').trim() === 'ok' ? 'terminou antes' : 'FALHOU');
 const time = [], linhas = [];
 console.log(`${APIS.length} motor(es). Cada atendente: ${CONVERSAS} conversas ao mesmo tempo, uma mensagem do cliente a cada ~${INTERVALO / 1000} s em cada uma. Painel ${PAINEL}.${MESMO_IP ? ' Todos no mesmo IP (escritório com uma internet só).' : ''}`);
 for (const n of DEGRAUS) {
@@ -159,7 +160,7 @@ for (const n of DEGRAUS) {
   const r = m, fim = Date.now(); zera(); await sleep(1500);
   const u = uso(ini, fim), s = (fim - ini) / 1000;
   const errosN = Object.values(r.erros).reduce((a, b) => a + b, 0);
-  const linha = { nome: NOME, motores: APIS.length, inicio: ini, fim, atendentes: n, painel: PAINEL, mesmoIp: MESMO_IP, backup: BACKUP ? (existsSync('/saida/backup-rodando') ? 'rodou o tempo todo' : 'terminou antes') : 'não', pedidosPorSegundo: Math.round(r.pedidos / s), mensagensPorMinuto: Math.round(r.msgs / s * 60),
+  const linha = { nome: NOME, motores: APIS.length, inicio: ini, fim, atendentes: n, painel: PAINEL, mesmoIp: MESMO_IP, backup: BACKUP ? estadoBackup() : 'não', pedidosPorSegundo: Math.round(r.pedidos / s), mensagensPorMinuto: Math.round(r.msgs / s * 60),
     tempos: Object.fromEntries(Object.entries(r.t).map(([k, v]) => [k, { n: v.length, p50: Math.round(pct(v, 0.5)), p95: Math.round(pct(v, 0.95)), p99: Math.round(pct(v, 0.99)) }])), erros: r.erros, erroPct: +(errosN / Math.max(1, r.pedidos) * 100).toFixed(2), uso: u, loginP95: Math.round(pct(login, 0.95)) };
   linhas.push(linha); appendFileSync('/saida/resultados.jsonl', JSON.stringify(linha) + '\n');
   console.log(`\n${n} atendentes${BACKUP ? ` (backup: ${linha.backup})` : ''} · ${linha.pedidosPorSegundo} pedidos/s · ${linha.mensagensPorMinuto} mensagens/min · erros ${linha.erroPct}% · preparado em ${((ini - t0) / 1000).toFixed(0)} s`);

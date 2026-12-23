@@ -43,7 +43,8 @@ O PABX é um Asterisk que só cuida do áudio; a API decide URA, filas e transfe
 | Qualidade de áudio (eco, ruído, ganho, escolha de microfone/saída, indicador de qualidade) | **A** | Opus entre navegador e Asterisk. Melhorias de filtragem estão pendentes (seção 5). |
 | Softphone flutuante, minimizável, fora da barra lateral; tom das teclas (DTMF) | **A** | Tom das teclas é novo e ainda não foi confirmado pelo usuário. |
 | URA, fila ACD, espera com áudio, transferência, conferência, transbordo | **B** | `tests/voz.test.mjs` com Asterisk simulado (`mock-ari.mjs`). |
-| Carga de voz (60 atendentes, 400 chamadas) | **B** | `tests/voz-carga.mjs`, simulada. |
+| Carga de voz (250 atendentes, 248 ligações simultâneas) | **B** | `tests/voz-carga.mjs`, simulada. |
+| Carga geral: 450 atendentes de chat com 3 motores, ou 200 de chat e 250 de voz com backup rodando | **B** | `tests/carga.sh`, em 4 vCPUs. Resposta p95 ≤ 173 ms, sem erros. Áudio real medido à parte, sem WebRTC. |
 | Kamailio na frente de vários Asterisk | **B** | Testa só a configuração gerada e o segredo dos ramais. |
 | Gravações em armazenamento S3 externo e prazo de guarda | **B** | S3 simulado que confere a assinatura. |
 | Fail2ban, firewall, SIP/TLS | **C** | Arquivos prontos em `deploy/`; sem teste com tráfego real. |
