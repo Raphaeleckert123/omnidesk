@@ -63,8 +63,9 @@ export class VoiceQueuesService {
     const [queues, depts, deptMembers, own] = await Promise.all([
       this.queues.find({ where: { tenantId }, order: { position: 'ASC', createdAt: 'ASC' } }),
       this.departments.find({ where: { tenantId }, order: { position: 'ASC', name: 'ASC' } }),
-      this.departmentMembers.findBy({ tenantId }),
-      this.queueMembers.findBy({ tenantId }),
+      // Direto do banco, sem montar as entidades: são milhares de linhas numa central grande.
+      this.departmentMembers.query('SELECT "departmentId", "userId", "voiceSkill" FROM department_members WHERE "tenantId" = $1', [tenantId]) as Promise<Pick<DepartmentMember, 'departmentId' | 'userId' | 'voiceSkill'>[]>,
+      this.queueMembers.query('SELECT "queueId", "userId", level, skill, hours FROM voice_queue_members WHERE "tenantId" = $1', [tenantId]) as Promise<Pick<VoiceQueueMember, 'queueId' | 'userId' | 'level' | 'skill' | 'hours'>[]>,
     ]);
     const deptById = new Map(depts.map((d) => [d.id, d]));
     const map = new Map<string, QueueRuntime>();

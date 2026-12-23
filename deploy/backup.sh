@@ -137,10 +137,16 @@ dump_audit() { # trilha de auditoria legível (também está no dump do banco)
   psql -qtAX -v ON_ERROR_STOP=1 -c "\copy (SELECT \"createdAt\", \"tenantId\", \"userId\", action, entity, \"entityId\", ip, meta FROM audit_logs ORDER BY \"createdAt\") TO STDOUT WITH CSV HEADER"
 }
 
+# Compacta uma pasta em uso. Com a operação rodando, gravações e logs são escritos e apagados durante a cópia: o tar
+# avisa isso saindo com 1 ("mudou enquanto era lido", "sumiu") e o que mudou entra no próximo backup. Só 2 é erro.
+tar_live() {
+  tar "$@" || [ $? -eq 1 ]
+}
+
 tar_logs() { # $1 = pasta de trabalho com o CSV da auditoria; logs entram por links (tar -h segue os links)
   for d in $LOG_DIRS; do [ -d "$d" ] && ln -s "$d" "$1/$(basename "$d")"; done
   cp "$LOG_FILE" "$1/backup.log" 2>/dev/null || true
-  tar -czhf - -C "$1" .
+  tar_live -czhf - -C "$1" .
 }
 
 tar_keys() { # $1 = pasta de trabalho
@@ -185,7 +191,7 @@ run() {
   if f=$(save "$DIR/omni_$ts.dump" pg_dump -Fc); then add database "$f"; else fail="banco de dados"; fi
 
   if [ -z "$fail" ] && [ "$WITH_MEDIA" = true ] && [ -d "$MEDIA_DIR" ]; then
-    if f=$(save "$DIR/media_$ts.tar.gz" tar -czf - -C "$MEDIA_DIR" .); then add media "$f"; else fail="anexos"; fi
+    if f=$(save "$DIR/media_$ts.tar.gz" tar_live -czf - -C "$MEDIA_DIR" .); then add media "$f"; else fail="anexos"; fi
   fi
 
   if [ -z "$fail" ]; then

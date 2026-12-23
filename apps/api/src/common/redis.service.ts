@@ -18,6 +18,11 @@ export class RedisService implements OnApplicationShutdown {
     return (await this.client.set(key, '1', 'EX', ttlSec, 'NX')) === 'OK';
   }
 
+  /** Tarefa que roda a cada `ms` em todas as instâncias da API: devolve true só para uma delas a cada rodada. */
+  async turn(key: string, ms: number): Promise<boolean> {
+    return (await this.client.set(`vez:${key}`, '1', 'PX', Math.max(1, Math.floor(ms * 0.8)), 'NX')) === 'OK';
+  }
+
   async onApplicationShutdown() {
     await this.client.quit().catch(() => undefined);
   }

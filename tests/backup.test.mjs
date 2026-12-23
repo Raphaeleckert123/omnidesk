@@ -1,7 +1,8 @@
 // Backup completo e restauração (rode depois de fase2/fase3/cripto, que geram conversas, anexos e chaves).
 // Precisa de DATABASE_URL, MEDIA_DIR, LOG_DIR e BACKUP_DIR iguais aos da API, e do age instalado (tests/ci.sh exporta).
-import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -169,6 +170,25 @@ const list_ = (name) => {
 const mediaFiles = readdirSync(MEDIA_DIR, { recursive: true }).length;
 check(list_('media').length >= mediaFiles && mediaFiles > 0, `anexos no backup (${mediaFiles} itens na pasta)`);
 check(list_('keys').includes('omnidesk.env'), 'arquivo de chaves no backup cifrado');
+
+// ---- Operação rodando: uma gravação cresce enquanto os anexos são copiados
+{
+  const busy = join(work, 'anexos-em-uso'); mkdirSync(busy);
+  writeFileSync(join(busy, 'pronta.wav'), 'pronta');
+  writeFileSync(join(busy, 'gravando.wav'), randomBytes(48 << 20));
+  const writer = spawn('sh', ['-c', 'while :; do echo x >> "$1"; done', 'sh', join(busy, 'gravando.wav')], { stdio: 'ignore' });
+  const out = join(work, 'saida-em-uso'); mkdirSync(out);
+  const live = { BACKUP_OUT: out, BACKUP_MEDIA_DIR: busy };
+  const r = backup(['now'], live);
+  writer.kill();
+  const f = readdirSync(out).find((x) => x.startsWith('media_'));
+  const names = f ? run('sh', ['-c', 'age -d -i "$1" "$2" | tar -tzf -', 'sh', join(work, 'backup.key'), join(out, f)]).stdout : '';
+  check(r.status === 0 && names.includes('pronta.wav') && names.includes('gravando.wav'), `backup termina com gravação sendo escrita durante a cópia (${r.status}${r.stdout.includes('FALHOU') ? `: ${r.stdout.trim().split('\n').pop()}` : ''})`);
+  // Erro de verdade do tar (código 2, ex.: disco com defeito) continua sendo falha.
+  const bin = join(work, 'bin'); mkdirSync(bin);
+  writeFileSync(join(bin, 'tar'), '#!/bin/sh\n[ "$1" = --version ] && { echo "tar (GNU tar)"; exit 0; }\nexit 2\n', { mode: 0o755 });
+  check(/FALHOU \(anexos\)/.test(backup(['now'], { ...live, PATH: `${bin}:${process.env.PATH}` }).stdout), 'erro de leitura nos anexos ainda derruba o backup');
+}
 
 // ---- Sem criptografia: chaves ficam de fora
 const plainRun = backup(['now'], { BACKUP_AGE_RECIPIENT: '' });

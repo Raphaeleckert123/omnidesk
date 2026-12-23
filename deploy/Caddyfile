@@ -13,6 +13,15 @@
 	}
 }
 
+# Motores (instâncias da API). Se um cair ou estiver reiniciando, o pedido vai para outro; com um só, espera até 5 s ele voltar.
+(motores) {
+	reverse_proxy {args[0]} {$API_UPSTREAMS:127.0.0.1:3001} {
+		{$API_BALANCE:lb_policy random}
+		lb_try_duration 5s
+		fail_duration 5s
+	}
+}
+
 {$DOMAIN} {
 	encode zstd gzip
 	header -Server
@@ -40,8 +49,8 @@
 		}
 
 		# API (inclui o que é público e o que é interno; a API confere a rede de novo).
-		reverse_proxy @publico 127.0.0.1:3001
-		reverse_proxy /api/* 127.0.0.1:3001
+		import motores @publico
+		import motores /api/*
 
 		# Painel.
 		reverse_proxy 127.0.0.1:3000

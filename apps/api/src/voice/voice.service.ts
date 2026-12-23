@@ -625,7 +625,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
 
   /** Algum atendente da fila está no telefone (mesmo em pausa ou ocupado)? */
   private async anyLogged(tenantId: string, rt: QueueRuntime) {
-    return (await this.store.getAgents(tenantId)).some((a) => a.status !== 'offline' && rt.members.has(a.userId));
+    return [...(await this.store.loggedAgents(tenantId)).keys()].some((id) => rt.members.has(id));
   }
 
   /** Atendente da última ligação atendida deste contato (30 dias). */
@@ -903,7 +903,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       // Quem está no telefone e pode receber logo (serve para decidir se a reserva precisa entrar). Só é lido se a fila
       // tiver reserva ou atendente preferencial.
       let loggedOnce: Promise<Set<string>> | null = null;
-      const logged = () => (loggedOnce ??= this.store.getAgents(tenantId).then((as) => new Set(as.filter((a) => a.status !== 'offline' && a.status !== 'paused').map((a) => a.userId))));
+      const logged = () => (loggedOnce ??= this.store.loggedAgents(tenantId).then((on) => new Set([...on].filter(([, status]) => status !== 'paused').map(([id]) => id))));
       const free = new Map(avail.map((a) => [a.userId, a.idleSince]));
       let refreshed = false;
       for (const w of waiting) {

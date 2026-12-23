@@ -44,6 +44,8 @@ jobs:
           (cd tests && npm audit --audit-level=high)
       - name: Atualizador (deploy/update.sh)
         run: sh tests/atualizacao.test.sh
+      - name: Configuração de produção (Compose e Caddy)
+        run: sh tests/producao.test.sh
 
   sip:
     name: Segurança do proxy SIP

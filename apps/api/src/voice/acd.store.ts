@@ -330,6 +330,22 @@ export class AcdStore {
     });
   }
 
+  /** Quem está no telefone agora e em que estado (fora os offline). Bem mais leve que getAgents: usado a cada chamada. */
+  async loggedAgents(tenantId: string): Promise<Map<string, AgentVoiceStatus>> {
+    const flat = (await this.r.eval(
+      `local out = {}
+       for _, id in ipairs(redis.call('smembers', KEYS[1])) do
+         local s = redis.call('hget', 'v:agent:' .. id, 'status')
+         if s and s ~= 'offline' then out[#out + 1] = id; out[#out + 1] = s end
+       end
+       return out`,
+      1, `v:agents:${tenantId}`,
+    )) as string[];
+    const on = new Map<string, AgentVoiceStatus>();
+    for (let i = 0; i < flat.length; i += 2) on.set(flat[i]!, flat[i + 1] as AgentVoiceStatus);
+    return on;
+  }
+
   /** Avisado a cada mudança de estado aceita (histórico para os relatórios). */
   onAgentStatus?: (tenantId: string, userId: string, status: AgentVoiceStatus, reason: string) => void;
 

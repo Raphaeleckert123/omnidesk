@@ -134,6 +134,7 @@ export class AiBreakerService implements OnModuleInit, OnModuleDestroy {
     if (this.busy) return;
     this.busy = true;
     try {
+      if (!(await this.redis.turn('disjuntor-ia', TICK_MS))) return;
       const rows: Array<{ id: string; settings: TenantSettings }> = await this.ds.query(`SELECT id, settings FROM tenants WHERE settings->'aiBreaker'->>'auto' = 'true' OR settings->'aiBreaker'->'state'->>'active' = 'true'`);
       for (const t of rows) await this.check(t.id, breakerOf(t.settings));
     } catch (err) {

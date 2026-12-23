@@ -191,6 +191,7 @@ export class IncidentService implements OnModuleInit, OnModuleDestroy {
     if (this.busy) return;
     this.busy = true;
     try {
+      if (!(await this.redis.turn('incidente', TICK_MS))) return;
       const rows: Array<{ id: string; settings: TenantSettings }> = await this.ds.query(
         `SELECT t.id, t.settings FROM tenants t WHERE (t.settings->'incident'->>'autoQueueAbove')::int > 0 OR EXISTS (SELECT 1 FROM incidents i WHERE i."tenantId" = t.id AND i.status = 'active' AND i.source = 'queue')`);
       for (const t of rows) await this.check(t.id, incidentOf(t.settings));

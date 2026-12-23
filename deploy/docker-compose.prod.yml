@@ -20,6 +20,9 @@ services:
       PANEL_REMOTE_NETWORKS: "${PANEL_REMOTE_NETWORKS:-}"
       # WebSocket dos ramais: Asterisk (padrão) ou Kamailio (172.31.255.1:8080).
       VOIP_SIP_WS_UPSTREAM: "${VOIP_SIP_WS_UPSTREAM:-172.31.255.1:8088}"
+      # Com vários motores, cada navegador fica sempre no mesmo (cookie técnico, sem dado pessoal).
+      API_UPSTREAMS: "${API_UPSTREAMS:-127.0.0.1:3001}"
+      API_BALANCE: "${API_UPSTREAMS:+lb_policy cookie omni_motor}"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -27,7 +30,11 @@ services:
       - caddy_logs:/var/log/caddy
 
   api:
-    ports: !override ["127.0.0.1:3001:3001"]
+    # Vários motores (instâncias da API) no mesmo servidor: API_INSTANCES, API_PORTS e API_UPSTREAMS no .env
+    # (ver "Capacidade e crescimento" em deploy/README.md).
+    deploy:
+      replicas: ${API_INSTANCES:-1}
+    ports: !override ["127.0.0.1:${API_PORTS:-3001}:3001"]
     environment:
       # Quem fala com a API é o Caddy (chega pelo gateway do Docker) ou o painel (rede interna).
       # Ninguém de fora alcança a porta, que só está aberta em 127.0.0.1.
@@ -189,8 +196,10 @@ services:
     network_mode: host
     depends_on: [api]
     environment:
-      KAMAILIO_SECRET: ${VOIP_KAMAILIO_SECRET:?defina VOIP_KAMAILIO_SECRET no .env}
-      KAMAILIO_PUBLIC_IP: ${KAMAILIO_PUBLIC_IP:?defina KAMAILIO_PUBLIC_IP no .env (IP que a operadora usa)}
+      # Sem ":?" aqui: o Compose cobra a variável mesmo com o perfil desligado, e quem não usa Kamailio não subiria nada.
+      # Quem confere os dois é o entrypoint.
+      KAMAILIO_SECRET: ${VOIP_KAMAILIO_SECRET:-}
+      KAMAILIO_PUBLIC_IP: ${KAMAILIO_PUBLIC_IP:-}
       KAMAILIO_ASTERISK_NODES: ${KAMAILIO_ASTERISK_NODES:-127.0.0.1:5080}
       KAMAILIO_WS_BIND: 172.31.255.1
       KAMAILIO_TLS_VERIFY: ${ASTERISK_TLS_VERIFY:-yes}
