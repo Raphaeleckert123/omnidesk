@@ -152,10 +152,27 @@ Os arquivos têm o mesmo rótulo de data e hora (ex.: `2026-12-15_030000`):
 |---|---|
 | `omni_*.dump` | Banco inteiro: conversas, contatos, usuários, fluxos, configurações, auditoria e chaves de API/canais (cifradas) |
 | `keys_*.tar.gz` | **Chaves**: o `.env` do servidor, com a `DATA_ENCRYPTION_KEY`. **Só em backup cifrado** |
-| `media_*.tar.gz` | Anexos e gravações de chamadas (opcional, ligado por padrão) |
+| `medialist_*.tsv.gz` | Lista dos anexos e gravações de chamadas, com a parte em que cada um está (opcional, ligado por padrão) |
+| `media_*-N.tar` | Parte de anexos: **só os que eram novos** no dia. Serve também aos backups seguintes |
 | `logs_*.tar.gz` | Logs da API/Caddy e a auditoria em CSV (opcional, desligado por padrão) |
 | `manifest_*.json` | Versão da aplicação, tamanhos e contagens (sem segredos, nunca cifrado) |
 | `checksums_*.sha256` | Conferência de integridade de cada arquivo |
+
+**Anexos: cada backup copia só os novos.** Um anexo nunca muda depois de gravado, então é copiado uma vez e fica numa
+parte, que os backups seguintes reaproveitam. O backup diário fica rápido e pequeno, e **cada backup continua completo**:
+o manifesto diz quais partes ele usa, e a restauração pega todas.
+
+- **Não apague arquivos `media_*` à mão.** Uma parte antiga pode estar em uso pelo backup de hoje. O serviço apaga sozinho
+  as que nenhum backup guardado usa.
+- Cada parte é relida por inteiro uma vez por semana (`BACKUP_MEDIA_CHECK_DAYS`). Se sumiu ou o disco a estragou, os anexos
+  dela são copiados de novo e o painel avisa.
+- **Anexo apagado do sistema** (LGPD, prazo de guarda) não volta numa restauração de backup feito depois. O conteúdo
+  sai das partes em até 30 dias (`BACKUP_MEDIA_REWRITE_DAYS`) e desaparece de vez quando vencem os backups que já existiam
+  (dias no servidor e dias na nuvem).
+- Partes de até 20 GB (`BACKUP_MEDIA_PART_MB`). Trocar a chave de criptografia faz o backup seguinte copiar tudo de novo
+  com a nova. Gravações guardadas direto num S3 (`MEDIA_S3_*`) não entram neste backup.
+- O primeiro backup depois da atualização copia tudo; os do formato antigo (`media_ROTULO.tar.gz`) continuam restaurando e
+  saem pelo prazo normal.
 
 No painel você define: o que entra, a **chave pública de criptografia** (ou clica em *Gerar par de chaves*, que baixa
 a privada uma única vez), o horário, quantos dias guardar no servidor e o **destino na nuvem**. Os backups cobrem o
@@ -169,10 +186,13 @@ HMAC), DigitalOcean Spaces, MinIO ou NAS. No painel escolha o serviço (preenche
 key e secret key e use **Salvar e testar destino** (grava, lê e apaga um arquivo de teste). Detalhes:
 
 - Só backups **cifrados** são enviados; por isso a nuvem exige a chave pública configurada.
-- Cada backup vai para `BUCKET/PASTA/ROTULO/`. Arquivos grandes sobem em partes. Se o envio falha, tenta de novo
+- Cada backup vai para `BUCKET/PASTA/ROTULO/`, e as partes de anexos, para `BUCKET/PASTA/anexos/`, uma vez só. Arquivos
+  grandes sobem em pedaços. Se o envio falha, tenta de novo
   (1 min, 5 min, 30 min, 2 h) e depois marca *Falhou o envio*, com botão **Reenviar**; o backup local continua válido.
 - A secret key fica cifrada no banco. Use uma chave de acesso só com permissão de gravar e apagar naquele bucket.
-- *Guardar na nuvem por (dias)* apaga da nuvem os backups mais antigos (0 = nunca apaga).
+- *Guardar na nuvem por (dias)* apaga da nuvem os backups mais antigos (0 = nunca apaga). A parte de anexos só sai quando
+  nenhum backup de lá precisa dela, e o backup mais recente nunca é apagado. **Não ponha regra de expiração no bucket**:
+  ela apagaria partes ainda em uso.
 - O serviço de backup entrega os arquivos ao usuário da API (`BACKUP_FILE_OWNER`, padrão `1000:1000`), que faz o envio.
 
 ### Cifrar os backups (obrigatório para a nuvem e para levar as chaves)
@@ -190,6 +210,7 @@ backups. Se preferir guardar as chaves só no cofre de senhas, use `BACKUP_INCLU
 ```sh
 omni exec backup sh /backup.sh now                 # backup agora (ou pelo painel)
 omni exec backup sh /backup.sh verify 2026-12-15_030000   # confere a integridade de um backup
+sh deploy/restore.sh --partes 2026-12-15_030000    # quais partes de anexos o backup usa, e se falta alguma
 ```
 
 - **Copie a pasta `backups/` para fora do servidor** (outro servidor, Google Drive com `rclone`, S3...). Backup que
@@ -201,7 +222,8 @@ omni exec backup sh /backup.sh verify 2026-12-15_030000   # confere a integridad
 AGE_KEY=/caminho/omnidesk-backup.key sh deploy/restore.sh --teste 2026-12-15_030000
 ```
 
-Não mexe em nada: confere a integridade, abre cada arquivo e restaura o banco numa base temporária, comparando
+Não mexe em nada: confere a integridade, abre cada arquivo, confere se todos os anexos da lista estão nas partes e
+restaura o banco numa base temporária, comparando
 o número de empresas, usuários, contatos, conversas, mensagens e registros de auditoria com o do momento do backup.
 Leve a chave privada para o servidor só durante o teste e apague depois.
 
@@ -212,7 +234,7 @@ AGE_KEY=/caminho/omnidesk-backup.key sh deploy/restore.sh 2026-12-15_030000
 ```
 
 Pede confirmação, para a API, o painel e o serviço de backup, troca o banco e os anexos pelos do backup e sobe tudo
-de novo. O `.env` precisa ter a mesma `DATA_ENCRYPTION_KEY` do backup. Backups antigos (só banco e anexos) também
+de novo. `sh deploy/restore.sh --anexos ROTULO` troca só os anexos. O `.env` precisa ter a mesma `DATA_ENCRYPTION_KEY` do backup. Backups antigos (só banco e anexos) também
 restauram: `sh deploy/restore.sh backups/omni_....dump.age backups/media_....tar.gz.age`.
 
 ### Servidor novo (perdi o servidor)
@@ -222,7 +244,8 @@ Com os arquivos do backup e a chave privada do age:
 ```sh
 git clone https://github.com/Raphaeleckert123/omnidesk.git && cd omnidesk && mkdir backups
 # da nuvem: baixe a pasta PASTA/2026-12-15_030000/ do bucket para ./backups (aws s3 cp --recursive, rclone, console...)
-# ou copie do disco: cp /onde/estao/os/backups/*2026-12-15_030000* backups/
+#             e também a pasta PASTA/anexos/ (as partes dos anexos), para a mesma ./backups
+# ou copie do disco a pasta de backups inteira: cp /onde/estao/os/backups/* backups/
 AGE_KEY=../omnidesk-backup.key sh deploy/restore.sh --chaves 2026-12-15_030000 .env   # recupera o .env
 docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
 AGE_KEY=../omnidesk-backup.key sh deploy/restore.sh 2026-12-15_030000

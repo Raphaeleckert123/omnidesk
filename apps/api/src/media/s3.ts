@@ -70,7 +70,7 @@ export class S3Client {
       const code = /<Code>([^<]{1,80})<\/Code>/.exec(buf.toString('utf8'))?.[1] ?? '';
       throw new S3Error(res.status, `armazenamento externo respondeu ${res.status}${code ? ` (${code})` : ''}`);
     }
-    return { body: buf, etag: res.headers.get('etag') ?? '' };
+    return { body: buf, etag: res.headers.get('etag') ?? '', length: Number(res.headers.get('content-length')) };
   }
 
   /**
@@ -113,6 +113,16 @@ export class S3Client {
 
   put(key: string, body: Buffer) {
     return this.request('PUT', key, body);
+  }
+
+  /** Tamanho do objeto, ou null se não existe (sem permissão de listar, a AWS responde 403 no lugar de 404). */
+  async size(key: string): Promise<number | null> {
+    try {
+      return (await this.send('HEAD', key)).length;
+    } catch (err) {
+      if (err instanceof S3Error && (err.status === 404 || err.status === 403)) return null;
+      throw err;
+    }
   }
 
   get(key: string) {

@@ -52,7 +52,12 @@ export class BackupsService {
       keysIncluded: r.keysIncluded,
       appVersion: r.appVersion,
       components: (r.components ?? []).map(({ name, bytes }) => ({ name, bytes })),
-      totalBytes: (r.components ?? []).reduce((s, c) => s + (Number(c.bytes) || 0), 0),
+      // O que este backup gravou: as partes de anexos dos dias anteriores não contam de novo.
+      totalBytes: [...(r.components ?? []), ...(r.mediaParts ?? []).filter((p) => p.new)].reduce((s, c) => s + (Number(c.bytes) || 0), 0),
+      media: r.mediaParts ? {
+        newBytes: r.mediaParts.filter((p) => p.new).reduce((s, p) => s + Number(p.bytes), 0),
+        allBytes: r.mediaParts.reduce((s, p) => s + Number(p.bytes), 0),
+      } : null,
       error: r.error,
       createdAt: r.createdAt,
       startedAt: r.startedAt,

@@ -11,6 +11,8 @@ interface Run {
   id: string; status: Status; trigger: 'scheduled' | 'manual'; label: string | null;
   encrypted: boolean | null; keysIncluded: boolean | null; appVersion: string | null;
   components: { name: string; bytes: number }[]; totalBytes: number; error: string | null;
+  /** Anexos copiados neste backup e o total que ele usa (null = backup antigo ou sem anexos). */
+  media: { newBytes: number; allBytes: number } | null;
   createdAt: string; startedAt: string | null; finishedAt: string | null; available: boolean | null; stalled: boolean;
   upload: { status: 'pending' | 'uploading' | 'done' | 'failed' | 'expired'; attempts: number; error: string | null; at: string | null; nextAt: string | null; remote: string | null } | null;
 }
@@ -152,7 +154,10 @@ export default function BackupsPage() {
                     {r.error && <div className={`mt-1 max-w-xs text-xs ${r.status === 'failed' ? 'text-red-700' : 'text-slate-500'}`}>{r.error}</div>}
                   </td>
                   <td className="px-4 py-2 text-slate-600">{r.components.map((c) => PART[c.name] ?? c.name).join(', ') || '—'}</td>
-                  <td className="whitespace-nowrap px-4 py-2 text-slate-600">{r.totalBytes ? size(r.totalBytes) : '—'}</td>
+                  <td className="whitespace-nowrap px-4 py-2 text-slate-600">
+                    {r.totalBytes ? size(r.totalBytes) : '—'}
+                    {r.media && r.media.allBytes > r.media.newBytes && <div className="text-xs text-slate-400">+ {size(r.media.allBytes - r.media.newBytes)} de anexos já copiados</div>}
+                  </td>
                   <td className="px-4 py-2">
                     {r.upload ? (
                       <>
@@ -173,8 +178,9 @@ export default function BackupsPage() {
       )}
 
       <p className="text-xs text-slate-500">
+        Cada backup copia só os anexos novos e usa os que já estavam copiados, por isso o tamanho costuma ser pequeno. Mesmo assim, cada um restaura tudo.
         Os arquivos ficam na pasta de backups do servidor. Para testar ou restaurar um backup, use o rótulo mostrado na data
-        (ex.: <code>sh deploy/restore.sh --teste 2026-12-15_030000</code>). Para restaurar da nuvem, baixe a pasta do backup (prefixo/rótulo) para a pasta de backups do servidor e rode o mesmo comando.
+        (ex.: <code>sh deploy/restore.sh --teste 2026-12-15_030000</code>). Para restaurar da nuvem, baixe a pasta do backup (prefixo/rótulo) e a pasta de anexos (prefixo/anexos) para a pasta de backups do servidor e rode o mesmo comando.
       </p>
     </div>
   );

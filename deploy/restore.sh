@@ -5,11 +5,16 @@
 #   sh deploy/restore.sh --teste ROTULO          testa o backup sem mexer em nada: confere a integridade,
 #                                                abre cada arquivo e restaura o banco numa base temporária
 #   sh deploy/restore.sh ROTULO                  restaura banco e anexos (SUBSTITUI os dados atuais)
+#   sh deploy/restore.sh --anexos ROTULO         restaura só os anexos (SUBSTITUI os atuais), sem mexer no banco
 #   sh deploy/restore.sh --chaves ROTULO [ARQ]   recupera o .env (chaves) em ARQ (padrão: .env.restaurado)
 #   sh deploy/restore.sh --extrair ROTULO PASTA  extrai os logs em PASTA, para consulta
+#   sh deploy/restore.sh --partes ROTULO         mostra as partes de anexos que o backup usa e quais faltam aqui
 #
-# Backup na nuvem: baixe a pasta PREFIXO/ROTULO/ do bucket (painel → Backups mostra onde está) para ./backups
-# (ex.: aws s3 cp --recursive s3://BUCKET/omnidesk/2026-12-15_030000/ backups/ --endpoint-url ...) e use os comandos acima.
+# Backup na nuvem: baixe do bucket para ./backups a pasta PREFIXO/ROTULO/ (painel → Backups mostra onde está) e as partes
+# de anexos, que ficam em PREFIXO/anexos/ e servem a vários backups. Ex.:
+#   aws s3 cp --recursive s3://BUCKET/omnidesk/2026-12-15_030000/ backups/ --endpoint-url ...
+#   aws s3 cp --recursive s3://BUCKET/omnidesk/anexos/ backups/ --endpoint-url ...
+# (para baixar só as que este backup usa, veja a lista com --partes)
 # Servidor novo do zero: instale o OmniDesk (deploy/README.md), recupere o .env com --chaves, suba e rode a restauração.
 #
 # Backups cifrados (.age): informe a chave privada em AGE_KEY=caminho/omnidesk-backup.key
@@ -48,15 +53,46 @@ restore_sql() {
 
 # Arquivo de uma parte do backup ($1 = omni, media, keys, logs, app (backups antigos); $2 = rótulo). Vazio se não existir.
 part() {
-  for ext in .dump.age .dump .tar.gz.age .tar.gz; do
+  for ext in .dump.age .dump .tar.gz.age .tar.gz .tsv.gz.age .tsv.gz; do
     [ -f "$DIR/$1_$2$ext" ] && { echo "$DIR/$1_$2$ext"; return; }
   done
   echo ""
 }
 
+# Partes de anexos que o backup usa: "arquivo" por linha. Vazio no formato antigo (tudo num media_ROTULO.tar.gz só).
+media_parts() {
+  [ -f "$DIR/manifest_$1.json" ] || return 0
+  tr ',{' '\n\n' < "$DIR/manifest_$1.json" | sed -n 's/^"file":"\(media_[^"]*-[0-9]*\.tar\(\.age\)\{0,1\}\)".*/\1/p'
+}
+
+missing_parts() {
+  media_parts "$1" | while IFS= read -r p; do [ -f "$DIR/$p" ] || echo "$p"; done
+}
+
+need_parts() {
+  lost=$(missing_parts "$1")
+  [ -z "$lost" ] && return 0
+  echo "FALHA: faltam em $DIR partes dos anexos deste backup:"
+  echo "$lost" | sed 's/^/  /'
+  echo "Se o backup veio da nuvem, elas estão na pasta anexos/ do bucket, ao lado da pasta $1/."
+  exit 1
+}
+
+# Lista dos anexos do backup: caminho e parte em que está.
+media_list() {
+  open_file "$(part medialist "$1")" | gzip -dc
+}
+
+# Roda um comando na pasta dos anexos ($1 = comando; a entrada padrão passa direto).
+in_storage() {
+  if [ "${RESTORE_LOCAL:-}" = 1 ]; then (cd "${RESTORE_MEDIA_DIR:?informe RESTORE_MEDIA_DIR}" && sh -c "$1")
+  else $C run --rm -T --no-deps --entrypoint sh api -c "cd /app/storage && $1"; fi
+}
+
 check_sums() {
+  need_parts "$1"
   if [ -f "$DIR/checksums_$1.sha256" ]; then
-    (cd "$DIR" && sha256sum -c --quiet "checksums_$1.sha256") || { echo "FALHA: arquivos do backup $1 alterados ou corrompidos"; exit 1; }
+    (cd "$DIR" && sha256sum -c "checksums_$1.sha256" >/dev/null) || { echo "FALHA: arquivos do backup $1 alterados ou corrompidos"; exit 1; }
     echo "OK   integridade (sha256) confere"
   else
     echo "AVISO: backup sem checksums (formato antigo); pulando a conferência de integridade"
@@ -81,6 +117,24 @@ test_backup() {
     list=$(open_file "$f" | tar -tzf -) || { echo "FALHA: não consegui abrir $f (chave errada?)"; exit 1; }
     echo "OK   $p: $(printf '%s\n' "$list" | grep -c .) itens"
   done
+
+  # Anexos: abre cada parte e confere se todos os da lista estão onde ela diz.
+  if [ -n "$(part medialist "$label")" ]; then
+    t=$(mktemp -d)
+    media_list "$label" > "$t/lista" || { rm -rf "$t"; echo "FALHA: não consegui abrir a lista de anexos (chave errada?)"; exit 1; }
+    awk -F'\t' '{ print $2 "\t" $1 }' "$t/lista" | LC_ALL=C sort > "$t/esperados"
+    media_parts "$label" > "$t/partes"
+    while IFS= read -r p; do
+      open_file "$DIR/$p" < /dev/null | tar -tf - > "$t/nomes" || { rm -rf "$t"; echo "FALHA: não consegui abrir $p (chave errada?)"; exit 1; }
+      awk -v p="$p" '{ print p "\t" $0 }' "$t/nomes"
+    done < "$t/partes" > "$t/tudo"
+    LC_ALL=C sort "$t/tudo" > "$t/achados"
+    lost=$(LC_ALL=C comm -23 "$t/esperados" "$t/achados" | wc -l | tr -d ' ')
+    all=$(wc -l < "$t/esperados" | tr -d ' '); parts=$(wc -l < "$t/partes" | tr -d ' ')
+    rm -rf "$t"
+    [ "$lost" = 0 ] || { echo "FALHA: $lost de $all anexos não estão nas partes do backup"; exit 1; }
+    echo "OK   media: $all anexos em $parts parte(s)"
+  fi
 
   # Restaura o banco numa base temporária e confere as contagens com as do momento do backup.
   tmp=omni_teste_restauracao
@@ -109,22 +163,54 @@ restore_all() {
   dump=$(part omni "$label"); media=$(part media "$label")
   [ -n "$dump" ] || { echo "Backup $label não encontrado em $DIR"; exit 1; }
   check_sums "$label"
-  restore_files "$dump" "$media"
+  parts_of=""; [ -n "$(part medialist "$label")" ] && parts_of=$label
+  if [ "${2:-}" = anexos ]; then
+    dump=""; [ -n "$media$parts_of" ] || { echo "O backup $label não tem anexos"; exit 1; }
+  fi
+  restore_files "$dump" "$media" "$parts_of"
+}
+
+# Anexos em partes: extrai todas e depois tira o que não é deste backup. Uma parte pode ter anexo que já tinha sido
+# apagado do sistema quando o backup foi feito (LGPD, prazo de guarda): ele não pode voltar.
+restore_parts() {
+  in_storage 'find . -mindepth 1 -delete'
+  media_parts "$1" > "$tmpdir/partes"
+  while IFS= read -r p; do
+    echo "   $p"
+    open_file "$DIR/$p" < /dev/null | in_storage 'tar -xf -' || { echo "FALHA ao extrair $p"; return 1; }
+  done < "$tmpdir/partes"
+  in_storage 'set -e; l=/tmp/omni-lista.$$; t=/tmp/omni-tem.$$; export LC_ALL=C
+    cat > $l; sort -o $l $l; find . -type f > $t; sed -i "s/^\.\///" $t; sort -o $t $t
+    comm -13 $l $t > $t.sobra; while IFS= read -r f; do rm -f -- "$f"; done < $t.sobra
+    comm -23 $l $t > $t.falta; lost=$(wc -l < $t.falta); all=$(wc -l < $l); rm -f $l $t $t.sobra $t.falta
+    [ "$lost" -eq 0 ] || { echo "FALHA: $lost de $all anexos não foram restaurados"; exit 1; }
+    echo "   $all anexos restaurados"' < "$tmpdir/lista"
 }
 
 restore_files() {
-  dump=$1; media=${2:-}
+  dump=$1; media=${2:-}; parts_of=${3:-}
   # Confere a chave antes de parar qualquer coisa
-  open_file "$dump" | head -c 1 >/dev/null || { echo "Não consegui abrir $dump (chave errada?)"; exit 1; }
-  printf 'Isso vai SUBSTITUIR os dados atuais por %s. Digite RESTAURAR para continuar: ' "$dump"
+  [ -z "$dump" ] || open_file "$dump" | head -c 1 >/dev/null || { echo "Não consegui abrir $dump (chave errada?)"; exit 1; }
+  tmpdir=$(mktemp -d); trap 'rm -rf "$tmpdir"' EXIT
+  if [ -n "$parts_of" ]; then media_list "$parts_of" | cut -f1 > "$tmpdir/lista" && [ -s "$tmpdir/lista" ] || [ -z "$(media_parts "$parts_of")" ] || { echo "Não consegui abrir a lista de anexos"; exit 1; }; fi
+  if [ -n "$dump" ]; then printf 'Isso vai SUBSTITUIR os dados atuais por %s. ' "$dump"
+  else printf 'Isso vai SUBSTITUIR os anexos atuais pelos do backup %s. ' "${parts_of:-$media}"; fi
+  printf 'Digite RESTAURAR para continuar: '
   read -r ok; [ "$ok" = "RESTAURAR" ] || { echo "Cancelado."; exit 1; }
-  $C stop api web backup 2>/dev/null || $C stop api web
-  open_file "$dump" | $C exec -T postgres pg_restore -U omni -d omni --clean --if-exists --no-owner
+  local_only=${RESTORE_LOCAL:-}
+  trap 'rm -rf "$tmpdir"; echo "A restauração parou no meio (veja o erro acima). O sistema segue PARADO, para ninguém trabalhar com dados incompletos: corrija e rode o mesmo comando de novo." >&2' EXIT
+  if [ "$local_only" != 1 ]; then $C stop api web backup 2>/dev/null || $C stop api web; fi
+  [ -z "$dump" ] || open_file "$dump" | pgx pg_restore -d "${RESTORE_DB:-omni}" --clean --if-exists --no-owner
   if [ -n "$media" ]; then
-    open_file "$media" | $C run --rm -T --no-deps --entrypoint sh api -c 'find /app/storage -mindepth 1 -delete && tar -xzf - -C /app/storage'
+    open_file "$media" | in_storage 'find . -mindepth 1 -delete && tar -xzf -'
+  elif [ -n "$parts_of" ]; then
+    restore_parts "$parts_of"
   fi
-  $C start api web
-  $C start backup 2>/dev/null || true
+  if [ "$local_only" != 1 ]; then
+    $C start api web
+    $C start backup 2>/dev/null || true
+  fi
+  trap 'rm -rf "$tmpdir"' EXIT
   echo "Restaurado. Lembre: o .env do servidor precisa ter a mesma DATA_ENCRYPTION_KEY do backup (veja --chaves)."
 }
 
@@ -152,9 +238,12 @@ extract_rest() {
 
 case "${1:-}" in
   --teste) test_backup "${2:?informe o rótulo}" ;;
+  --anexos) restore_all "${2:?informe o rótulo}" anexos ;;
   --chaves) extract_keys "${2:?informe o rótulo}" "${3:-}" ;;
   --extrair) extract_rest "${2:?informe o rótulo}" "${3:-}" ;;
-  ""|-h|--help) sed -n '2,18p' "$0" ;;
+  --partes)
+    media_parts "${2:?informe o rótulo}" | while IFS= read -r p; do if [ -f "$DIR/$p" ]; then echo "$p"; else echo "$p  (falta)"; fi; done ;;
+  ""|-h|--help) sed -n '2,25p' "$0" ;;
   *.dump|*.dump.age) restore_files "$1" "${2:-}" ;;
   *) restore_all "$1" ;;
 esac

@@ -15,6 +15,16 @@ export interface BackupComponent {
 }
 
 /**
+ * Parte de anexos usada pelo backup. Cada backup cria partes só com os anexos novos (`new`) e continua usando as dos
+ * dias anteriores; uma parte serve a vários backups.
+ */
+export interface BackupMediaPart {
+  file: string;
+  bytes: number;
+  new: boolean;
+}
+
+/**
  * Histórico dos backups do servidor. Quem faz o backup é o serviço `backup` (deploy/backup.sh): ele pega os
  * pedidos feitos pelo painel (status `requested`) e registra os agendados. Não pertence a uma empresa:
  * cobre o servidor inteiro.
@@ -32,6 +42,8 @@ export class BackupRun {
   @Column({ type: 'boolean', nullable: true }) keysIncluded: boolean | null;
   @Column({ type: 'varchar', length: 80, nullable: true }) appVersion: string | null;
   @Column({ type: 'jsonb', nullable: true }) components: BackupComponent[] | null;
+  /** Partes de anexos que este backup usa (null = sem anexos, ou backup antigo com todos num arquivo só). */
+  @Column({ type: 'jsonb', nullable: true }) mediaParts: BackupMediaPart[] | null;
   @Column({ type: 'text', nullable: true }) error: string | null;
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
   @Column({ type: 'timestamptz', nullable: true }) startedAt: Date | null;

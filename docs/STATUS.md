@@ -28,7 +28,7 @@ O CI roda tudo contra servidores simulados, então um CI verde é nível B, nunc
 | LGPD (exportar, anonimizar, retenção) | B | |
 | API pública, webhooks de saída, `docs/API.md` e `openapi.json` | B | Testes confirmam que dado sensível não vaza (documento sempre mascarado). |
 | Fornecedores | B | |
-| Backup em nuvem (S3 compatível, chaves `age`), restauração | B | **Falta** restaurar de verdade numa máquina limpa e cronometrar (ver pendências). |
+| Backup em nuvem (S3 compatível, chaves `age`), só os anexos novos a cada dia, restauração | B | Com 300 mil anexos (2,3 GB) e nada novo, o backup leva 12 s e ocupa 7 MB. **Falta** restaurar de verdade numa máquina limpa e cronometrar (ver pendências). |
 | Criptografia em repouso, restrição do painel à rede da empresa/VPN, IPv6/HTTP3 | B | Pentest interno feito, com correções. |
 | Carga: 400 clientes em minutos, 10 atendentes (`tests/carga-incidente.mjs`) | B | p95 do webhook ≤ 95 ms, nenhuma mensagem perdida. Achado aberto: puxar da fila na mão ignora `maxConcurrent`. |
 

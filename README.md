@@ -489,7 +489,8 @@ Para colocar no ar em um servidor próprio, com HTTPS automático (IPv4, IPv6 e 
 chave de criptografia (só em backup cifrado) e, se quiser, anexos e logs. A aplicação não entra: volta do GitHub. Todo dia
 e quando pedido no painel (*Administração → Backups*), cifrado com `age`, **enviado para a nuvem** (S3, Backblaze B2,
 Cloudflare R2, Wasabi, Google Cloud Storage, Spaces, MinIO...) com tentativas automáticas e prazo de retenção, conferência
-de integridade, teste de restauração (`sh deploy/restore.sh --teste ROTULO`) e passo a passo para servidor novo.
+de integridade, teste de restauração (`sh deploy/restore.sh --teste ROTULO`) e passo a passo para servidor novo. Os anexos e
+gravações são copiados uma vez só: cada backup leva os novos e reaproveita os que já estavam copiados.
 Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 
 ## Próximas fases

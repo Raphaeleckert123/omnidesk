@@ -10,6 +10,7 @@ const enc = (v) => encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCo
 
 export function startMockS3({ port = 4030, accessKey, secretKey, region = 'us-east-1' }) {
   const objects = new Map();
+  const puts = []; // o que foi gravado, na ordem
   const uploads = new Map(); // uploadId -> { key, parts: Map }
   let nextUpload = 1;
   let rejected = 0;
@@ -48,21 +49,25 @@ export function startMockS3({ port = 4030, accessKey, secretKey, region = 'us-ea
       if (req.method === 'POST') {
         const nums = [...body.toString().matchAll(/<PartNumber>(\d+)<\/PartNumber>/g)].map((m) => Number(m[1]));
         if (!nums.length || nums.some((n, i) => i && n <= nums[i - 1]) || nums.some((n) => !up.parts.has(n))) return fail(400, 'InvalidPart');
-        objects.set(up.key, Buffer.concat(nums.map((n) => up.parts.get(n)))); uploads.delete(q.get('uploadId')); multipart++;
+        puts.push(up.key); objects.set(up.key, Buffer.concat(nums.map((n) => up.parts.get(n)))); uploads.delete(q.get('uploadId')); multipart++;
         res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end('<CompleteMultipartUploadResult><ETag>"mp"</ETag></CompleteMultipartUploadResult>');
       }
       if (req.method === 'DELETE') { uploads.delete(q.get('uploadId')); res.writeHead(204); return res.end(); }
     }
-    if (req.method === 'PUT') { objects.set(key, body); res.writeHead(200, { ETag: `"${sha(body).slice(0, 32)}"` }); return res.end(); }
+    if (req.method === 'PUT') { puts.push(key); objects.set(key, body); res.writeHead(200, { ETag: `"${sha(body).slice(0, 32)}"` }); return res.end(); }
     if (req.method === 'GET') {
       const o = objects.get(key);
       if (!o) return fail(404, 'NoSuchKey');
       res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return res.end(o);
     }
+    if (req.method === 'HEAD') {
+      const o = objects.get(key);
+      res.writeHead(o ? 200 : 404, o ? { 'Content-Length': o.length } : {}); return res.end();
+    }
     if (req.method === 'DELETE') { objects.delete(key); res.writeHead(204); return res.end(); }
     return fail(405, 'MethodNotAllowed');
   });
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, objects })));
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, objects, puts })));
 }
 
 if (process.argv[1]?.endsWith('mock-s3.mjs')) {

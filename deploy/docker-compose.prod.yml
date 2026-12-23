@@ -88,6 +88,11 @@ services:
       BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
       # As chaves (.env) só entram em backup cifrado. false = nunca incluir.
       BACKUP_INCLUDE_KEYS: ${BACKUP_INCLUDE_KEYS:-true}
+      # Anexos: tamanho máximo de cada parte (MB) e em quantos dias um anexo apagado sai das partes em uso.
+      BACKUP_MEDIA_PART_MB: ${BACKUP_MEDIA_PART_MB:-20480}
+      BACKUP_MEDIA_REWRITE_DAYS: ${BACKUP_MEDIA_REWRITE_DAYS:-30}
+      # De quantos em quantos dias cada parte é relida por inteiro, para achar defeito no disco.
+      BACKUP_MEDIA_CHECK_DAYS: ${BACKUP_MEDIA_CHECK_DAYS:-7}
       # Os arquivos passam para o usuário da API (node, 1000), que lê e envia para a nuvem.
       BACKUP_FILE_OWNER: "1000:1000"
     volumes:

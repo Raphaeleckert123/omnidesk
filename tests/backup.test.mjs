@@ -1,8 +1,8 @@
 // Backup completo e restauração (rode depois de fase2/fase3/cripto, que geram conversas, anexos e chaves).
 // Precisa de DATABASE_URL, MEDIA_DIR, LOG_DIR e BACKUP_DIR iguais aos da API, e do age instalado (tests/ci.sh exporta).
 import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -101,7 +101,7 @@ const label = run1.label;
 // ---- Nada em claro no servidor
 const files = readdirSync(BACKUP_DIR).filter((f) => f.includes(label));
 const dataFiles = files.filter((f) => !/^(manifest|checksums)_/.test(f));
-check(dataFiles.length === 3 && dataFiles.every((f) => f.endsWith('.age')), `todos os arquivos de dados cifrados (${dataFiles.length})`);
+check(dataFiles.length === 4 && dataFiles.every((f) => f.endsWith('.age')), `todos os arquivos de dados cifrados (${dataFiles.length})`);
 const leaks = files.filter((f) => readFileSync(join(BACKUP_DIR, f)).includes(Buffer.from(DATA_ENCRYPTION_KEY)));
 check(leaks.length === 0, 'a DATA_ENCRYPTION_KEY não aparece em claro em nenhum arquivo do backup');
 const manifest = JSON.parse(readFileSync(join(BACKUP_DIR, `manifest_${label}.json`), 'utf8'));
@@ -164,11 +164,12 @@ check(sample.length > 0 && plain.length === sample.length && plain.every((p) => 
 // ---- Anexos e chaves
 const list_ = (name) => {
   const f = dataFiles.find((x) => x.startsWith(`${name}_`));
-  const r = spawnSync('sh', ['-c', `age -d -i "$1" "$2" | tar -tzf -`, 'sh', join(work, 'backup.key'), join(BACKUP_DIR, f)], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  const r = spawnSync('sh', ['-c', `age -d -i "$1" "$2" | tar -t${f.includes('.gz') ? 'z' : ''}f -`, 'sh', join(work, 'backup.key'), join(BACKUP_DIR, f)], { encoding: 'utf8', maxBuffer: 64 << 20 });
   return r.stdout.split('\n').filter(Boolean);
 };
-const mediaFiles = readdirSync(MEDIA_DIR, { recursive: true }).length;
-check(list_('media').length >= mediaFiles && mediaFiles > 0, `anexos no backup (${mediaFiles} itens na pasta)`);
+const mediaFiles = readdirSync(MEDIA_DIR, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).length;
+check(list_('media').length === mediaFiles && mediaFiles > 0, `anexos no backup (${mediaFiles} arquivos na pasta)`);
+check(/media: \d+ anexos em 1 parte/.test(t1.stdout), 'e o teste de restauração confere cada um');
 check(list_('keys').includes('omnidesk.env'), 'arquivo de chaves no backup cifrado');
 
 // ---- Operação rodando: uma gravação cresce enquanto os anexos são copiados
@@ -182,12 +183,147 @@ check(list_('keys').includes('omnidesk.env'), 'arquivo de chaves no backup cifra
   const r = backup(['now'], live);
   writer.kill();
   const f = readdirSync(out).find((x) => x.startsWith('media_'));
-  const names = f ? run('sh', ['-c', 'age -d -i "$1" "$2" | tar -tzf -', 'sh', join(work, 'backup.key'), join(out, f)]).stdout : '';
+  const names = f ? run('sh', ['-c', 'age -d -i "$1" "$2" | tar -tf -', 'sh', join(work, 'backup.key'), join(out, f)]).stdout : '';
   check(r.status === 0 && names.includes('pronta.wav') && names.includes('gravando.wav'), `backup termina com gravação sendo escrita durante a cópia (${r.status}${r.stdout.includes('FALHOU') ? `: ${r.stdout.trim().split('\n').pop()}` : ''})`);
   // Erro de verdade do tar (código 2, ex.: disco com defeito) continua sendo falha.
   const bin = join(work, 'bin'); mkdirSync(bin);
   writeFileSync(join(bin, 'tar'), '#!/bin/sh\n[ "$1" = --version ] && { echo "tar (GNU tar)"; exit 0; }\nexit 2\n', { mode: 0o755 });
   check(/FALHOU \(anexos\)/.test(backup(['now'], { ...live, PATH: `${bin}:${process.env.PATH}` }).stdout), 'erro de leitura nos anexos ainda derruba o backup');
+}
+
+// ---- Anexos: cada backup copia só os novos, e cada um continua restaurando sozinho
+{
+  const dir = join(work, 'inc'), med = join(dir, 'anexos'), out = join(dir, 'saida'), volta = join(dir, 'volta'), bin = join(dir, 'bin');
+  for (const d of [med, out, volta, bin]) mkdirSync(d, { recursive: true });
+  const env = { BACKUP_OUT: out, BACKUP_MEDIA_DIR: med }, K = join(work, 'backup.key');
+  const grava = (nome, bytes = 3000) => { mkdirSync(join(med, nome, '..'), { recursive: true }); writeFileSync(join(med, nome), randomBytes(bytes)); };
+  const foto = (raiz) => Object.fromEntries(readdirSync(raiz, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name)).sort().map((f) => [f.slice(raiz.length + 1), createHash('sha256').update(readFileSync(f)).digest('hex')]));
+  const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const partes = () => readdirSync(out).filter((f) => /^media_.*-\d+\.tar/.test(f)).sort();
+  const dentro = (f, chave = K) => run('sh', ['-c', f.endsWith('.age') ? 'age -d -i "$1" "$2" | tar -tf -' : 'tar -tf "$2"', 'sh', chave, join(out, f)]).stdout.split('\n').filter(Boolean).sort();
+  const faz = (over = {}) => {
+    const antes = new Set(readdirSync(out)), r = backup(['now'], { ...env, ...over });
+    const m = readdirSync(out).find((f) => f.startsWith('manifest_') && !antes.has(f));
+    return { ok: r.status === 0, saida: r.stdout + r.stderr, ...(m ? JSON.parse(readFileSync(join(out, m), 'utf8')) : {}), foto: foto(med) };
+  };
+  const restaura = (label, chave = K) => run('sh', ['deploy/restore.sh', '--anexos', label], { BACKUP_DIR: out, AGE_KEY: chave, RESTORE_LOCAL: '1', RESTORE_MEDIA_DIR: volta }, 'RESTAURAR\n');
+  const volta_ = (b, chave) => { const r = restaura(b.label, chave); return r.status === 0 && igual(foto(volta), b.foto); };
+  const novas = (b) => b.mediaParts.filter((p) => p.new).map((p) => p.file);
+
+  for (const n of ['t1/2026/11/a', 't1/2026/11/b', 't1/2026/12/c', 't2/2026/12/d', 'solto']) grava(n);
+  writeFileSync(join(med, 't1/2026/12/meio.tmp'), 'anexo ainda sendo gravado');
+  const b1 = faz();
+  check(b1.ok && b1.mediaParts.length === 1 && dentro(novas(b1)[0]).join() === 'solto,t1/2026/11/a,t1/2026/11/b,t1/2026/12/c,t2/2026/12/d', `primeiro backup: todos os anexos, e nenhum pela metade${b1.ok ? '' : `: ${b1.saida}`}`);
+  delete b1.foto['t1/2026/12/meio.tmp']; rmSync(join(med, 't1/2026/12/meio.tmp'));
+  const b2 = faz();
+  check(b2.ok && novas(b2).length === 0 && b2.mediaParts[0].file === b1.mediaParts[0].file && partes().length === 1, 'sem anexo novo: nada é copiado de novo');
+  rmSync(join(med, 't1/2026/11/b')); grava('t1/2026/12/e'); grava('t3/2027/01/f');
+  const b3 = faz();
+  check(b3.ok && b3.mediaParts.length === 2 && dentro(novas(b3)[0]).join() === 't1/2026/12/e,t3/2027/01/f', 'com dois anexos novos: só os dois são copiados');
+  check(volta_(b3) && !('t1/2026/11/b' in foto(volta)), 'restaurado com as duas partes: anexos idênticos, e o que foi apagado do sistema não volta');
+  check(volta_(b1) && 't1/2026/11/b' in foto(volta), 'o backup de antes ainda restaura como era naquele dia');
+  const teste = run('sh', ['deploy/restore.sh', '--teste', b3.label], { BACKUP_DIR: out, AGE_KEY: K, RESTORE_LOCAL: '1' });
+  check(teste.status === 0 && /media: 6 anexos em 2 parte/.test(teste.stdout), `teste de restauração abre as duas partes${teste.status ? `: ${teste.stdout}${teste.stderr}` : ''}`);
+  check(backup(['verify', b3.label], env).status === 0, 'conferência de integridade inclui as partes');
+
+  // Arquivo que mudou de tamanho (não deveria acontecer): vale a versão nova.
+  grava('solto', 5000);
+  const b4 = faz();
+  check(b4.ok && dentro(novas(b4)[0]).join() === 'solto' && volta_(b4), 'anexo alterado é copiado de novo e a versão nova é a que volta');
+
+  // Parte sumida ou adulterada
+  const p1 = b1.mediaParts[0].file, guardada = readFileSync(join(out, p1)); rmSync(join(out, p1));
+  const falta = restaura(b3.label);
+  check(falta.status !== 0 && falta.stdout.includes(p1) && /anexos\//.test(falta.stdout) && igual(foto(volta), b4.foto), 'restaurar com parte faltando: para antes de apagar qualquer coisa e diz qual falta');
+  const b5 = faz();
+  check(b5.ok && dentro(novas(b5)[0]).join() === 't1/2026/11/a,t1/2026/12/c,t2/2026/12/d' && volta_(b5), 'parte que sumiu do servidor: o backup seguinte copia de novo o que estava nela');
+  writeFileSync(join(out, p1), guardada);
+  const p3 = novas(b3)[0], boa = readFileSync(join(out, p3)), ruim = Buffer.from(boa); ruim[ruim.length - 20] ^= 0xff; writeFileSync(join(out, p3), ruim);
+  check(restaura(b3.label).status !== 0 && igual(foto(volta), b5.foto) && backup(['verify', b3.label], env).status !== 0, 'parte adulterada: a restauração recusa e não mexe em nada');
+  writeFileSync(join(out, p3), boa);
+
+  // Falha no meio não pode fazer o próximo achar que já copiou.
+  grava('t4/2027/02/g');
+  const real = run('sh', ['-c', 'command -v tar']).stdout.trim();
+  const falso = (corpo) => writeFileSync(join(bin, 'tar'), `#!/bin/sh\n[ "$1" = --version ] && exec ${real} --version\n${corpo}\n`, { mode: 0o755 });
+  falso('exit 2');
+  const antes = partes(), PATH = `${bin}:${process.env.PATH}`, b6 = faz({ PATH });
+  check(!b6.ok && igual(partes(), antes), 'cópia que falha não deixa parte para trás');
+  writeFileSync(join(bin, 'tar'), `#!/bin/sh\nexec ${real} "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(bin, 'find'), '#!/bin/sh\ncase "$*" in *stat*2027*|*2027*stat*) exit 1;; esac\nexec /usr/bin/find "$@"\n', { mode: 0o755 });
+  const b7 = faz({ PATH });
+  check(!b7.ok, 'pasta que não dá para ler: o backup falha, em vez de tratar os anexos como apagados');
+  rmSync(join(bin, 'find'));
+  // Anexo apagado do sistema bem na hora da cópia.
+  grava('t4/2027/02/h');
+  falso(`rm -f -- "${join(med, 't4/2027/02/h')}"\nexec ${real} "$@"`);
+  const b8 = faz({ PATH });
+  check(b8.ok && dentro(novas(b8)[0]).join() === 't4/2027/02/g' && volta_({ ...b8, foto: foto(med) }), `anexo apagado durante a cópia não derruba o backup${b8.ok ? '' : `: ${b8.saida}`}`);
+
+  // O mesmo no instante exato em que o tar vai abrir o arquivo: ele só avisa e segue, sem o anexo.
+  const pula = (nome, apaga) => falso(`case "$*" in *--index-file*) ;; *) exec ${real} "$@";; esac
+for a; do ultimo=$a; done; grep -v "${nome}" "$ultimo" > "$ultimo.x"; ${apaga ? `rm -f -- "${join(med, nome)}"` : ':'}
+n=$#; i=0; for a; do i=$((i + 1)); [ $i -gt 1 ] || set --; [ $i -lt $n ] || a=$ultimo.x; set -- "$@" "$a"; done
+${real} "$@"; exit 1`);
+  grava('t4/2027/02/j'); grava('t4/2027/02/k'); pula('t4/2027/02/j', true);
+  const b8b = faz({ PATH });
+  check(b8b.ok && dentro(novas(b8b)[0]).join() === 't4/2027/02/k' && volta_({ ...b8b, foto: foto(med) }), `anexo que some quando o tar vai abrir não fica na lista${b8b.ok ? '' : `: ${b8b.saida}`}`);
+  grava('t4/2027/02/l'); grava('t4/2027/02/m'); pula('t4/2027/02/l', false);
+  const b8c = faz({ PATH });
+  check(!b8c.ok && /não entraram/.test(b8c.saida), 'anexo que existe e não entrou na cópia: o backup falha');
+  check(faz().ok, 'e o seguinte copia normalmente');
+
+  // Defeito no disco: o tamanho é o mesmo, só o conteúdo estragou
+  {
+    const alvo = novas(b8b)[0], cheia = readFileSync(join(out, alvo)), estragada = Buffer.from(cheia); estragada[600] ^= 0xff; writeFileSync(join(out, alvo), estragada);
+    const cedo = faz();
+    check(cedo.ok && cedo.mediaParts.some((p) => p.file === alvo), '(parte copiada há pouco não é relida)');
+    const b = faz({ BACKUP_MEDIA_CHECK_DAYS: '0' });
+    const aviso = (await one(`SELECT error FROM backup_runs WHERE label = $1`, [b.label]))[0].error;
+    check(b.ok && !b.mediaParts.some((p) => p.file === alvo) && volta_(b) && aviso.includes(alvo) && /defeito/.test(aviso), 'parte estragada no disco: descoberta na releitura, os anexos vão de novo e o painel avisa');
+    writeFileSync(join(out, alvo), cheia);
+  }
+
+  // Dois ao mesmo tempo (painel e atualização, por exemplo)
+  grava('t5/2027/03/i');
+  const dois = await Promise.all([0, 1].map(() => new Promise((r) => { const p = spawn('sh', ['deploy/backup.sh', 'now'], { cwd: ROOT, env: { ...process.env, ...PG, ...BK, ...env } }); p.on('exit', r); })));
+  const donos = partes().filter((p) => dentro(p).includes('t5/2027/03/i'));
+  check(dois.every((c) => c === 0) && donos.length === 1, 'dois backups ao mesmo tempo: um espera o outro, e o anexo é copiado uma vez só');
+
+  // Arquivos grandes: a cópia é dividida em partes
+  for (const n of ['x', 'y', 'z']) grava(`t6/2027/04/${n}`, 700_000);
+  const b9 = faz({ BACKUP_MEDIA_PART_MB: '1' });
+  check(b9.ok && novas(b9).length === 3 && volta_(b9), 'muita coisa nova: dividida em partes do tamanho configurado');
+
+  // LGPD: passado o prazo, a parte com anexo apagado é refeita sem ele
+  const alvo = novas(b9)[0]; const some = dentro(alvo)[0]; rmSync(join(med, some)); grava('t6/2027/04/w'); // apagado agora
+  const b10 = faz(), usa = b10.mediaParts.map((p) => p.file);
+  check(b10.ok && !usa.includes(alvo), 'parte em que não sobrou nenhum anexo vivo sai do backup');
+  rmSync(join(med, 't1/2026/11/a')); faz();
+  const b11 = faz({ BACKUP_MEDIA_REWRITE_DAYS: '0' });
+  check(b11.ok && b11.mediaParts.every((p) => !dentro(p.file).includes('t1/2026/11/a')) && b11.mediaParts.some((p) => dentro(p.file).includes('t1/2026/12/c')) && volta_(b11), 'passado o prazo, a parte com anexo apagado é refeita sem ele');
+  const b12 = faz({ BACKUP_MEDIA_REWRITE_DAYS: '0' });
+  check(b12.ok && novas(b12).length === 0, 'e só uma vez');
+
+  // Chave nova: os próximos têm de abrir só com ela
+  const outra = join(work, 'outra.key'), pub2 = /age1[0-9a-z]+/.exec((({ stdout, stderr }) => stderr + stdout)(run('age-keygen', ['-o', outra])))[0];
+  const b13 = faz({ BACKUP_AGE_RECIPIENT: pub2 });
+  check(b13.ok && b13.mediaParts.every((p) => p.new) && volta_(b13, outra), 'troca da chave de criptografia: tudo é copiado de novo com a chave nova');
+  check(volta_(b12), 'e os backups anteriores seguem abrindo com a antiga');
+
+  // Prazo de guarda: a data da parte não importa, importa se alguém ainda usa
+  const velho = new Date(Date.now() - 40 * 86_400_000), m13 = `manifest_${b13.label}.json`;
+  for (const f of readdirSync(out)) utimesSync(join(out, f), velho, velho);
+  grava('t7/2027/05/k');
+  const b14 = faz({ BACKUP_AGE_RECIPIENT: pub2 });
+  check(b14.ok && !existsSync(join(out, m13)) && igual(partes(), b14.mediaParts.map((p) => p.file).sort()) && b14.mediaParts.length === 2 && volta_(b14, outra), 'backups vencidos saem, com as partes que só eles usavam; as que ainda servem ficam, mesmo antigas');
+  // Controle perdido: copia tudo de novo, sem perder nada
+  rmSync(join(out, '.anexos'));
+  const b15 = faz({ BACKUP_AGE_RECIPIENT: pub2 });
+  check(b15.ok && b15.mediaParts.every((p) => p.new) && volta_(b15, outra), 'sem o controle do que já foi copiado: copia tudo de novo');
+  // Sem criptografia também
+  const b16 = faz({ BACKUP_AGE_RECIPIENT: '' });
+  check(b16.ok && b16.mediaParts.every((p) => p.new && p.file.endsWith('.tar')) && volta_(b16), 'sem criptografia: mesmas regras');
 }
 
 // ---- Sem criptografia: chaves ficam de fora
@@ -257,7 +393,7 @@ check(['database', 'keys', 'logs', 'media'].join() === up1.components.map((c) =>
 const o1 = (await objs());
 const mine = o1.objects.filter((o) => o.key.startsWith(`/bkp/omni/${lab2}/`));
 const localFiles = readdirSync(BACKUP_DIR).filter((f) => f.includes(lab2));
-const fileOf = (n) => localFiles.find((f) => f.startsWith(`${n}_`));
+const fileOf = (n) => localFiles.find((f) => f.startsWith(`${n === 'media' ? 'medialist' : n}_`));
 const expectedFiles = [...up1.components.map((c) => fileOf(c.name)), `manifest_${lab2}.json`, `checksums_${lab2}.sha256`];
 check(mine.length === expectedFiles.length, `todos os arquivos estão no bucket em omni/${lab2}/ (${mine.length})`);
 check(mine.filter((o) => o.key.endsWith('.age')).every((o) => o.head.startsWith('age-')), 'na nuvem só chega conteúdo cifrado');
@@ -270,6 +406,24 @@ check(idKeys.stdout.includes('omnidesk.env'), 'a chave privada gerada pelo paine
 const logs = spawnSync('sh', ['-c', `age -d -i "$1" "$2" | tar -tzf -`, 'sh', idFile, join(BACKUP_DIR, fileOf('logs'))], { encoding: 'utf8', maxBuffer: 64 << 20 }).stdout;
 check(/api-\d{4}-\d{2}-\d{2}\.log$/m.test(logs) && /auditoria\.csv/.test(logs), 'logs da API e auditoria entram quando ligados');
 check(!/\.(sh|ts|tsx)$/m.test(logs) && up1.components.every((c) => c.name !== 'app'), 'a aplicação não entra no backup');
+
+// anexos na nuvem: as partes ficam numa pasta só e não sobem de novo a cada backup
+const naNuvem = async () => (await objs()).objects.filter((o) => o.key.startsWith('/bkp/omni/anexos/')).map((o) => o.key.split('/').pop()).sort();
+const partesDe = (l) => JSON.parse(readFileSync(join(BACKUP_DIR, `manifest_${l}.json`), 'utf8')).mediaParts.map((p) => p.file).sort();
+const nuvem1 = await naNuvem(); let envios = mock.puts.length;
+check(nuvem1.length > 0 && JSON.stringify(nuvem1) === JSON.stringify(partesDe(lab2)), `partes dos anexos em omni/anexos/ (${nuvem1.length})`);
+writeFileSync(join(MEDIA_DIR, 'anexo-novo'), randomBytes(5000));
+const rn = await http('POST', '/api/backups', {}, admin); backup(['once']);
+const seg = await until(async () => { const x = (await http('GET', '/api/backups', undefined, admin)).data.runs.find((r) => r.id === rn.data.id); return x?.upload?.status === 'done' ? x : null; });
+const enviados = mock.puts.slice(envios).filter((k) => k.includes('/anexos/'));
+check(!!seg && enviados.length === 1 && enviados[0].includes(seg.label), `o segundo backup envia só a parte nova (${enviados.length} de ${partesDe(seg?.label).length})`);
+check(seg?.media?.newBytes > 5000 && seg.media.allBytes > seg.media.newBytes && seg.totalBytes < up1.totalBytes + 10_000_000, 'painel separa o que é novo do total de anexos');
+// baixado da nuvem numa pasta vazia, como num servidor novo
+const baixado = mkdtempSync(join(tmpdir(), 'omni-nuvem-')), destino = mkdtempSync(join(tmpdir(), 'omni-destino-'));
+for (const [k, v] of mock.objects) if (k.includes(`/${seg.label}/`) || k.includes('/anexos/')) writeFileSync(join(baixado, k.split('/').pop()), v);
+const daNuvem = run('sh', ['deploy/restore.sh', '--anexos', seg.label], { BACKUP_DIR: baixado, AGE_KEY: idFile, RESTORE_LOCAL: '1', RESTORE_MEDIA_DIR: destino }, 'RESTAURAR\n');
+const arvore = (d) => readdirSync(d, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name).slice(d.length)).sort();
+check(daNuvem.status === 0 && JSON.stringify(arvore(destino)) === JSON.stringify(arvore(MEDIA_DIR)) && arvore(destino).every((f) => readFileSync(join(destino, f)).equals(readFileSync(join(MEDIA_DIR, f)))), `restaurado só com o que está na nuvem: todos os ${arvore(destino).length} anexos idênticos${daNuvem.status ? `: ${daNuvem.stdout}${daNuvem.stderr}` : ''}`);
 
 // falha no envio: tenta de novo, depois marca como falho; corrigir e reenviar funciona
 await put({ destinationSecret: 'errado' });
@@ -291,6 +445,12 @@ const gone = await until(async () => (await objs()).objects.every((o) => !o.key.
 const expired = (await http('GET', '/api/backups', undefined, admin)).data.runs.find((r) => r.id === r2.data.id);
 check(!!gone && expired.upload.status === 'expired', 'backups além do prazo são apagados da nuvem');
 check((await objs()).objects.some((o) => o.key.includes(`/${fixed?.label}/`)), 'os mais novos continuam na nuvem');
+const ficaram = await naNuvem();
+check(partesDe(fixed.label).every((p) => ficaram.includes(p)), 'e as partes de anexos que eles usam também, mesmo as que vieram do backup vencido');
+await one(`UPDATE backup_runs SET "uploadedAt" = now() - interval '40 days' WHERE "uploadStatus" = 'done'`);
+await new Promise((r) => setTimeout(r, 3000));
+const restou = (await http('GET', '/api/backups', undefined, admin)).data.runs.filter((r) => r.upload?.status === 'done');
+check(restou.length === 1 && (await objs()).objects.some((o) => o.key.includes(`/${restou[0].label}/`)), 'se os backups pararem, a última cópia da nuvem não é apagada pelo prazo');
 
 // sem criptografia nada vai para a nuvem
 await one(`UPDATE backup_settings SET "ageRecipient" = NULL`);

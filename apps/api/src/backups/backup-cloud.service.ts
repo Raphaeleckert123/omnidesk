@@ -17,6 +17,8 @@ const TICK_MS = Math.max(500, Number(process.env.BACKUP_UPLOAD_TICK_MS) || 30_00
 const PART_BYTES = Math.max(1024, Number(process.env.BACKUP_UPLOAD_PART_BYTES) || 64 << 20);
 /** Espera antes de cada nova tentativa de envio (ms). */
 const RETRY_MS = (process.env.BACKUP_UPLOAD_RETRY_MS ?? '60000,300000,1800000,7200000').split(',').map(Number).filter((n) => n > 0);
+/** Pasta das partes de anexos no bucket: ficam fora da pasta de cada backup porque servem a vários. */
+const PARTS_FOLDER = 'anexos';
 export const AGE_RECIPIENT = /^age1[02-9ac-hj-np-z]{58}$/;
 
 /** Provedores com endereço conhecido (o administrador só escolhe e preenche bucket e chaves). */
@@ -206,10 +208,16 @@ export class BackupCloudService implements OnModuleInit, OnModuleDestroy {
     if (!c) return fail('Destino na nuvem não configurado', true);
     if (!run.encrypted) return fail('Backup sem criptografia não é enviado para a nuvem', true);
     const files = [...(run.components ?? []).map((x) => x.file), `manifest_${run.label}.json`, `checksums_${run.label}.sha256`];
-    const missing = files.find((f) => !existsSync(join(config.backupDir!, f)));
+    const parts = run.mediaParts ?? [];
+    const missing = [...parts.map((p) => p.file), ...files].find((f) => !existsSync(join(config.backupDir!, f)));
     if (missing) return fail(`Arquivo ${missing} não está mais no servidor`, true);
     const d = s.destination;
     try {
+      // Partes de anexos: vão uma vez só. As que já estão lá, inteiras, servem também a este backup.
+      for (const p of parts) {
+        const key = `${PARTS_FOLDER}/${p.file}`;
+        if ((await c.size(key)) !== Number(p.bytes)) await c.putFile(key, join(config.backupDir!, p.file), PART_BYTES);
+      }
       // Manifesto por último: quem baixar sabe que o backup está completo se ele estiver lá.
       for (const f of files) await c.putFile(`${run.label}/${f}`, join(config.backupDir!, f), PART_BYTES);
       await this.runs.update(id, {
@@ -228,11 +236,20 @@ export class BackupCloudService implements OnModuleInit, OnModuleDestroy {
     const c = this.client(s);
     const days = s.destination.keepDays ?? 0;
     if (!c || days <= 0) return;
-    const old = await this.runs.find({ where: { uploadStatus: 'done', uploadedAt: LessThan(new Date(Date.now() - days * 86_400_000)), label: Not(IsNull()) }, take: 20 });
+    // O mais recente nunca sai: se os backups pararem de rodar, a última cópia boa continua na nuvem.
+    const [last] = await this.runs.find({ where: { uploadStatus: 'done' }, order: { uploadedAt: 'DESC' }, take: 1 });
+    const old = await this.runs.find({ where: { uploadStatus: 'done', uploadedAt: LessThan(new Date(Date.now() - days * 86_400_000)), label: Not(IsNull()) }, order: { uploadedAt: 'ASC' }, take: 20 });
     for (const run of old) {
+      if (run.id === last?.id) continue;
       try {
         const files = [...(run.components ?? []).map((x) => x.file), `manifest_${run.label}.json`, `checksums_${run.label}.sha256`];
         for (const f of files) await c.delete(`${run.label}/${f}`);
+        // Parte de anexos só sai quando nenhum outro backup que está (ou está indo) para a nuvem precisa dela.
+        const used: { file: string }[] = await this.runs.query(
+          `SELECT DISTINCT p->>'file' AS file FROM backup_runs r, jsonb_array_elements(r."mediaParts") p
+            WHERE r.id <> $1 AND r."uploadStatus" IN ('pending', 'uploading', 'done')`, [run.id]);
+        const keep = new Set(used.map((u) => u.file));
+        for (const p of run.mediaParts ?? []) if (!keep.has(p.file)) await c.delete(`${PARTS_FOLDER}/${p.file}`);
         await this.runs.update(run.id, { uploadStatus: 'expired' });
       } catch (err) {
         this.logger.warn(`Não consegui apagar o backup ${run.label} da nuvem: ${(err as Error).message}`);

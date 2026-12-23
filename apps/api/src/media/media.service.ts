@@ -3,7 +3,7 @@ import { openFile, sealFile } from '../common/crypto.js';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { EntityManager, In, Repository } from 'typeorm';
 import { config } from '../config.js';
@@ -73,7 +73,9 @@ export class MediaService {
     } else {
       const path = join(this.root, key);
       await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, sealFile(buffer), { mode: 0o600 });
+      // Só aparece com o nome definitivo quando está inteiro: o backup nunca copia um anexo pela metade.
+      await writeFile(`${path}.tmp`, sealFile(buffer), { mode: 0o600 });
+      await rename(`${path}.tmp`, path);
     }
 
     const manager = em ?? this.repo.manager;
