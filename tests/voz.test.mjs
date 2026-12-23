@@ -213,7 +213,8 @@ check(end1?.status === 'completed' && end1.talkSeconds >= 1, 'chamada encerrada 
 check(!!end1?.recordingMediaId, 'gravação salva (cifrada) e ligada à chamada');
 st = await ctl('state');
 check(!st.channels.some((c) => c.id === agentChan) && st.bridges.length === 0, 'perna do atendente e ponte encerradas');
-check(st.stored.length === 0, 'gravação apagada do Asterisk depois de copiada');
+// Só sai do Asterisk depois que a gravação e a mensagem estão salvas: pode levar um instante a mais.
+check(!!(await until(async () => (await ctl('state')).stored.length === 0, 'gravação apagada')), 'gravação apagada do Asterisk depois de copiada');
 const m1 = await msgs(ans1.conversationId);
 check(m1.some((m) => m.type === 'call' && /Chamada recebida/.test(m.body)) && m1.some((m) => m.type === 'call' && /Chamada encerrada/.test(m.body)), 'linha do tempo da conversa com início e fim da chamada');
 check(m1.some((m) => m.type === 'audio' && m.internal && m.mediaId), 'gravação anexada como nota interna');
