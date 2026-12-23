@@ -99,6 +99,8 @@ GET    /api/departments                                        login
 POST   /api/departments                                        login perfil:admin
 DELETE /api/departments/:id                                    login perfil:admin
 PATCH  /api/departments/:id                                    login perfil:admin
+GET    /api/engines                                            login perfil:admin
+GET    /api/engines/access                                     login perfil:admin
 GET    /api/flows                                              login perfil:admin
 POST   /api/flows                                              login perfil:admin
 DELETE /api/flows/:id                                          login perfil:admin

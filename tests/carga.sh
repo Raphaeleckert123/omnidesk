@@ -4,7 +4,7 @@
 #   sh tests/carga.sh                          teste completo (uns 10 minutos)
 #   DEGRAUS="100,300" sh tests/carga.sh        escolhe a quantidade de atendentes de cada degrau
 #   ATENDIMENTOS=1000000 sh tests/carga.sh     banco maior (padrão: 200 mil atendimentos, 1,6 milhão de mensagens)
-#   MOTORES=3 sh tests/carga.sh                vários motores (instâncias da API)
+#   MOTORES=3 sh tests/carga.sh                quantidade fixa de motores (padrão: automático, como em produção)
 #   MANTER=1 sh tests/carga.sh                 deixa o ambiente no ar no fim (apagar: sh tests/carga.sh limpar)
 # Rode num servidor igual ao de produção, fora do horário de uso: ele vai usar todo o processador.
 set -eu
@@ -12,6 +12,7 @@ cd "$(dirname "$0")/.."
 export CARGA_PROJETO="${CARGA_PROJETO:-omnidesk-carga}"
 export SAIDA="${SAIDA:-$(pwd)/tests/carga/saida}"
 ENVF="$SAIDA/ambiente"
+[ -z "${MOTORES:-}" ] || export API_ENGINES_MIN="$MOTORES" API_ENGINES_MAX="$MOTORES"
 dc() { docker compose -p "$CARGA_PROJETO" --env-file "$ENVF" -f docker-compose.yml -f tests/carga/compose.yml "$@"; }
 para() { [ -z "${AMOSTRA:-}" ] || kill "$AMOSTRA" 2>/dev/null || true; }
 limpar() { para; [ -f "$ENVF" ] && dc down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf -- "$SAIDA/backups" "$ENVF" "$SAIDA/uso.txt" "$SAIDA/maquina.txt" "$SAIDA/pedir-backup" "$SAIDA/backup-rodando" "$SAIDA/backup-fim" "$SAIDA/pronto"; }
@@ -31,7 +32,7 @@ trap 'exit 130' INT TERM
 if [ ! -f "$SAIDA/pronto" ]; then
   echo "Montando o ambiente isolado..."
   dc build -q api
-  dc up -d --scale api="${MOTORES:-1}" postgres redis api carga backup 2>&1 | tail -n 1
+  dc up -d postgres redis api carga backup 2>&1 | tail -n 1
   i=0; until dc exec -T api wget -qO- http://localhost:3001/api/health >/dev/null 2>&1; do i=$((i + 1)); [ $i -lt 45 ] || { dc logs --tail 30 api; exit 1; }; sleep 2; done
   dc exec -T api node dist/seed.js >/dev/null
   echo "Enchendo o banco com histórico..."

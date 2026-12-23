@@ -42,6 +42,10 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3001
+      # Motores (cópias da API que trabalham ao mesmo tempo): vazio = automático, pelo tamanho do servidor e pelo movimento.
+      API_ENGINES_MIN: ${API_ENGINES_MIN:-}
+      API_ENGINES_MAX: ${API_ENGINES_MAX:-}
+      API_INSTANCES: ${API_INSTANCES:-}
       DATABASE_URL: postgres://omni:${POSTGRES_PASSWORD}@postgres:5432/omni
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       DB_SYNC: "false"

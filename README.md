@@ -201,7 +201,7 @@ tests/   testes de ponta a ponta (fluxo, segurança e fase 2) e um servidor fals
 ```
 
 - O painel chama `/api/*` no próprio domínio e o Next.js repassa para a API (por isso o cookie pode ser `SameSite=Strict`).
-- Tempo real via Socket.IO com **adapter Redis**: dá para rodar várias instâncias da API atrás de um balanceador.
+- Tempo real via Socket.IO com **adapter Redis**: várias instâncias da API (motores) trabalham juntas. A quantidade é automática, conforme o movimento e o tamanho do servidor (`src/engines`), com aviso quando é hora de aumentar a máquina.
 - Canais são plugáveis: `ConversationsService.handleInbound()` recebe mensagens de qualquer canal e
   `ChannelDispatcher` entrega as respostas. Para um canal novo (Instagram, Telegram, e-mail...), basta um
   controlador de entrada e um `case` no dispatcher.
@@ -287,9 +287,11 @@ node api-webhooks.test.mjs              # API pública, chaves, permissões e we
 node canais.test.mjs                    # Telegram, Messenger, Instagram e e-mail (IMAP/SMTP de teste)
 node voz.test.mjs                       # PABX (precisa do Asterisk falso: node mock-ari.mjs; veja tests/ci.sh)
 node voz-carga.mjs                      # carga do PABX (CARGA_ATENDENTES, CARGA_CHAMADAS, CARGA_POR_SEGUNDO)
+node voz-numero.test.mjs                # número de saída por ramal, telefone de mesa ligando para fora, endereço e trava (API com VOIP_DEVICE_NETS)
+node motores.test.mjs                   # escala automática: regra de decisão e processos de verdade, sem perder pedido (com a API desligada)
 node escala.test.mjs                    # vários atendentes no mesmo IP, limites por pessoa e listas atualizadas pelo tempo real
 sh carga.sh                             # teste de carga completo num ambiente separado (Docker), com backup rodando e gráficos
-sh producao.test.sh                     # Compose e Caddy de produção: sobem sem os itens opcionais e com várias instâncias
+sh producao.test.sh                     # Compose e Caddy de produção: sobem sem os itens opcionais e com vários motores
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
 node voz-linha.test.mjs                 # diagnóstico das linhas: registro, resposta da operadora e última falha
 node endurecimento.test.mjs             # tentativas com sessão aberta, renovação simultânea, reset do 2FA, conta do admin da plataforma

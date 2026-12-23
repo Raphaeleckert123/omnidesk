@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, Textarea } from '@/components/ui';
 import { api } from '@/lib/api';
-import { useSocketEvent } from '@/lib/socket';
+import { useReconnected, useSocketEvent } from '@/lib/socket';
 
 export interface AiBreakerStatus {
   active: boolean; auto: boolean; queueAbove: number; recoverBelow: number; tokensPerHour: number; turnsPer10Min: number; cooldownMin: number; message: string;
@@ -17,6 +17,7 @@ export function useAiBreaker() {
   const load = useCallback(() => { api.get<AiBreakerStatus>('/ai/breaker').then(setSt).catch(() => {}); }, []);
   useEffect(load, [load]);
   useSocketEvent('ai_breaker', load);
+  useReconnected(load);
   return { st, load, setSt };
 }
 

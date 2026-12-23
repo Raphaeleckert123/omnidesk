@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Card, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { duration, timeAgo } from '@/lib/format';
-import { useSocketEvent } from '@/lib/socket';
+import { useReconnected, useSocketEvent } from '@/lib/socket';
 import type { UserRow } from '@/lib/types';
 
 interface Summary {
@@ -41,6 +41,7 @@ export default function DashboardPage() {
     return () => clearInterval(id);
   }, [load]);
   useSocketEvent('conversation', schedule);
+  useReconnected(schedule);
 
   if (!data) return <p className="text-sm text-slate-500">Carregando...</p>;
   const t = data.totals;

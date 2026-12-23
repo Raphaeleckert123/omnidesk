@@ -8,7 +8,7 @@ import type { RTCSession } from 'jssip/lib/RTCSession';
 import type { UA } from 'jssip/lib/UA';
 import { api, ApiError } from './api';
 import { fixSdpAddress, sipSocketUrl } from './origin';
-import { useSocketEvent } from './socket';
+import { useReconnected, useSocketEvent } from './socket';
 import type { Extension, MonitorMode, VoiceMe } from './types';
 
 interface Softphone { wsUrl: string; uri: string; username: string; authorizationUser?: string; password: string; displayName: string; iceServers: RTCIceServer[] }
@@ -191,6 +191,8 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     api.get<VoiceMe>('/voice/me').then(setMe).catch(() => setMe(null));
   }, []);
+  // Falhou ao voltar: fica o que já estava na tela, para o telefone não sumir no meio de uma ligação.
+  useReconnected(useCallback(() => { api.get<VoiceMe>('/voice/me').then(setMe).catch(() => {}); }, []));
   useSocketEvent<VoiceMe>('voice_state', useCallback((s) => setMe(s), []));
   // Ligação discada no telefone de mesa e recusada pela central: o aparelho só dá sinal de ocupado, o motivo aparece aqui.
   useSocketEvent<{ text: string }>('voice_notice', useCallback((n) => setError(n.text), []));

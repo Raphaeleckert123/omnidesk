@@ -20,4 +20,5 @@ ENV MEDIA_DIR=/app/storage
 USER node
 EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- http://localhost:3001/api/health || exit 1
-CMD ["node", "dist/main.js"]
+# Atende a porta e liga ou desliga motores (dist/main.js) conforme o uso; num servidor pequeno, roda um motor só, direto.
+CMD ["node", "dist/start.js"]

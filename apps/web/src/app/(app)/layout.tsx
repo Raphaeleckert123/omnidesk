@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import {
   IconChart, IconChevronLeft, IconChevronRight, IconIdCard, IconInbox, IconLogout, IconTruck, IconMegaphone, IconMonitor,
   IconMoon, IconPhone, IconSettings, IconSun, IconTarget,
@@ -11,6 +11,7 @@ import { PhoneDock, PhoneStatusButton } from '@/components/PhoneWidget';
 import { WaCallDock } from '@/components/WaCallDock';
 import { CodeCallCenter } from '@/components/code-call';
 import { DeskMovedNotice } from '@/components/desk-moved';
+import { ServerNotice } from '@/components/server-notice';
 import { NotificationInvite, NotificationWatcher } from '@/components/notifications';
 import { SoundAlerts } from '@/components/sound-alerts';
 import { Avatar, cx } from '@/components/ui';
@@ -20,7 +21,7 @@ import { canSee, NO_PLATFORM, SETTINGS_GROUPS } from '@/lib/settings-menu';
 import { PhoneProvider } from '@/lib/phone';
 import { AiBreakerBanner } from '@/components/ai-breaker';
 import { IncidentBanner } from '@/components/incident';
-import { SocketProvider, useSocket, useSocketEvent } from '@/lib/socket';
+import { SocketProvider, useReconnected, useSocket, useSocketEvent } from '@/lib/socket';
 import { playSound } from '@/lib/sounds';
 import { useTheme, type ThemeMode } from '@/lib/theme';
 import { ROLE_LABEL, type Role } from '@/lib/types';
@@ -60,8 +61,9 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 }
 
 function Shell({ children }: { children: ReactNode }) {
-  const { user, logout, setUser } = useAuth();
+  const { user, logout, setUser, reload } = useAuth();
   const { connected } = useSocket();
+  useReconnected(useCallback(() => reload().catch(() => {}), [reload]));
   const pathname = usePathname();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -170,7 +172,7 @@ function Shell({ children }: { children: ReactNode }) {
             </div>
           )}
           {!collapsed && <NotificationInvite />}
-          {!collapsed && user?.role === 'admin' && <DeskMovedNotice />}
+          {!collapsed && user?.role === 'admin' && <><DeskMovedNotice /><ServerNotice /></>}
           <div className={cx('flex gap-1', collapsed && 'flex-col')}>
             <button onClick={toggleStatus} disabled={busy} title={available ? 'Disponível (clique para pausar)' : 'Em pausa (clique para ficar disponível)'}
               className={cx('flex flex-1 items-center gap-2 rounded-md py-1.5 text-[13px] font-medium transition', collapsed ? 'justify-center px-2' : 'px-2.5',

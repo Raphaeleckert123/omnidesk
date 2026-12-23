@@ -5,12 +5,12 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, ErrorText, Modal, Select } from '@/components/ui';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { dateTime } from '@/lib/format';
 import { markSelfAssigned } from '@/lib/notifications';
 import { usePhone } from '@/lib/phone';
-import { useSocketEvent } from '@/lib/socket';
+import { useReconnected, useSocketEvent } from '@/lib/socket';
 import { isSupervisor, PRIORITY_LABEL, STATUS_LABEL, type ConversationEventRow, type ConversationView, type Message } from '@/lib/types';
 import { STATUS_COLOR } from './shared';
 import { Bubble } from './message-bubble';
@@ -60,19 +60,28 @@ export function ConversationPanel({ id, onChanged, onGone }: { id: string; onCha
   const phone = usePhone();
   const [calling, setCalling] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const loaded = useRef(false);
   const stickRef = useRef(true); // a lista está "colada" no fim? (para rolar quando uma imagem termina de carregar)
 
   const reload = useCallback(async () => {
     try {
       const [c, m] = await Promise.all([api.get<ConversationView>(`/conversations/${id}`), api.get<Message[]>(`/conversations/${id}/messages`)]);
       setConv(c);
-      setMessages(m);
-    } catch {
-      onGone(); // perdeu acesso (ex.: transferida para outra pessoa)
+      loaded.current = true;
+      // Mensagem que chegou ao vivo depois que o servidor montou a resposta continua na tela.
+      setMessages((prev) => {
+        const ids = new Set(m.map((x) => x.id)), last = m.at(-1)?.createdAt ?? '';
+        return [...m, ...prev.filter((x) => !ids.has(x.id) && x.createdAt > last)];
+      });
+    } catch (err) {
+      // Com a conversa na tela, só sai dela quem perdeu o acesso (ex.: transferida para outra pessoa); rede fora do ar, não.
+      if (loaded.current && !(err instanceof ApiError && (err.status === 403 || err.status === 404))) return;
+      onGone();
     }
   }, [id, onGone]);
 
   useEffect(() => { void reload(); }, [reload]);
+  useReconnected(reload);
   useEffect(() => { stickRef.current = true; bottomRef.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
 
   useSocketEvent<{ conversationId: string; message: Message }>('message', useCallback(({ conversationId, message }) => {

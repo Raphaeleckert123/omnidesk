@@ -18,6 +18,7 @@ export default function SettingsPage() {
     if (user?.role !== 'admin') return;
     api.get<{ canManage: boolean }>('/backups/access').then((r) => setPlatform((p) => ({ ...p, backups: r.canManage }))).catch(() => {});
     api.get<{ canManage: boolean }>('/platform/access').then((r) => setPlatform((p) => ({ ...p, clients: r.canManage }))).catch(() => {});
+    api.get<{ canView: boolean }>('/engines/access').then((r) => setPlatform((p) => ({ ...p, server: r.canView }))).catch(() => {});
   }, [user?.role]);
   if (!user) return null;
 

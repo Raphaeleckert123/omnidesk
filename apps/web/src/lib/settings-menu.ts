@@ -18,11 +18,11 @@ export interface SettingsItem {
   /** Se definida, vale no lugar do perfil: o administrador pode liberar ou retirar por usuário. */
   perm?: string;
   /** Só para quem administra o servidor inteiro; cada tela tem a sua regra. */
-  platform?: 'backups' | 'clients';
+  platform?: 'backups' | 'clients' | 'server';
 }
 
-export interface PlatformAccess { backups: boolean; clients: boolean }
-export const NO_PLATFORM: PlatformAccess = { backups: false, clients: false };
+export interface PlatformAccess { backups: boolean; clients: boolean; server: boolean }
+export const NO_PLATFORM: PlatformAccess = { backups: false, clients: false, server: false };
 
 export const SETTINGS_GROUPS: { title: string; items: SettingsItem[] }[] = [
   { title: 'Telefone e canais', items: [
@@ -60,6 +60,7 @@ export const SETTINGS_GROUPS: { title: string; items: SettingsItem[] }[] = [
     { href: '/admin/privacy', label: 'Privacidade (LGPD)', icon: IconLock, roles: ['admin'], hint: 'Prazo para apagar dados, exportar e anonimizar clientes', words: 'lgpd apagar dados retencao prazo anonimizar exportar excluir cliente' },
     { href: '/admin/integrations', label: 'Integrações (API)', icon: IconCode, roles: ['admin'], hint: 'Ligar outros sistemas (ERP, CRM) ao OmniDesk', words: 'api chave erp webhook sistema externo integrar token' },
     { href: '/admin/backups', label: 'Backups', icon: IconDatabase, roles: ['admin'], platform: 'backups', hint: 'Cópia de segurança e restauração', words: 'backup copia restaurar recuperar nuvem seguranca' },
+    { href: '/admin/server', label: 'Servidor', icon: IconBolt, roles: ['admin'], platform: 'server', hint: 'Quanto o sistema está trabalhando e se já é hora de aumentar a máquina', words: 'motor motores processador cpu memoria lento lentidao desempenho capacidade escala escalabilidade limite' },
     { href: '/admin/clients', label: 'Empresas clientes', icon: IconBuilding, roles: ['admin'], platform: 'clients', hint: 'Criar, acompanhar o uso e suspender as empresas que você atende', words: 'plataforma cliente empresa revenda suspender reativar consumo cobranca mensalidade' },
   ] },
 ];

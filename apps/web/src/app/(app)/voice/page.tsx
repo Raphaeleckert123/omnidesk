@@ -9,7 +9,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { dateTime, duration } from '@/lib/format';
 import { requestOpenConversation } from '@/lib/phone';
-import { useSocketEvent } from '@/lib/socket';
+import { useReconnected, useSocketEvent } from '@/lib/socket';
 import { INTERNAL_CALL_LABEL, isSupervisor, VOICE_STATUS_LABEL, type InternalCallRow, type VoiceBoard, type VoiceCallbackRow, type VoiceCallRow, type VoiceCallView } from '@/lib/types';
 
 const STATUS_COLOR: Record<string, 'gray' | 'green' | 'yellow' | 'blue' | 'red' | 'purple'> = {
@@ -63,6 +63,7 @@ export default function VoicePage() {
   }, [loadBoard, loadHistory, loadCallbacks]);
   useSocketEvent<VoiceBoard>('voice_board', useCallback((b) => { setBoard(b); loadCallbacks(); }, [loadCallbacks]));
   useSocketEvent('connect', loadBoard);
+  useReconnected(useCallback(() => { loadHistory(); loadCallbacks(); }, [loadHistory, loadCallbacks]));
   // Ligação interna terminou: a gravação chega logo depois.
   useSocketEvent<{ status: string }>('voice_internal', useCallback((e) => { if (e.status === 'ended') setTimeout(loadHistory, 1500); }, [loadHistory]));
 

@@ -20,7 +20,7 @@ await startMock(4010);
 
 // ---- Medidas do degrau atual
 let m = null;
-const zera = () => { m = { t: {}, erros: {}, pedidos: 0, inicio: Date.now(), msgs: 0 }; };
+const zera = () => { m = { t: {}, erros: {}, voltas: 0, pedidos: 0, inicio: Date.now(), msgs: 0 }; };
 zera();
 const anota = (k, ms) => { (m.t[k] ??= []).push(ms); };
 async function http(kind, method, path, { body, token, ip, raw, headers, api = APIS[volta++ % APIS.length] } = {}) {
@@ -96,7 +96,13 @@ class Atendente {
         else if (data.startsWith('40/agents')) { clearTimeout(prazo); ok(); }
         else if (data.startsWith('42/agents,')) { const [ev, p] = JSON.parse(data.slice(10)); this.evento(ev, p); }
       };
-      ws.onclose = () => { if (this.vivo) { m.erros['socket caiu'] = (m.erros['socket caiu'] ?? 0) + 1; } };
+      // Como o painel: caiu (motor desligado ou telas redivididas), volta sozinho em 1 a 3 segundos.
+      ws.onclose = () => {
+        if (!this.vivo || this.ws !== ws) return;
+        m.voltas++;
+        const tenta = () => { if (this.vivo) this.conecta().catch(() => setTimeout(tenta, 1000 + Math.random() * 2000)); };
+        setTimeout(tenta, 500 + Math.random() * 1000);
+      };
       ws.onerror = () => erro(new Error('socket recusado'));
     });
   }
@@ -161,11 +167,12 @@ for (const n of DEGRAUS) {
   const u = uso(ini, fim), s = (fim - ini) / 1000;
   const errosN = Object.values(r.erros).reduce((a, b) => a + b, 0);
   const linha = { nome: NOME, motores: APIS.length, inicio: ini, fim, atendentes: n, painel: PAINEL, mesmoIp: MESMO_IP, backup: BACKUP ? estadoBackup() : 'não', pedidosPorSegundo: Math.round(r.pedidos / s), mensagensPorMinuto: Math.round(r.msgs / s * 60),
-    tempos: Object.fromEntries(Object.entries(r.t).map(([k, v]) => [k, { n: v.length, p50: Math.round(pct(v, 0.5)), p95: Math.round(pct(v, 0.95)), p99: Math.round(pct(v, 0.99)) }])), erros: r.erros, erroPct: +(errosN / Math.max(1, r.pedidos) * 100).toFixed(2), uso: u, loginP95: Math.round(pct(login, 0.95)) };
+    tempos: Object.fromEntries(Object.entries(r.t).map(([k, v]) => [k, { n: v.length, p50: Math.round(pct(v, 0.5)), p95: Math.round(pct(v, 0.95)), p99: Math.round(pct(v, 0.99)) }])), erros: r.erros, reconexoes: r.voltas, erroPct: +(errosN / Math.max(1, r.pedidos) * 100).toFixed(2), uso: u, loginP95: Math.round(pct(login, 0.95)) };
   linhas.push(linha); appendFileSync('/saida/resultados.jsonl', JSON.stringify(linha) + '\n');
   console.log(`\n${n} atendentes${BACKUP ? ` (backup: ${linha.backup})` : ''} · ${linha.pedidosPorSegundo} pedidos/s · ${linha.mensagensPorMinuto} mensagens/min · erros ${linha.erroPct}% · preparado em ${((ini - t0) / 1000).toFixed(0)} s`);
   for (const [k, v] of Object.entries(linha.tempos)) console.log(`   ${k.padEnd(32)} p50 ${String(v.p50).padStart(5)} ms  p95 ${String(v.p95).padStart(5)} ms  p99 ${String(v.p99).padStart(5)} ms  (${v.n})`);
   if (errosN) console.log('   erros:', JSON.stringify(r.erros));
+  if (r.voltas) console.log(`   telas que trocaram de motor e voltaram sozinhas: ${r.voltas}`);
   console.log('   processador:', Object.entries(u).map(([k, v]) => `${k} ${v.cpu}%`).join(' · ') || 'sem medida');
   const lento = linha.tempos['resposta do atendente']?.p95 ?? 99999;
   if (process.env.PARAR !== '0' && (lento > 3000 || linha.erroPct > 5)) { console.log(`\nLimite encontrado em ${n} atendentes (${lento > 3000 ? 'resposta acima de 3 s' : 'mais de 5% de erros'}).`); break; }

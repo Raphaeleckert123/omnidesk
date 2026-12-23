@@ -673,16 +673,26 @@ a cada 30 s em cada uma (ritmo bem acima do comum). O tempo é o de enviar uma r
 Com 3 motores, 200 atendentes de chat, 250 no telefone (248 ligações ao mesmo tempo) e o backup rodando, tudo na mesma
 máquina: 139 ms, nenhum erro, e todas as ligações atendidas e gravadas (Asterisk simulado).
 
-**Ligar mais motores.** Cada um usa cerca de um núcleo, então um só não aproveita um servidor de vários. No `.env`:
+**Motores automáticos.** Cada motor usa cerca de um núcleo, então um só não aproveita um servidor de vários. O sistema cuida
+disso sozinho:
 
-```
-API_INSTANCES=3
-API_PORTS=3011-3013
-API_UPSTREAMS=127.0.0.1:3011 127.0.0.1:3012 127.0.0.1:3013
-```
+- **Liga mais um** quando a ocupação média dos motores passa de 70% por 2 minutos.
+- **Desliga um** depois de 30 minutos em que o movimento caberia folgado nos outros. Nunca o que comanda as ligações. As
+  telas dos atendentes que estavam nele reconectam sozinhas em segundos, aos poucos.
+- **Repõe** o motor que parar por defeito, com os outros atendendo.
+- **O máximo sai do tamanho do servidor**, deixando núcleo para o banco e para o Asterisk: 4 núcleos = 3 motores,
+  8 núcleos = 6, e nunca mais de 8. Com 1 ou 2 núcleos, ou pouca memória, fica em um.
+- **Quando já não adianta** (todos cheios, processador do servidor no limite ou falta de memória), avisa no menu de quem
+  administra o servidor: *hora de aumentar o servidor*. Motor novo não cria processador; só usa o que está sobrando.
 
-O Caddy divide as pessoas entre eles e, se um parar, manda para os outros. Deixe pelo menos um núcleo para o banco e outro
-para o Asterisk. O número não muda sozinho com o movimento.
+Acompanhe em *Configurações → Servidor*: motores ligados, quanto cada um trabalha e as últimas mudanças. Quem vê: as contas
+de `PLATFORM_ADMIN_EMAILS` (ou `BACKUP_ADMIN_EMAILS`); sem nenhuma, os administradores da primeira empresa cadastrada.
+
+Para mandar na quantidade, no `.env`: `API_ENGINES_MAX=1` deixa um só; `API_ENGINES_MIN=2` nunca desce de dois (um segura o
+outro se cair); mínimo e máximo iguais deixam a quantidade fixa.
+
+O modo antigo, com um contêiner por motor (`API_INSTANCES`, `API_PORTS`, `API_UPSTREAMS`), continua funcionando e desliga o
+automático. Para passar ao automático, esvazie as três variáveis e rode `omni up -d`.
 
 **Áudio de verdade** (Asterisk 20 com ligações SIP dos dois lados, G.711, ponte e gravação, na mesma máquina): 80 ligações
 usaram 0,7 núcleo, 160 usaram 1,2 e 320 usaram 2, sem perder pacotes. Atendente no navegador usa WebRTC, que é cifrado e
@@ -698,8 +708,8 @@ Relatórios, medidos com 1 milhão de ligações num ano na mesma máquina: hoje
 
 Para ir além de um servidor:
 
-1. **Mais instâncias da API** (os motores acima). Uma delas recebe os eventos do Asterisk (eleição no Redis; se cair,
-   outra assume em até 15 s); a distribuição usa trava no Redis, então duas instâncias nunca oferecem a mesma chamada.
+1. **Mais motores** (acima). Um deles recebe os eventos do Asterisk (eleição no Redis; se cair,
+   outro assume em até 15 s); a distribuição usa trava no Redis, então dois motores nunca oferecem a mesma chamada.
 2. **Mais servidores Asterisk**: `ARI_URL=http://asterisk1:8088,http://asterisk2:8088`. Cada chamada fica no
    Asterisk por onde entrou.
 3. **Kamailio na frente** (o desenho de call center grande), abaixo.

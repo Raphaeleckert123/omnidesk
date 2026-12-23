@@ -43,6 +43,7 @@ import { RoutingService } from './conversations/routing.service.js';
 import { DashboardController } from './dashboard/dashboard.controller.js';
 import { DatabaseModule } from './database.module.js';
 import { DepartmentsController } from './departments/departments.controller.js';
+import { EnginesController } from './engines/engines.controller.js';
 import { HealthController } from './health.controller.js';
 import { FlowEngine } from './flows/flow-engine.service.js';
 import { FlowsController } from './flows/flows.controller.js';
@@ -110,7 +111,7 @@ import { TenantStatusService } from './common/tenant-status.service.js';
     ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 120 }]),
   ],
   controllers: [
-    HealthController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
+    HealthController, EnginesController, AuthController, UsersController, DepartmentsController, ChannelsController, QuickRepliesController,
     ConversationsController, WhatsAppCallsController, SuppliersController, ReportsController, DashboardController, AuditController, WebchatController, WhatsAppController, TelegramController, MetaMessagingController,
     FlowsController, SettingsController, MediaController, AiController, UnansweredController, AiBreakerController, IncidentController, AiToolsController, VoiceController, VoiceQueuesController, IntercomController, BackupsController,
     AutomationController, CustomersController, TagsController, ConversationCustomerController, CampaignsController, PrivacyController, PrivacyPageController, IntegrationsController, PublicApiController, PlatformController,

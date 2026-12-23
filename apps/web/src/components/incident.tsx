@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, Textarea } from '@/components/ui';
 import { api } from '@/lib/api';
-import { useSocketEvent } from '@/lib/socket';
+import { useReconnected, useSocketEvent } from '@/lib/socket';
 
 interface Incident { id: string; title: string; message: string; expectedAt: string | null; source: 'manual' | 'queue'; startedAt: string; resolvedAt?: string | null; notified?: number; notifyFailed?: number }
 interface Status {
@@ -20,6 +20,7 @@ function useIncident() {
   const load = useCallback(() => { api.get<Status>('/incidents').then(setSt).catch(() => {}); }, []);
   useEffect(load, [load]);
   useSocketEvent('incident', load);
+  useReconnected(load);
   return { st, setSt, load };
 }
 

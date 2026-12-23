@@ -7,7 +7,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { duration } from '@/lib/format';
 import { requestOpenConversation } from '@/lib/phone';
-import { useSocketEvent } from '@/lib/socket';
+import { useReconnected, useSocketEvent } from '@/lib/socket';
 import { playSound } from '@/lib/sounds';
 
 interface WaCall {
@@ -50,7 +50,9 @@ export function WaCallDock() {
   }, []);
   useEffect(() => cleanup, [cleanup]);
 
-  useEffect(() => { api.get<WaCall[]>('/whatsapp-calls/active').then(setRinging).catch(() => {}); }, []);
+  const loadRinging = useCallback(() => { api.get<WaCall[]>('/whatsapp-calls/active').then(setRinging).catch(() => {}); }, []);
+  useEffect(loadRinging, [loadRinging]);
+  useReconnected(loadRinging);
 
   useSocketEvent<WaCall>('wa_call', useCallback((c) => {
     if (c.status === 'ringing') {

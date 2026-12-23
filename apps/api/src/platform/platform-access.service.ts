@@ -24,6 +24,12 @@ export class PlatformAccessService {
     return !!u && emails.includes(u.email.toLowerCase());
   }
 
+  /** Movimento do servidor (só leitura). Sem ninguém indicado no .env, vale o administrador da empresa dona da instalação. */
+  async canSeeServer(user: AuthUser): Promise<boolean> {
+    if (config.platformAdminEmails.length) return this.isAdmin(user);
+    return user.role === 'admin' && (await this.ownerTenantId()) === user.tenantId;
+  }
+
   /** E-mail reservado no .env a quem administra o servidor (backups ou empresas clientes). */
   isReservedEmail(email: string) {
     const e = email.toLowerCase().trim();

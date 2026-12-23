@@ -11,6 +11,7 @@ import { isPanelAllowed, isPublicPath, PANEL_DENIED, panelRestricted, trustProxy
 import helmet from 'helmet';
 import { join } from 'node:path';
 import { AppModule } from './app.module.js';
+import { managed, startEngine, trackRequests } from './engines/engine.js';
 import { FileLogger } from './common/file-logger.js';
 import { RedisIoAdapter } from './realtime/redis-io.adapter.js';
 
@@ -27,6 +28,7 @@ async function bootstrap() {
   // Confia apenas em proxies da rede local (Caddy, Next.js) para obter o IP real do cliente.
   app.set('trust proxy', trustProxy);
   app.disable('x-powered-by');
+  if (managed) app.use(trackRequests);
 
   // Abuso: IP já sinalizado fica bloqueado por um tempo, sem aviso: as respostas passam a demorar e vêm como 404 comum.
   // Caminhos de varredura que não existem aqui também sinalizam o IP; arquivos de configuração "existem" com conteúdo de isca.
@@ -106,6 +108,17 @@ async function bootstrap() {
   app.use(notFound);
   app.use(onError);
 
+  // O proxy guarda a conexão ociosa por 2 minutos. Se a API fechasse antes (o padrão do Node são 5 s), um envio que caísse
+  // no mesmo instante voltaria com erro 502.
+  app.getHttpServer().keepAliveTimeout = 125_000;
+
+  // Com gerente, é ele quem atende a porta da API e entrega as conexões; aqui só uma porta interna qualquer.
+  if (managed) {
+    await app.listen(0, '127.0.0.1');
+    startEngine(app, io);
+    return;
+  }
+
   // '::' aceita IPv6 e IPv4 (dual-stack). Em sistemas sem IPv6, cai para só IPv4.
   const host = process.env.HOST;
   try {
@@ -115,6 +128,7 @@ async function bootstrap() {
     logger.warn('IPv6 indisponível neste sistema; escutando só em IPv4');
     await app.listen(config.port, '0.0.0.0');
   }
+  startEngine(app, io);
   logger.log(`API ouvindo em http://localhost:${config.port}/api`);
 }
 

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, Textarea } from '@/components/ui';
 import { api } from '@/lib/api';
-import { useSocketEvent } from '@/lib/socket';
+import { useReconnected, useSocketEvent } from '@/lib/socket';
 
 interface Flood {
   enabled: boolean; perContactPerMin: number; newPerMin: number; containMin: number; notice: string;
@@ -17,6 +17,7 @@ export function FloodGuardCard() {
   const load = useCallback(() => { api.get<Flood>('/settings/flood').then((r) => setF((cur) => (cur ? { ...cur, containments: r.containments } : r))).catch(() => {}); }, []);
   useEffect(() => { api.get<Flood>('/settings/flood').then(setF).catch(() => {}); }, []);
   useSocketEvent('flood_alert', load);
+  useReconnected(load);
   if (!f) return null;
   const num = (k: 'perContactPerMin' | 'newPerMin' | 'containMin') => (
     <Input type="number" min={k === 'containMin' ? 1 : 0} value={f[k]} onChange={(e) => setF({ ...f, [k]: Math.max(0, Number(e.target.value) || 0) })} />

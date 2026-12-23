@@ -179,4 +179,8 @@ export VOIP_SIP_PROXY=127.0.0.1 VOIP_KAMAILIO_SECRET="ci-kam-$(openssl rand -hex
 fresh
 node voz-kamailio.test.mjs
 unset VOIP_SIP_PROXY VOIP_KAMAILIO_SECRET
+# Escala automática: regra de decisão e gerente com processos de verdade (usa o banco e o usuário do último "fresh").
+fresh
+stop_api
+node motores.test.mjs
 echo "Todos os testes de ponta a ponta passaram."

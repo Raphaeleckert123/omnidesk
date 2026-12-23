@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Input, Select } from '@/components/ui';
 import { api } from '@/lib/api';
 import { dateTime } from '@/lib/format';
-import { useSocketEvent } from '@/lib/socket';
+import { useReconnected, useSocketEvent } from '@/lib/socket';
 
 interface Line { channelId: string; name: string; numbers: { number: string; label?: string }[]; defaultNumber: string; outbound: boolean }
 interface Desk { configured: boolean; online: boolean | null; ip: string | null; usualIp: string | null; seenAt: string | null; moved: boolean; locked: boolean }
@@ -46,6 +46,7 @@ export function Extensions({ version }: { version: unknown }) {
   // `version` muda quando uma linha é salva: os números dela podem ter mudado.
   useEffect(load, [load, version]);
   useSocketEvent('desk_phones', load);
+  useReconnected(load);
 
   const run = async (fn: () => Promise<Data>) => {
     setBusy(true);
