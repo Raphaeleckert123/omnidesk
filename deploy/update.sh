@@ -189,11 +189,14 @@ $C up -d --remove-orphans >>"$LOG" 2>&1 || rollback "os containers não subiram"
 say "4/4 Esperando a API responder (migrações do banco rodam agora)..."
 wait_api || rollback "a API não respondeu em ${UPDATE_HEALTH_WAIT:-300}s"
 
-# O serviço de backup lê o script só quando inicia: sem isto continuaria na versão antiga. Se houver um backup rodando,
+# Os serviços de backup leem o script só quando iniciam: sem isto continuariam na versão antiga. Se houver um backup rodando,
 # espera terminar (até 1 hora).
 if $C ps --services --status running 2>/dev/null | grep -qx backup; then
   $C exec -T backup timeout 3600 flock /backups/.trava true >>"$LOG" 2>&1 || true
   $C restart backup >>"$LOG" 2>&1 || say "    não consegui reiniciar o serviço de backup; rode: $C restart backup"
+fi
+if $C ps --services --status running 2>/dev/null | grep -qx wal; then
+  $C restart wal >>"$LOG" 2>&1 || say "    não consegui reiniciar a cópia contínua do banco; rode: $C restart wal"
 fi
 
 docker image prune -f >/dev/null 2>&1 || true   # remove as imagens antigas que sobraram

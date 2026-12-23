@@ -90,7 +90,7 @@ O PABX é um Asterisk que só cuida do áudio; a API decide URA, filas e transfe
 - Modo incidente (aviso automático de falha em massa) e limite ao puxar da fila.
 - Gravação e ligação de saída pelo WhatsApp.
 - Agenda com Google/Microsoft/CalDAV, empresas e oportunidades no CRM, automações por evento.
-- Redundância: rodar mais de uma cópia da API (Socket.IO via Redis, trava de líder para tarefas de fundo, mídias em S3) e receitas de alta disponibilidade.
+- Redundância: já há vários motores da API na mesma máquina, que se substituem sozinhos, e cópia contínua do banco. Falta um segundo servidor de prontidão (banco réplica) e a troca automática entre eles.
 
 ## 6. Riscos conhecidos a ter em mente
 

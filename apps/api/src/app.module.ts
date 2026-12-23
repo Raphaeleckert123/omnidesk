@@ -21,6 +21,7 @@ import { AuditService } from './audit/audit.service.js';
 import { BackupsController } from './backups/backups.controller.js';
 import { BackupsService } from './backups/backups.service.js';
 import { BackupCloudService } from './backups/backup-cloud.service.js';
+import { ContinuousCopyService } from './backups/continuous-copy.service.js';
 import { AuthController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
 import { LoginGuardService } from './auth/login-guard.service.js';
@@ -123,7 +124,7 @@ import { TenantStatusService } from './common/tenant-status.service.js';
     { provide: APP_GUARD, useClass: RolesGuard },
     RedisService, AbuseGuardService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, HistoryService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, EmbeddedSignupService, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
-    FlowEngine, MediaService, InboundGuardService, FloodGuardService, IncidentService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, UnansweredService, BackupsService, BackupCloudService,
+    FlowEngine, MediaService, InboundGuardService, FloodGuardService, IncidentService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, UnansweredService, BackupsService, BackupCloudService, ContinuousCopyService,
     AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, VoiceReportScheduleService, VoiceQueuesService, VoiceMetricsService, VoiceAnalyticsService, VoiceMonitorService, CodeCallService, InternalCallsService, DeskPhoneService, DeskWatchService, ExtensionsService, LineStatusService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],
 })

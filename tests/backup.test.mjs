@@ -354,6 +354,7 @@ check(existsSync(join(BACKUP_DIR, `manifest_${label}.json`)), 'backups recentes 
 const S3 = { port: 4050, accessKey: 'bk-access', secretKey: 'bk-secret' };
 const mock = await startMockS3(S3);
 const objs = async () => (await (await fetch(`http://127.0.0.1:${S3.port}/_control/objects`)).json());
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 30000) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) return null; await new Promise((r) => setTimeout(r, 300)); } };
 const dest = (over = {}) => ({ type: 's3', provider: 'other', endpoint: `http://localhost:${S3.port}`, region: 'us-east-1', bucket: 'bkp', prefix: 'omni', accessKey: S3.accessKey, pathStyle: true, keepDays: 30, ...over });
 const put = (body, tk = admin) => http('PUT', '/api/backups/settings', body, tk);
@@ -451,6 +452,67 @@ await one(`UPDATE backup_runs SET "uploadedAt" = now() - interval '40 days' WHER
 await new Promise((r) => setTimeout(r, 3000));
 const restou = (await http('GET', '/api/backups', undefined, admin)).data.runs.filter((r) => r.upload?.status === 'done');
 check(restou.length === 1 && (await objs()).objects.some((o) => o.key.includes(`/${restou[0].label}/`)), 'se os backups pararem, a última cópia da nuvem não é apagada pelo prazo');
+
+// ---- Cópia contínua do banco: cada trecho do diário vai para a nuvem assim que fica pronto. (O serviço que os gera é
+// testado com o Postgres de verdade em continuo.test.sh; aqui a pasta é preenchida à mão.)
+{
+  const SYS = '7000000000000000001', OLD = '6999999999999999999', dir = join(BACKUP_DIR, 'continuo'), here = join(dir, SYS), N = `/bkp/omni/continuo/${SYS}/`;
+  mkdirSync(here, { recursive: true });
+  const seg = (n) => `0000000100000000${n.toString(16).toUpperCase().padStart(8, '0')}`;
+  const trecho = (n) => writeFileSync(join(here, `${seg(n)}.gz.age`), randomBytes(9000));
+  const estado = (over = {}) => writeFileSync(join(dir, 'estado.json'), JSON.stringify({ on: true, system: SYS, checkedAt: new Date().toISOString(), from: '2026-01-02T03:00:00Z', until: new Date().toISOString(), base: null, makingBase: false, encrypted: true, days: 7, error: '', ...over }));
+  const base = (label, n) => { writeFileSync(join(here, `base_${label}.tar.gz.age`), randomBytes(50_000)); writeFileSync(join(here, `base_${label}.json`), JSON.stringify({ label, file: `base_${label}.tar.gz.age`, startWal: seg(n) })); };
+  const nuvem = () => [...mock.objects.keys()].filter((k) => k.startsWith('/bkp/omni/continuo/')).sort();
+  const situacao = async () => (await http('GET', '/api/backups', undefined, admin)).data.continuous;
+  check((await situacao()) === null, 'instalação sem o serviço da cópia contínua: painel não mostra nada');
+
+  trecho(1); trecho(2); base('2026-01-02_030000', 1);
+  writeFileSync(join(here, `${seg(3)}.gz`), 'em claro'); writeFileSync(join(here, `${seg(4)}.gz.age.tmp`), 'pela metade'); writeFileSync(join(here, 'base_2026-01-03_030000.tar.gz.age'), 'ainda sem o diário dela');
+  estado();
+  check(!!(await until(() => nuvem().length === 4)), `cópia-base e trechos na nuvem, e só o que está pronto e cifrado (${nuvem().length})`);
+  check(nuvem().every((k) => mock.objects.get(k).equals(readFileSync(join(here, k.split('/').pop())))), 'conteúdo idêntico ao do servidor');
+  const ordem = mock.puts.filter((k) => k.includes('/continuo/')).map((k) => k.slice(N.length));
+  check(ordem.indexOf('base_2026-01-02_030000.json') > ordem.indexOf('base_2026-01-02_030000.tar.gz.age'), 'o .json da cópia-base vai depois dela: se está lá, está completa');
+  const v = await until(async () => { const x = await situacao(); return x?.cloud?.until ? x : null; });
+  check(v?.on && !v.stopped && v.from === '2026-01-02T03:00:00Z' && Date.now() - Date.parse(v.cloud.until) < 60_000, 'painel mostra desde quando dá para voltar e até onde a nuvem está');
+  check((await http('GET', '/api/backups', undefined, colega)).status === 403, 'outro administrador não vê');
+  let t = Date.now(); trecho(5); estado();
+  check(!!(await until(() => mock.objects.has(`${N}${seg(5)}.gz.age`))) && Date.now() - t < 5000, `trecho novo na nuvem em ${((Date.now() - t) / 1000).toFixed(1)} s`);
+  const vezes = mock.puts.filter((k) => k.endsWith(`${seg(1)}.gz.age`)).length;
+  check(vezes === 1, 'o que já está lá não vai de novo');
+
+  // Nuvem fora do ar: avisa e recupera sozinha
+  await put({ destinationSecret: 'errado' }); trecho(6); estado();
+  check(!!(await until(async () => (await situacao())?.cloud?.error)), 'nuvem recusando: painel mostra o erro');
+  await put({ destinationSecret: S3.secretKey });
+  check(!!(await until(async () => mock.objects.has(`${N}${seg(6)}.gz.age`) && !(await situacao()).cloud.error)), 'volta a enviar sozinha, com o que ficou para trás');
+
+  // Prazo: fica a cópia-base mais nova de antes do prazo e tudo dali para frente
+  rmSync(join(here, 'base_2026-01-03_030000.tar.gz.age'));
+  base('2026-01-09_030000', 5); base('2026-01-16_030000', 7); trecho(7); estado();
+  await until(() => mock.objects.has(`${N}base_2026-01-16_030000.json`) && mock.objects.has(`${N}base_2026-01-09_030000.json`));
+  const dia = 86_400_000, idade = (k, d) => mock.modified.set(k, Date.now() - d * dia);
+  for (const n of [1, 2]) idade(`${N}${seg(n)}.gz.age`, 15);
+  for (const x of ['tar.gz.age', 'json']) { idade(`${N}base_2026-01-02_030000.${x}`, 15); idade(`${N}base_2026-01-09_030000.${x}`, 8); }
+  for (const [d, idd] of [[OLD, 9], ['6888888888888888888', 2]]) { const k = `/bkp/omni/continuo/${d}/${seg(1)}.gz.age`; mock.objects.set(k, Buffer.from('x')); idade(k, idd); }
+  // Venceram também no servidor
+  for (const f of [`${seg(1)}.gz.age`, `${seg(2)}.gz.age`, 'base_2026-01-02_030000.json', 'base_2026-01-02_030000.tar.gz.age']) rmSync(join(here, f));
+  const limpa = await until(() => !nuvem().some((k) => k.includes('2026-01-02') || k.includes(OLD) || k.endsWith(`${seg(1)}.gz.age`) && k.startsWith(N)));
+  check(!!limpa && !nuvem().some((k) => k === `${N}${seg(2)}.gz.age`), 'o que passou do prazo sai da nuvem, inclusive o banco de um servidor antigo');
+  const sobra = nuvem().map((k) => k.slice('/bkp/omni/continuo/'.length));
+  check([5, 6, 7].every((n) => sobra.includes(`${SYS}/${seg(n)}.gz.age`)) && sobra.includes(`${SYS}/base_2026-01-09_030000.json`) && sobra.includes(`6888888888888888888/${seg(1)}.gz.age`), 'fica o necessário para voltar a qualquer instante do prazo, e o banco anterior ainda recente');
+
+  // Chave de acesso que não pode listar: envia mesmo assim e avisa
+  mock.flags.denyList = true; await sleepMs(1500); trecho(8); estado();
+  check(!!(await until(async () => mock.objects.has(`${N}${seg(8)}.gz.age`) && /não pode listar/.test((await situacao()).cloud.error ?? ''))), 'chave sem permissão de listar: envia e avisa que não apaga os antigos');
+  check(mock.puts.filter((k) => k === `${N}${seg(5)}.gz.age`).length === 1, 'e mesmo sem listar não reenvia o que já está lá');
+  mock.flags.denyList = false;
+
+  estado({ checkedAt: new Date(Date.now() - 600_000).toISOString() });
+  check((await situacao()).stopped === true, 'serviço parado: o painel percebe');
+  estado({ on: false }); check((await situacao()).on === false, 'desligada: o painel mostra');
+  rmSync(dir, { recursive: true });
+}
 
 // sem criptografia nada vai para a nuvem
 await one(`UPDATE backup_settings SET "ageRecipient" = NULL`);

@@ -11,6 +11,9 @@ const enc = (v) => encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCo
 export function startMockS3({ port = 4030, accessKey, secretKey, region = 'us-east-1' }) {
   const objects = new Map();
   const puts = []; // o que foi gravado, na ordem
+  const modified = new Map(); // caminho -> quando (o teste pode envelhecer)
+  const flags = { denyList: false };
+  const store = (k, v) => { puts.push(k); objects.set(k, v); modified.set(k, Date.now()); };
   const uploads = new Map(); // uploadId -> { key, parts: Map }
   let nextUpload = 1;
   let rejected = 0;
@@ -49,12 +52,22 @@ export function startMockS3({ port = 4030, accessKey, secretKey, region = 'us-ea
       if (req.method === 'POST') {
         const nums = [...body.toString().matchAll(/<PartNumber>(\d+)<\/PartNumber>/g)].map((m) => Number(m[1]));
         if (!nums.length || nums.some((n, i) => i && n <= nums[i - 1]) || nums.some((n) => !up.parts.has(n))) return fail(400, 'InvalidPart');
-        puts.push(up.key); objects.set(up.key, Buffer.concat(nums.map((n) => up.parts.get(n)))); uploads.delete(q.get('uploadId')); multipart++;
+        store(up.key, Buffer.concat(nums.map((n) => up.parts.get(n)))); uploads.delete(q.get('uploadId')); multipart++;
         res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end('<CompleteMultipartUploadResult><ETag>"mp"</ETag></CompleteMultipartUploadResult>');
       }
       if (req.method === 'DELETE') { uploads.delete(q.get('uploadId')); res.writeHead(204); return res.end(); }
     }
-    if (req.method === 'PUT') { puts.push(key); objects.set(key, body); res.writeHead(200, { ETag: `"${sha(body).slice(0, 32)}"` }); return res.end(); }
+    if (req.method === 'PUT') { store(key, body); res.writeHead(200, { ETag: `"${sha(body).slice(0, 32)}"` }); return res.end(); }
+    if (req.method === 'GET' && q.get('list-type') === '2') {
+      if (flags.denyList) return fail(403, 'AccessDenied');
+      // Páginas pequenas de propósito, para o cliente ter de seguir a continuação.
+      const root = key.endsWith('/') ? key : `${key}/`;
+      const all = [...objects.keys()].filter((k) => k.startsWith(root + (q.get('prefix') ?? ''))).sort().filter((k) => !q.has('continuation-token') || k > q.get('continuation-token'));
+      const page = all.slice(0, 5), more = all.length > page.length;
+      const item = (k) => `<Contents><Key>${k.slice(root.length)}</Key><LastModified>${new Date(modified.get(k)).toISOString()}</LastModified><Size>${objects.get(k).length}</Size></Contents>`;
+      res.writeHead(200, { 'Content-Type': 'application/xml' });
+      return res.end(`<ListBucketResult><IsTruncated>${more}</IsTruncated>${more ? `<NextContinuationToken>${page.at(-1)}</NextContinuationToken>` : ''}${page.map(item).join('')}</ListBucketResult>`);
+    }
     if (req.method === 'GET') {
       const o = objects.get(key);
       if (!o) return fail(404, 'NoSuchKey');
@@ -67,7 +80,7 @@ export function startMockS3({ port = 4030, accessKey, secretKey, region = 'us-ea
     if (req.method === 'DELETE') { objects.delete(key); res.writeHead(204); return res.end(); }
     return fail(405, 'MethodNotAllowed');
   });
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, objects, puts })));
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, objects, puts, modified, flags })));
 }
 
 if (process.argv[1]?.endsWith('mock-s3.mjs')) {

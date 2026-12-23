@@ -3,7 +3,7 @@ import { open } from 'node:fs/promises';
 
 /**
  * Cliente mínimo de armazenamento compatível com S3 (AWS S3, MinIO, Wasabi, Backblaze B2, Cloudflare R2,
- * SeaweedFS...). Só o que o OmniDesk usa: gravar, ler e apagar um objeto, com assinatura AWS v4.
+ * SeaweedFS...). Só o que o OmniDesk usa: gravar, ler, listar e apagar objetos, com assinatura AWS v4.
  * Os arquivos já chegam cifrados (AES-256-GCM) pela API: o provedor guarda só dados ilegíveis.
  */
 export interface S3Config {
@@ -28,12 +28,22 @@ export class S3Error extends Error {
   }
 }
 
+export interface S3Object {
+  /** Sem o prefixo configurado. */
+  key: string;
+  size: number;
+  modified: number;
+}
+
+const unxml = (s: string) => s.replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
 export class S3Client {
   constructor(private readonly c: S3Config) {}
 
-  private url(key: string) {
+  /** Endereço do objeto; null = o próprio bucket (listagem). */
+  private url(key: string | null) {
     const base = new URL(this.c.endpoint);
-    const path = `${this.c.prefix}${key}`;
+    const path = key === null ? '' : `${this.c.prefix}${key}`;
     if (this.c.pathStyle) return new URL(`${base.origin}${base.pathname.replace(/\/$/, '')}/${enc(this.c.bucket)}/${enc(path)}`);
     return new URL(`${base.protocol}//${this.c.bucket}.${base.host}${base.pathname.replace(/\/$/, '')}/${enc(path)}`);
   }
@@ -42,7 +52,7 @@ export class S3Client {
     return (await this.send(method, key, body, query)).body;
   }
 
-  private async send(method: 'PUT' | 'GET' | 'DELETE' | 'HEAD' | 'POST', key: string, body?: Buffer, query: Record<string, string> = {}) {
+  private async send(method: 'PUT' | 'GET' | 'DELETE' | 'HEAD' | 'POST', key: string | null, body?: Buffer, query: Record<string, string> = {}) {
     const url = this.url(key);
     const qs = Object.keys(query).sort().map((k) => `${enc(k).replace(/\//g, '%2F')}=${enc(query[k]).replace(/\//g, '%2F')}`).join('&');
     if (qs) url.search = qs;
@@ -123,6 +133,24 @@ export class S3Client {
       if (err instanceof S3Error && (err.status === 404 || err.status === 403)) return null;
       throw err;
     }
+  }
+
+  /** Todos os objetos que começam com `prefix`. */
+  async list(prefix: string): Promise<S3Object[]> {
+    const out: S3Object[] = [];
+    let token = '';
+    do {
+      const xml = (await this.send('GET', null, undefined, {
+        'list-type': '2', prefix: `${this.c.prefix}${prefix}`, ...(token ? { 'continuation-token': token } : {}),
+      })).body.toString('utf8');
+      for (const [, item] of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+        const field = (n: string) => new RegExp(`<${n}>([^<]*)</${n}>`).exec(item)?.[1] ?? '';
+        const key = unxml(field('Key'));
+        if (key.startsWith(this.c.prefix)) out.push({ key: key.slice(this.c.prefix.length), size: Number(field('Size')), modified: Date.parse(field('LastModified')) });
+      }
+      token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? unxml(/<NextContinuationToken>([^<]+)</.exec(xml)?.[1] ?? '') : '';
+    } while (token);
+    return out;
   }
 
   get(key: string) {

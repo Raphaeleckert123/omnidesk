@@ -189,11 +189,44 @@ key e secret key e use **Salvar e testar destino** (grava, lê e apaga um arquiv
 - Cada backup vai para `BUCKET/PASTA/ROTULO/`, e as partes de anexos, para `BUCKET/PASTA/anexos/`, uma vez só. Arquivos
   grandes sobem em pedaços. Se o envio falha, tenta de novo
   (1 min, 5 min, 30 min, 2 h) e depois marca *Falhou o envio*, com botão **Reenviar**; o backup local continua válido.
-- A secret key fica cifrada no banco. Use uma chave de acesso só com permissão de gravar e apagar naquele bucket.
+- A secret key fica cifrada no banco. Use uma chave de acesso só com permissão de listar, ler, gravar e apagar naquele bucket.
 - *Guardar na nuvem por (dias)* apaga da nuvem os backups mais antigos (0 = nunca apaga). A parte de anexos só sai quando
   nenhum backup de lá precisa dela, e o backup mais recente nunca é apagado. **Não ponha regra de expiração no bucket**:
   ela apagaria partes ainda em uso.
 - O serviço de backup entrega os arquivos ao usuário da API (`BACKUP_FILE_OWNER`, padrão `1000:1000`), que faz o envio.
+
+### Cópia contínua do banco (perder segundos, não um dia)
+
+O backup diário protege até a madrugada. Entre um e outro, o serviço `wal` recebe do Postgres cada mudança do banco, na
+hora em que acontece, e a cada 60 segundos fecha um trecho, cifra, guarda em `backups/continuo/` e a API manda para a
+nuvem. Já vem ligado e não precisa de configuração. Serve para duas coisas:
+
+- **O servidor morreu:** você perde no máximo os últimos minutos de conversas e cadastros, e não o dia inteiro.
+- **Alguém apagou ou estragou dados:** você volta o banco ao instante anterior ao engano, dentro dos últimos 7 dias.
+
+**Administração → Backups** mostra desde quando dá para voltar, até onde a nuvem já tem, e avisa se a cópia parou.
+
+```sh
+sh deploy/restore.sh --momento                                        # até onde dá para voltar
+AGE_KEY=/caminho/omnidesk-backup.key sh deploy/restore.sh --momento "2026-12-15 14:29" --teste   # só confere
+AGE_KEY=/caminho/omnidesk-backup.key sh deploy/restore.sh --momento "2026-12-15 14:29"           # volta de verdade
+```
+
+O horário é o do servidor; `ultimo` no lugar da data vai até a última mudança guardada. O banco é recuperado à parte, com
+o sistema no ar: o comando mostra a última gravação e quantos registros há e **só troca depois que você digita
+RESTAURAR**. O banco que estava em uso fica guardado num volume do Docker, com o nome mostrado no final, até você apagar.
+
+- **Anexos e gravações não entram aqui**, só no backup diário. Se o servidor morrer às 18 h, as conversas do dia voltam, mas
+  os arquivos recebidos desde a madrugada não. Para não depender disso, guarde as mídias num S3 (`MEDIA_S3_*`).
+- **Sem chave pública de criptografia, a cópia fica só no servidor** e não protege contra a perda dele.
+- Uma cópia-base do banco inteiro é refeita a cada 7 dias, no horário do backup, e o que passou do prazo sai do servidor e
+  da nuvem. Por isso o destino precisa permitir **listar** o bucket; sem essa permissão o envio funciona, mas os trechos
+  antigos se acumulam lá, e o painel avisa.
+- **Não apague arquivos de `backups/continuo/` à mão.** Se faltar um trecho, o serviço percebe e faz outra cópia-base, mas
+  não dá mais para voltar a um instante anterior a ela.
+- Se o serviço ficar parado, o banco guarda no máximo 4 GB de mudanças à espera dele (`BACKUP_CONTINUOUS_MAX_WAL`), e com
+  menos de 5 GB livres em disco a cópia para (`BACKUP_CONTINUOUS_MIN_FREE_MB`): **o atendimento vem antes da cópia**.
+- Para desligar: `BACKUP_CONTINUOUS=false` no `.env` e `omni up -d wal`. Dias guardados: `BACKUP_CONTINUOUS_DAYS`.
 
 ### Cifrar os backups (obrigatório para a nuvem e para levar as chaves)
 
@@ -249,6 +282,14 @@ git clone https://github.com/Raphaeleckert123/omnidesk.git && cd omnidesk && mkd
 AGE_KEY=../omnidesk-backup.key sh deploy/restore.sh --chaves 2026-12-15_030000 .env   # recupera o .env
 docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
 AGE_KEY=../omnidesk-backup.key sh deploy/restore.sh 2026-12-15_030000
+```
+
+Isso volta à madrugada. **Para recuperar também o que veio depois dela**, baixe do bucket a pasta `PASTA/continuo/` para
+`./backups/continuo/` e, no fim, rode:
+
+```sh
+sh deploy/restore.sh --momento                  # mostra os bancos que há na pasta: o antigo e o que acabou de nascer aqui
+BACKUP_SISTEMA=NUMERO_DO_ANTIGO AGE_KEY=../omnidesk-backup.key sh deploy/restore.sh --momento ultimo
 ```
 
 Ajuste `DOMAIN` no `.env` se mudou e aponte o DNS para o servidor novo. Os logs de um backup podem ser

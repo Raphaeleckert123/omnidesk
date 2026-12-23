@@ -69,6 +69,40 @@ services:
       args:
         NEXT_PUBLIC_WS_URL: https://${DOMAIN}
 
+  postgres:
+    # Se a cópia contínua parar, o banco guarda no máximo este tanto de diário para ela, e nunca enche o disco por causa dela.
+    command: ["postgres", "-c", "max_slot_wal_keep_size=${BACKUP_CONTINUOUS_MAX_WAL:-4GB}"]
+    volumes:
+      - pg_socket:/var/run/postgresql
+
+  # Cópia contínua do banco: recebe o diário do Postgres (WAL) sem parar e guarda junto dos backups, cifrado. Permite
+  # voltar o banco a um instante escolhido e, com a nuvem configurada, perder no máximo uns 2 minutos se o servidor morrer.
+  # Fala com o banco pelo soquete local, sem senha e sem porta. Ver "Cópia contínua do banco" em deploy/README.md.
+  wal:
+    image: ${BACKUP_IMAGE:-postgres:16-alpine}
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      PGHOST: /var/run/postgresql
+      PGUSER: omni
+      PGDATABASE: omni
+      BACKUP_CONTINUOUS: ${BACKUP_CONTINUOUS:-true}
+      BACKUP_CONTINUOUS_DAYS: ${BACKUP_CONTINUOUS_DAYS:-7}
+      BACKUP_CONTINUOUS_BASE_DAYS: ${BACKUP_CONTINUOUS_BASE_DAYS:-7}
+      BACKUP_CONTINUOUS_SECONDS: ${BACKUP_CONTINUOUS_SECONDS:-60}
+      BACKUP_CONTINUOUS_RATE: ${BACKUP_CONTINUOUS_RATE:-100M}
+      BACKUP_CONTINUOUS_MIN_FREE_MB: ${BACKUP_CONTINUOUS_MIN_FREE_MB:-5120}
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
+      BACKUP_FILE_OWNER: "1000:1000"
+    volumes:
+      - ./deploy/wal.sh:/wal.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+      - pg_socket:/var/run/postgresql
+    entrypoint: ["/bin/sh", "/wal.sh"]
+    healthcheck: { disable: true }
+
   # Backup do que não dá para reconstruir (banco com as chaves de API, .env com a chave de criptografia, anexos e,
   # se quiser, logs): diário e quando pedido pelo painel. Tudo se configura em Administração → Backups, inclusive o
   # destino na nuvem (a API envia). As variáveis BACKUP_* abaixo só valem até o painel ser salvo. Ver deploy/README.md.
@@ -225,6 +259,7 @@ networks:
           gateway: 172.31.255.1
 
 volumes:
+  pg_socket:
   caddy_data:
   caddy_config:
   caddy_logs:

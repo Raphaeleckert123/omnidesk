@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { config } from '../config.js';
 import { BackupRun, Tenant, User } from '../entities/index.js';
 import { sel, type AuthUser } from '../common/types.js';
+import { ContinuousCopyService } from './continuous-copy.service.js';
 
 /** Pedido parado na fila há mais que isso: o serviço de backup provavelmente não está rodando. */
 const STALLED_MS = 3 * 60_000;
@@ -22,6 +23,7 @@ export class BackupsService {
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
     private readonly audit: AuditService,
+    private readonly continuous: ContinuousCopyService,
   ) {}
 
   async canManage(user: AuthUser): Promise<boolean> {
@@ -69,7 +71,7 @@ export class BackupsService {
     }));
     const lastOk = runs.find((r) => r.status === 'ok') ?? null;
     const lastUploaded = runs.find((r) => r.upload?.status === 'done') ?? null;
-    return { runs, lastOk, lastUploaded };
+    return { runs, lastOk, lastUploaded, continuous: await this.continuous.view() };
   }
 
   /** Pede um backup agora. Se já houver um na fila ou em andamento, devolve esse em vez de criar outro. */

@@ -16,7 +16,11 @@ interface Run {
   createdAt: string; startedAt: string | null; finishedAt: string | null; available: boolean | null; stalled: boolean;
   upload: { status: 'pending' | 'uploading' | 'done' | 'failed' | 'expired'; attempts: number; error: string | null; at: string | null; nextAt: string | null; remote: string | null } | null;
 }
-interface Data { runs: Run[]; lastOk: Run | null; lastUploaded: Run | null }
+interface Continuous {
+  on: boolean; days: number; from: string | null; until: string | null; makingBase: boolean; encrypted: boolean; error: string | null; stopped: boolean;
+  cloud: { until: string | null; error: string | null } | null;
+}
+interface Data { runs: Run[]; lastOk: Run | null; lastUploaded: Run | null; continuous: Continuous | null }
 
 const UP: Record<string, { label: string; color: 'gray' | 'blue' | 'green' | 'red' }> = {
   pending: { label: 'Na fila para a nuvem', color: 'gray' }, uploading: { label: 'Enviando', color: 'blue' },
@@ -43,6 +47,45 @@ function ago(iso: string) {
   return /\d (min|h)$/.test(t) ? `Há ${t}` : `Em ${t}`;
 }
 
+/** Cópia contínua do banco: até onde dá para voltar e quanto se perderia se o servidor morresse agora. */
+function ContinuousCard({ c }: { c: Continuous }) {
+  const lag = (iso: string | null | undefined) => (iso ? Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000)) : Infinity);
+  const local = lag(c.until);
+  const cloud = lag(c.cloud?.until);
+  const state = !c.on ? { label: 'Desligada', color: 'gray' as const }
+    : c.stopped ? { label: 'Parada', color: 'red' as const }
+      : !c.from ? { label: c.error ? 'Com problema' : 'Começando', color: c.error ? 'red' as const : 'blue' as const }
+        : c.error || local > 5 || c.cloud?.error ? { label: 'Com atraso ou aviso', color: 'yellow' as const } : { label: 'Em dia', color: 'green' as const };
+  return (
+    <Card className="p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="font-semibold">Cópia contínua do banco</h2>
+        <Badge color={state.color}>{state.label}</Badge>
+      </div>
+      {!c.on ? (
+        <p className="mt-1 text-sm text-slate-600">Ligada, ela guarda cada mudança do banco e permite voltar a um instante escolhido. Para ligar, tire <code>BACKUP_CONTINUOUS=false</code> do <code>.env</code> do servidor.</p>
+      ) : (
+        <>
+          <p className="mt-1 text-sm text-slate-600">
+            {c.from && c.until
+              ? <>Dá para voltar as conversas e os cadastros a qualquer instante entre <strong>{dateTime(c.from)}</strong> e <strong>{dateTime(c.until)}</strong>.</>
+              : 'Fazendo a primeira cópia-base do banco. Quando terminar, dá para voltar a qualquer instante dali em diante.'}
+          </p>
+          <p className="mt-1 text-sm text-slate-600">
+            {Number.isFinite(cloud)
+              ? <>Se o servidor morrer agora, a nuvem tem tudo até {cloud < 1 ? 'menos de um minuto atrás' : cloud === 1 ? '1 minuto atrás' : `${cloud} minutos atrás`}.</>
+              : 'Ainda não protege contra a perda do servidor: a cópia fica só no disco dele. Configure um destino na nuvem acima.'}
+          </p>
+          {c.stopped && <p role="alert" className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">O serviço não dá sinal há mais de 3 minutos. Confira com <code>omni ps wal</code> e <code>omni logs wal</code>.</p>}
+          {!c.stopped && c.error && <p role="alert" className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">No servidor: {c.error}.</p>}
+          {c.cloud?.error && <p role="alert" className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Na nuvem: {c.cloud.error}.</p>}
+          <p className="mt-2 text-xs text-slate-500">Guarda os últimos {c.days} dias. Para voltar: <code>sh deploy/restore.sh --momento &quot;2026-12-15 14:29&quot;</code>. Os anexos não entram aqui; eles vão no backup diário.</p>
+        </>
+      )}
+    </Card>
+  );
+}
+
 export default function BackupsPage() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
@@ -59,10 +102,9 @@ export default function BackupsPage() {
     setBusyUp(id);
     try { await api.post(`/backups/${id}/upload`, {}); await load(); } catch { setError('Não consegui pedir o reenvio.'); } finally { setBusyUp(''); }
   }
-  // Enquanto há backup na fila ou rodando, atualiza a cada 5 segundos.
+  // Enquanto há backup na fila ou rodando, atualiza a cada 5 segundos; parado, a cada 30 (a cópia contínua anda sozinha).
   useEffect(() => {
-    if (!pending) return;
-    const t = setInterval(load, 5000);
+    const t = setInterval(load, pending ? 5000 : 30_000);
     return () => clearInterval(t);
   }, [pending, load]);
 
@@ -110,6 +152,8 @@ export default function BackupsPage() {
           </Card>
         </div>
       )}
+
+      {data?.continuous && <ContinuousCard c={data.continuous} />}
 
       {data && lastAgeH > 26 && (
         <p role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">

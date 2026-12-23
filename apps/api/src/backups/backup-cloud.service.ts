@@ -138,6 +138,13 @@ export class BackupCloudService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /** Destino configurado, com um identificador que muda quando ele muda (cópia contínua do banco). */
+  async destination() {
+    const s = await this.get();
+    const client = this.client(s);
+    return client && { client, id: [s.destination.endpoint, s.destination.bucket, s.destination.prefix].join('|') };
+  }
+
   /** Grava, lê e apaga um arquivo pequeno no destino. */
   async test() {
     const s = await this.get();

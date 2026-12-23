@@ -60,6 +60,17 @@ jobs:
       - name: O mesmo com a imagem usada em produção
         run: sudo KAMAILIO_IMAGE=producao sh tests/kamailio.test.sh
 
+  continuo:
+    name: Cópia contínua do banco
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - name: age (criptografia dos backups)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq age
+      - name: Engano de usuário, quedas e perda total do servidor
+        run: tests/continuo.test.sh
+
   e2e:
     name: Testes de ponta a ponta
     runs-on: ubuntu-latest

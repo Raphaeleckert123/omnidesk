@@ -6,6 +6,9 @@
 #                                                abre cada arquivo e restaura o banco numa base temporária
 #   sh deploy/restore.sh ROTULO                  restaura banco e anexos (SUBSTITUI os dados atuais)
 #   sh deploy/restore.sh --anexos ROTULO         restaura só os anexos (SUBSTITUI os atuais), sem mexer no banco
+#   sh deploy/restore.sh --momento "2026-12-23 14:29"   volta o banco àquele instante (cópia contínua); ultimo = o mais
+#                                                recente possível. Recupera à parte, mostra o que voltou e só então pergunta
+#                                                se troca. Sem data, mostra até onde dá para voltar. --teste no fim: só confere
 #   sh deploy/restore.sh --chaves ROTULO [ARQ]   recupera o .env (chaves) em ARQ (padrão: .env.restaurado)
 #   sh deploy/restore.sh --extrair ROTULO PASTA  extrai os logs em PASTA, para consulta
 #   sh deploy/restore.sh --partes ROTULO         mostra as partes de anexos que o backup usa e quais faltam aqui
@@ -15,6 +18,7 @@
 #   aws s3 cp --recursive s3://BUCKET/omnidesk/2026-12-15_030000/ backups/ --endpoint-url ...
 #   aws s3 cp --recursive s3://BUCKET/omnidesk/anexos/ backups/ --endpoint-url ...
 # (para baixar só as que este backup usa, veja a lista com --partes)
+# A cópia contínua do banco fica em PREFIXO/continuo/ e vai para backups/continuo/, com as mesmas pastas dentro.
 # Servidor novo do zero: instale o OmniDesk (deploy/README.md), recupere o .env com --chaves, suba e rode a restauração.
 #
 # Backups cifrados (.age): informe a chave privada em AGE_KEY=caminho/omnidesk-backup.key
@@ -214,6 +218,115 @@ restore_files() {
   echo "Restaurado. Lembre: o .env do servidor precisa ter a mesma DATA_ENCRYPTION_KEY do backup (veja --chaves)."
 }
 
+# ---- Cópia contínua (deploy/wal.sh): banco de volta a um instante ----
+PGIMAGE=${BACKUP_IMAGE:-postgres:16-alpine}
+field() { sed -n "s/.*\"$2\":\"\{0,1\}\([^\",}]*\).*/\1/p" "$1"; }
+local_time() { date -d "@$1" '+%Y-%m-%d %H:%M:%S'; }
+seg_no() { echo $((0x$(printf %s "$1" | cut -c9-16) * 256 + 0x$(printf %s "$1" | cut -c17-24))); }
+
+# Bancos com cópia contínua nesta pasta, e desde quando.
+moment_list() {
+  found=""
+  for d in "$DIR"/continuo/[0-9]*/; do
+    b=$(ls "$d" 2>/dev/null | grep '^base_.*\.json$' | head -1); [ -n "$b" ] || continue
+    found=1; echo "Banco $(basename "$d"): dá para voltar a qualquer instante desde $(local_time "$(field "$d$b" at)")"
+  done
+  [ -n "$found" ] || { echo "Não há cópia contínua em $DIR/continuo"; return 1; }
+  u=$(field "$DIR/continuo/estado.json" until 2>/dev/null); case "$u" in ''|null) ;; *) echo "Banco em uso ($(field "$DIR/continuo/estado.json" system)): até $(date -d "$u" '+%Y-%m-%d %H:%M:%S')" ;; esac
+}
+
+moment_end() { # apaga o que é provisório, qualquer que seja o fim
+  docker rm -f "$tmpname" >/dev/null 2>&1; docker volume rm "$tmpname" >/dev/null 2>&1; rm -rf -- "${work:?}"
+}
+
+moment() { # $1 = "AAAA-MM-DD HH:MM[:SS]" ou ultimo; $2 = --teste para só conferir
+  [ -n "${1:-}" ] || { moment_list; return; }
+  if [ "$1" = ultimo ]; then target=9999999999; else target=$(date -d "$1" +%s 2>/dev/null) || { echo 'Data inválida. Use "AAAA-MM-DD HH:MM" (horário deste servidor) ou ultimo'; exit 1; }; fi
+
+  # Qual banco: num servidor novo pode haver o do servidor perdido e o que acabou de nascer aqui, vazio.
+  root=""; n=0
+  for d in "$DIR"/continuo/${BACKUP_SISTEMA:-[0-9]*}/; do
+    for j in $(ls "$d" 2>/dev/null | grep '^base_.*\.json$'); do [ "$(field "$d$j" at)" -le "$target" ] && { root=$d; n=$((n + 1)); break; }; done
+  done
+  if [ "$n" -gt 1 ]; then echo "Há mais de um banco nesta pasta:"; moment_list; echo "Escolha com BACKUP_SISTEMA=IDENTIFICADOR na frente do comando."; exit 1; fi
+  if [ -z "$root" ]; then echo "Não há cópia que alcance esse instante."; moment_list; exit 1; fi
+
+  base=""; for j in $(ls "$root" | grep '^base_.*\.json$'); do [ "$(field "$root$j" at)" -le "$target" ] && base=$j; done
+  file=$(field "$root$base" file); from=$(field "$root$base" startWal)
+  [ -f "$root$file" ] || { echo "FALHA: falta o arquivo $root$file"; exit 1; }
+  [ "$(sha256sum "$root$file" | cut -d' ' -f1)" = "$(field "$root$base" sha256)" ] || { echo "FALHA: a cópia-base $file está corrompida"; exit 1; }
+  work=$(mktemp -d "$DIR/.volta-XXXXXX"); tmpname="omnidesk-volta-$$"
+  trap moment_end EXIT; trap 'exit 1' INT TERM
+  mkdir "$work/wal"; chmod 755 "$work/wal"
+
+  echo "Cópia-base de $(local_time "$(field "$root$base" at)"). Abrindo o diário do banco..."
+  prev=""; count=0
+  for f in $(ls "$root" | grep -E '^([0-9A-F]{24}|[0-9A-F]{8}\.history)(\.gz)?(\.age)?$'); do
+    s=${f%%.*}
+    case "$f" in
+      *.history*) ;;
+      *) [ "$(printf %s "$s" | cut -c1-8)" = "$(printf %s "$from" | cut -c1-8)" ] && [ "$(seg_no "$s")" -ge "$(seg_no "$from")" ] || continue
+         if [ "$(seg_no "$s")" != "$((${prev:-$(($(seg_no "$from") - 1))} + 1))" ]; then echo "AVISO: faltam trechos do diário antes de $s; só dá para voltar até ali."; break; fi
+         prev=$(seg_no "$s"); count=$((count + 1)) ;;
+    esac
+    out="$work/wal/$(printf %s "$f" | sed 's/\.age$//; s/\.gz$//').gz"
+    case "$f" in *.gz|*.gz.age) open_file "$root$f" > "$out" ;; *) open_file "$root$f" | gzip -c > "$out" ;; esac || { echo "FALHA: não consegui abrir $f (chave errada?)"; exit 1; }
+    chmod 644 "$out"
+  done
+  echo "$count trechos. Recuperando numa cópia à parte (o sistema continua como está)..."
+
+  docker volume create "$tmpname" >/dev/null
+  open_file "$root$file" | gzip -dc | docker run --rm -i -v "$tmpname":/d --entrypoint sh "$PGIMAGE" -c "tar -xf - -C /d && touch /d/recovery.signal && cat >> /d/postgresql.auto.conf <<'CONF' && chown -R postgres:postgres /d && chmod 700 /d
+restore_command = 'test -f /wal/%f.gz && gunzip -c /wal/%f.gz > \"%p\"'
+recovery_target_timeline = 'current'
+recovery_target_action = 'promote'
+$([ "$1" = ultimo ] || echo "recovery_target_time = '$(date -u -d "@$target" '+%Y-%m-%d %H:%M:%S')+00'")
+CONF" || { echo "FALHA: não consegui abrir a cópia-base (chave errada ou sem espaço?)"; exit 1; }
+  recover() { docker run -d --name "$tmpname" --network none -e LC_MESSAGES=C -v "$tmpname":/var/lib/postgresql/data -v "$(cd "$work/wal" && pwd)":/wal:ro "$PGIMAGE" >/dev/null; }
+  recover; short=""
+  q() { docker exec "$tmpname" psql -U omni -d omni -qtAX -c "$1" 2>/dev/null; }
+  until [ "$(q 'SELECT pg_is_in_recovery()')" = f ]; do
+    if [ "$(docker inspect -f '{{.State.Running}}' "$tmpname" 2>/dev/null)" != true ]; then
+      docker logs "$tmpname" > "$work/log" 2>&1
+      # Não há gravação guardada depois do instante pedido (sistema parado, ou a cópia não chegou até lá): vai até a última.
+      if [ -z "$short" ] && grep -q 'before configured recovery target' "$work/log"; then
+        short=1; docker rm "$tmpname" >/dev/null
+        docker run --rm -v "$tmpname":/d --entrypoint sed "$PGIMAGE" -i '/^recovery_target_time /d' /d/postgresql.auto.conf; recover; continue
+      fi
+      echo "FALHA na recuperação:"; tail -5 "$work/log"; exit 1
+    fi
+    sleep 2
+  done
+  last=$(q "SELECT floor(extract(epoch FROM pg_last_xact_replay_timestamp()))"); [ -z "$last" ] || last=$(local_time "$last")
+  echo "Banco recuperado. Última gravação incluída: ${last:-a da própria cópia-base}."
+  [ -z "$short" ] || echo "AVISO: não há nada guardado entre essa gravação e o instante pedido. Confira se o horário acima é o que você espera."
+  echo "O que tem nele:"
+  for t in tenants users contacts conversations messages; do printf '   %-14s %s\n' "$t" "$(q "SELECT count(*) FROM $t" || echo "não abriu")"; done
+  if [ "${2:-}" = --teste ]; then echo "Teste concluído: a cópia contínua restaura. Nada foi alterado."; return; fi
+
+  keep="omnidesk_antes_$(date +%Y%m%d%H%M%S)"
+  echo "Trocar o banco do sistema por este? Tudo o que foi gravado depois desse instante sai do sistema."
+  echo "O banco de agora fica guardado no volume $keep. O sistema para durante a troca."
+  printf 'Digite RESTAURAR para continuar: '
+  read -r ok; [ "$ok" = "RESTAURAR" ] || { echo "Cancelado. Nada foi alterado."; exit 1; }
+  for k in restore_command recovery_target_timeline recovery_target_action recovery_target_time; do q "ALTER SYSTEM RESET $k" >/dev/null; done
+  docker stop -t 300 "$tmpname" >/dev/null
+  docker volume create "$keep" >/dev/null
+  $C stop api web backup wal 2>/dev/null || $C stop api web
+  $C stop -t 120 postgres
+  if ! $C run --rm -T --no-deps -v "$tmpname":/volta -v "$keep":/antes --entrypoint sh postgres -c 'set -e; cd /var/lib/postgresql/data
+      cp -a . /antes/; sync; test -s /antes/PG_VERSION; find . -mindepth 1 -delete; cp -a /volta/. .; sync; test -s PG_VERSION' < /dev/null; then
+    echo "FALHA na troca (falta de espaço?). O sistema está parado e o banco de antes está no volume $keep."; exit 1
+  fi
+  $C start postgres; i=0
+  until $C exec -T postgres pg_isready -q -U omni < /dev/null; do i=$((i + 1)); [ "$i" -lt 90 ] || { echo "O banco não subiu; veja: $C logs postgres"; exit 1; }; sleep 2; done
+  $C start api web
+  $C start backup wal 2>/dev/null || true
+  echo "Pronto: o sistema voltou a $([ "$1" = ultimo ] && echo "${last:-$1}" || echo "$1")."
+  echo "Quando tiver certeza, apague o banco de antes: docker volume rm $keep"
+  echo "Os anexos não mudam por aqui. Servidor novo: restaure-os com --anexos ROTULO."
+}
+
 extract_keys() {
   label=$1; out=${2:-.env.restaurado}
   f=$(part keys "$label")
@@ -238,12 +351,13 @@ extract_rest() {
 
 case "${1:-}" in
   --teste) test_backup "${2:?informe o rótulo}" ;;
+  --momento) moment "${2:-}" "${3:-}" ;;
   --anexos) restore_all "${2:?informe o rótulo}" anexos ;;
   --chaves) extract_keys "${2:?informe o rótulo}" "${3:-}" ;;
   --extrair) extract_rest "${2:?informe o rótulo}" "${3:-}" ;;
   --partes)
     media_parts "${2:?informe o rótulo}" | while IFS= read -r p; do if [ -f "$DIR/$p" ]; then echo "$p"; else echo "$p  (falta)"; fi; done ;;
-  ""|-h|--help) sed -n '2,25p' "$0" ;;
+  ""|-h|--help) sed -n '2,/^set -eu/p' "$0" | sed '$d' ;;
   *.dump|*.dump.age) restore_files "$1" "${2:-}" ;;
   *) restore_all "$1" ;;
 esac

@@ -102,6 +102,7 @@ Pronto quando: você manda uma mensagem de teste por cada canal ligado e ela cai
 
 - **Backup:** em **Admin → Backups**, configure o destino na nuvem (S3 compatível) e a chave `age` para cifrar. Ver `deploy/README.md`, seção 5.
   **Restaure um backup numa máquina limpa uma vez e cronometre** (ver "Teste de restauração" abaixo). Backup não testado não conta como backup.
+- **Cópia contínua do banco:** já vem ligada. Confira em **Admin → Backups** se aparece *Em dia* e se a nuvem está atualizada.
 - **Monitoramento:** configure o alerta de queda (seção 7 do `deploy/README.md`).
 - **Atualizar:** `sh deploy/update.sh` (puxa do GitHub, recompila e reinicia). Depois, Ctrl+F5 no navegador.
 - **Segurança do repositório (se for seu):** no GitHub, ative Dependabot, secret scanning e proteção da branch `main`.

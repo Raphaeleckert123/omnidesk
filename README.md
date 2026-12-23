@@ -292,6 +292,7 @@ node voz-numero.test.mjs                # número de saída por ramal, telefone 
 node motores.test.mjs                   # escala automática: regra de decisão e processos de verdade, sem perder pedido (com a API desligada)
 node escala.test.mjs                    # vários atendentes no mesmo IP, limites por pessoa e listas atualizadas pelo tempo real
 sh carga.sh                             # teste de carga completo num ambiente separado (Docker), com backup rodando e gráficos
+bash continuo.test.sh                   # cópia contínua do banco em Docker: engano, quedas, disco cheio e perda total do servidor
 sh producao.test.sh                     # Compose e Caddy de produção: sobem sem os itens opcionais e com vários motores
 node voz-kamailio.test.mjs              # PABX com Kamailio na frente (API com VOIP_SIP_PROXY e VOIP_KAMAILIO_SECRET)
 node voz-linha.test.mjs                 # diagnóstico das linhas: registro, resposta da operadora e última falha
@@ -491,6 +492,8 @@ e quando pedido no painel (*Administração → Backups*), cifrado com `age`, **
 Cloudflare R2, Wasabi, Google Cloud Storage, Spaces, MinIO...) com tentativas automáticas e prazo de retenção, conferência
 de integridade, teste de restauração (`sh deploy/restore.sh --teste ROTULO`) e passo a passo para servidor novo. Os anexos e
 gravações são copiados uma vez só: cada backup leva os novos e reaproveita os que já estavam copiados.
+Entre um backup e outro, a **cópia contínua do banco** guarda cada mudança e envia para a nuvem a cada minuto: se o servidor
+morrer, perdem-se minutos, e um engano se desfaz voltando ao instante anterior a ele (`sh deploy/restore.sh --momento`).
 Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 
 ## Próximas fases
