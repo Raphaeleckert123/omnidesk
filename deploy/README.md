@@ -279,6 +279,8 @@ backup antes). Pode demorar alguns minutos em bases grandes.
   ```
   Crie um monitor HTTP para `https://SEU_DOMINIO/api/health` e ligue um aviso (Telegram, e-mail, WhatsApp...).
   Ele fica acessível só pelo túnel SSH, não pela internet.
+  Quem já usava a versão 1: na primeira subida o banco dele é convertido para a versão 2 (de segundos a alguns minutos;
+  não interrompa) e uma cópia do antigo fica em `kuma-v1/`, no mesmo volume.
 - Alternativa sem instalar nada: um monitor gratuito externo (UptimeRobot, Better Stack) apontando para o mesmo endereço.
 
 ## 8. Atualizar
@@ -304,6 +306,9 @@ por 1 a 3 minutos durante a recompilação. Tudo fica registrado em `deploy/atua
 |---|---|
 | `sh deploy/update.sh --verificar` | só diz se há versão nova (código de saída 10 = há) |
 | `sh deploy/update.sh --sim` | atualiza sem perguntar |
+
+**Sem versão nova do OmniDesk,** ele ainda procura imagens novas do sistema (banco, Redis, Caddy, Node), que trazem
+correções de segurança. Se houver, faz o backup, reinicia só o que mudou e, se a API não voltar, desfaz sozinho.
 
 **Atualização automática** (opcional), de madrugada. No Linux, `crontab -e`:
 

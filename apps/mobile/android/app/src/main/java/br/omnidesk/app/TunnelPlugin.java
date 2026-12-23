@@ -28,22 +28,11 @@ public class TunnelPlugin extends Plugin {
     private static final Set<Integer> ALLOWED_PORTS = new HashSet<>(Arrays.asList(80, 3000, 3001, 8088));
     private final Map<Integer, ServerSocket> active = new HashMap<>();
 
-    /** Endereço IPv4 literal de rede privada (nome de host não vale: "192.168.x.com" é um domínio público). */
-    private static boolean isPrivate(String h) {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matcher(h);
-        if (!m.matches()) return false;
-        int[] o = new int[4];
-        for (int i = 0; i < 4; i++) { o[i] = Integer.parseInt(m.group(i + 1)); if (o[i] > 255) return false; }
-        return o[0] == 10 || o[0] == 127 || (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254)
-            || (o[0] == 172 && o[1] >= 16 && o[1] <= 31) || (o[0] == 100 && o[1] >= 64 && o[1] <= 127);
-    }
-
     /** Só a tela de conexão do próprio app (https://localhost) pode abrir o túnel; uma página carregada do servidor não. */
     @PluginMethod
     public void start(final PluginCall call) {
         getBridge().executeOnMainThread(() -> {
-            String url = getBridge().getWebView().getUrl();
-            if (url == null || !(url.equals("https://localhost") || url.startsWith("https://localhost/"))) { call.reject("Origem não permitida"); return; }
+            if (!AddressRules.isAppPage(getBridge().getWebView().getUrl())) { call.reject("Origem não permitida"); return; }
             new Thread(() -> open(call), "omnidesk-tunnel-open").start();
         });
     }
@@ -51,7 +40,7 @@ public class TunnelPlugin extends Plugin {
     private void open(PluginCall call) {
         final String host = call.getString("host", "");
         JSArray arr = call.getArray("ports");
-        if (host == null || host.isEmpty() || arr == null || !isPrivate(host)) { call.reject("Destino inválido (só IP de rede privada)"); return; }
+        if (host == null || host.isEmpty() || arr == null || !AddressRules.isPrivate(host)) { call.reject("Destino inválido (só IP de rede privada)"); return; }
         try {
             for (int i = 0; i < arr.length(); i++) if (!ALLOWED_PORTS.contains(arr.getInt(i))) { call.reject("Porta não permitida"); return; }
             stopAll();

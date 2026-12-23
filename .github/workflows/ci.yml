@@ -1,8 +1,11 @@
 name: CI
 
+# Ações do GitHub presas pelo hash do commit (a etiqueta de versão pode ser trocada por quem invadir a ação). O Dependabot atualiza.
+
 on:
   push:
-    branches: [main]
+    # teste/**: roda tudo num ramo antes de a mudança entrar no main (que os servidores baixam sozinhos).
+    branches: [main, 'teste/**']
   pull_request:
 
 permissions:
@@ -17,8 +20,9 @@ jobs:
     name: Compilação e dependências
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -35,6 +39,9 @@ jobs:
         run: |
           (cd apps/api && npm audit --omit=dev --audit-level=high)
           (cd apps/web && npm audit --omit=dev --audit-level=high)
+          # Aqui o risco está nas ferramentas (compilar o aplicativo, rodar os testes), por isso inclui as de desenvolvimento.
+          (cd apps/mobile && npm audit --audit-level=high)
+          (cd tests && npm audit --audit-level=high)
       - name: Atualizador (deploy/update.sh)
         run: sh tests/atualizacao.test.sh
 
@@ -42,11 +49,14 @@ jobs:
     name: Segurança do proxy SIP
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
       - name: Kamailio
         run: sudo apt-get update -qq && sudo apt-get install -y -qq kamailio kamailio-extra-modules kamailio-autheph-modules kamailio-websocket-modules kamailio-tls-modules
       - name: Ataques e ligações legítimas
         run: sudo sh tests/kamailio.test.sh
+      - name: O mesmo com a imagem usada em produção
+        run: sudo KAMAILIO_IMAGE=producao sh tests/kamailio.test.sh
 
   e2e:
     name: Testes de ponta a ponta
@@ -68,8 +78,9 @@ jobs:
       DATABASE_URL: postgres://omni:omni-ci@localhost:5432/omni_ci
       REDIS_URL: redis://localhost:6379
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm

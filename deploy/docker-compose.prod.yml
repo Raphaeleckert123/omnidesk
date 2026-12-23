@@ -117,11 +117,20 @@ services:
   # Monitoramento (opcional): docker compose ... --profile monitor up -d
   # Acesse pelo túnel SSH: ssh -L 3002:localhost:3002 servidor  →  http://localhost:3002
   uptime-kuma:
-    image: louislam/uptime-kuma:1
+    image: louislam/uptime-kuma:2-slim
     profiles: [monitor]
     restart: unless-stopped
     ports: ["127.0.0.1:3002:3001"]
     volumes: [kuma:/app/data]
+    # Vindo da versão 1, o banco é convertido na primeira subida e não dá para voltar: guarda uma cópia antes
+    # (kuma-v1/ no mesmo volume). A conversão pode levar minutos; não interrompa (acompanhe em "logs -f uptime-kuma").
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        cd /app/data && if [ -f kuma.db ] && [ ! -f db-config.json ] && [ ! -d kuma-v1 ];
+        then rm -rf kuma-v1.tmp && mkdir kuma-v1.tmp && cp -p kuma.db* kuma-v1.tmp/ && mv kuma-v1.tmp kuma-v1 || exit 1; fi;
+        cd /app && exec node server/server.js
 
   # PABX virtual (opcional): docker compose ... --profile voz up -d
   # Rede do próprio servidor: SIP das operadoras (5060) e áudio (RTP_START-RTP_END UDP) sem NAT do Docker.
@@ -143,7 +152,7 @@ services:
   # Lê os logs do Asterisk e bloqueia o IP por 24 h (mais tempo a cada reincidência, até 30 dias).
   # F2B_IGNORE_IPS: IPs das operadoras e da rede da empresa, que nunca são bloqueados.
   fail2ban:
-    image: crazymax/fail2ban:1.1.0@sha256:2bc26b68f373ce6e52bbd181de2937a6694f72b74ddf15bbd1b25e90553dcda3
+    image: crazymax/fail2ban:1.1.1@sha256:34a1e5cc4ac7bb2527b806bcf1c3aa7f747db51930540f648521ba927a58c0bc
     profiles: [voz]
     restart: unless-stopped
     network_mode: host
@@ -174,7 +183,7 @@ services:
   # entre os Asterisk de KAMAILIO_ASTERISK_NODES e registra os ramais do painel (WebSocket em 172.31.255.1:8080).
   # No mesmo servidor do Asterisk: ASTERISK_SIP_PORT=5080, VOIP_SIP_PROXY=127.0.0.1, VOIP_SIP_WS_UPSTREAM=172.31.255.1:8080.
   kamailio:
-    image: kamailio/kamailio-ci:latest@sha256:dfe570e3c9c2bfaee55be7ca66fbb14324afb20ab2070380fed1f6ab58f594c0
+    image: ghcr.io/kamailio/kamailio:6.1.6-trixie@sha256:d45dfe621250365435c41e6d45d0f9ee80e762487e3d9230b264f84b63e4e42f
     profiles: [kamailio]
     restart: unless-stopped
     network_mode: host

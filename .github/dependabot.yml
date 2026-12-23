@@ -1,34 +1,54 @@
 # Atualizações automáticas de dependências (bibliotecas e ações do GitHub). Abre pull requests; nada entra sem passar pelo CI.
+# cooldown: espera 7 dias antes de propor uma versão nova (pacote adulterado costuma ser descoberto nesse prazo). Correção de segurança não espera.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /apps/api
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     open-pull-requests-limit: 5
     groups:
       minor-and-patch: { update-types: [minor, patch] }
   - package-ecosystem: npm
     directory: /apps/web
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     open-pull-requests-limit: 5
     groups:
       minor-and-patch: { update-types: [minor, patch] }
   - package-ecosystem: npm
     directory: /apps/mobile
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     open-pull-requests-limit: 3
     groups:
       minor-and-patch: { update-types: [minor, patch] }
   - package-ecosystem: npm
     directory: /tests
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
     open-pull-requests-limit: 2
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
   - package-ecosystem: docker
     directory: /apps/api
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
   - package-ecosystem: docker
     directory: /apps/web
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  - package-ecosystem: docker
+    directory: /deploy/asterisk
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  # Imagens prontas (banco, Redis, Caddy, fail2ban, Kamailio...). Versão maior troca à mão: pode exigir migração de dados.
+  - package-ecosystem: docker-compose
+    directories: [/, /deploy]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

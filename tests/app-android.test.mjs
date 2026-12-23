@@ -41,6 +41,10 @@ const px = read('apps/web/src/proxy.ts');
 check(/!isHttps \? \[\] : \['upgrade-insecure-requests'\]/.test(px), 'CSP: upgrade-insecure-requests só quando a página veio por https (painel por http://IP carrega)');
 check(/hostname = host/.test(px) && /location\.hostname/.test(read('apps/web/src/lib/origin.ts')), 'Tempo real acompanha o endereço pelo qual o painel foi aberto');
 
+check(!cfg.server?.allowNavigation && !cfg.server?.url, 'Capacitor: sem lista fixa de sites liberados (as páginas liberadas ganhariam as funções nativas)');
+const srv = read('apps/mobile/android/app/src/main/java/br/omnidesk/app/ServerPlugin.java');
+check(/shouldOverrideLoad/.test(srv) && /AddressRules\.isAppPage/.test(srv) && /registerPlugin\(ServerPlugin/.test(read('apps/mobile/android/app/src/main/java/br/omnidesk/app/MainActivity.java')) && /S\.permitir\(/.test(www), 'App: só o servidor escolhido abre dentro do app; outros sites vão para o navegador do celular');
+
 const tun = read('apps/mobile/android/app/src/main/java/br/omnidesk/app/TunnelPlugin.java');
 check(/getByName\("127\.0\.0\.1"\)/.test(tun) && /isPrivate\(host\)/.test(tun), 'Túnel de teste: escuta só em 127.0.0.1 e só aceita destino de rede privada');
 check(/registerPlugin\(TunnelPlugin/.test(read('apps/mobile/android/app/src/main/java/br/omnidesk/app/MainActivity.java')) && /Modo teste local/.test(www), 'Túnel de teste ligado ao app e à tela de conexão');
@@ -58,7 +62,7 @@ check(existsSync(resolve(R, '.github/workflows/android.yml')) && /assembleDebug/
   const nao = ['192.168.evil.com', '10.evil.com', '172.16.evil.com', '169.254.evil.com', 'servidor.lan', 'casa.local', '300.1.1.1', '8.8.8.8', '172.32.0.1', '192.168.1', '192.168.1.1.evil.com'];
   check(sim.every(isPrivate), 'app: IPs de rede privada são reconhecidos');
   check(nao.every((h) => !isPrivate(h)), 'app: domínio que só começa com número de rede privada (192.168.evil.com) NÃO é privado, nome .lan/.local também não', nao.filter(isPrivate).join(','));
-  check(/Origem não permitida/.test(tun) && /https:\/\/localhost/.test(tun), 'túnel: só a tela do próprio app (https://localhost) pode abrir; página do servidor não');
+  check(/Origem não permitida/.test(tun) && /AddressRules\.isAppPage/.test(tun) && /equals\("https:\/\/localhost"\)/.test(read('apps/mobile/android/app/src/main/java/br/omnidesk/app/AddressRules.java')), 'túnel: só a tela do próprio app (https://localhost) pode abrir; página do servidor não');
   check(/ALLOWED_PORTS/.test(tun) && /Porta não permitida/.test(tun), 'túnel: só portas do OmniDesk (80, 3000, 3001, 8088)');
   check(/public void stop\(/.test(tun) && /stopAll\(\)/.test(tun), 'túnel: dá para encerrar os túneis (trocar de servidor)');
   check(!/endsWith\("\.(lan|local|home|internal)"\)/.test(tun), 'túnel: nome de host não vale como "privado", só IPv4 literal');

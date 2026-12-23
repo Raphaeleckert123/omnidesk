@@ -21,4 +21,4 @@ body:
       label: Alternativas que você considerou
   - type: markdown
     attributes:
-      value: Veja antes o `docs/ROADMAP.md`: a ideia pode já estar planejada.
+      value: "Veja antes o `docs/ROADMAP.md`: a ideia pode já estar planejada."

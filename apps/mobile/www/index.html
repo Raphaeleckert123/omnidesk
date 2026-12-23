@@ -65,14 +65,22 @@
     tl.hidden = !ok; if (!ok) tun.checked = false;
   }
   input.addEventListener('input', refreshTunnel);
-  // Abre o túnel local (127.0.0.1 é origem segura) e vai para o servidor por ele.
+  function showErr(m) { err.style.color = '#b91c1c'; err.textContent = m; }
+  // O app só abre o servidor avisado aqui; qualquer outro site abre no navegador do celular.
   function go(url, tunnel) {
+    var S = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Servidor;
+    if (!S || typeof S.permitir !== 'function') { enter(url, tunnel); return; }
+    Promise.resolve(S.permitir({ url: url, tunel: !!tunnel })).then(function () { enter(url, tunnel); },
+      function (e) { showErr((e && (e.message || e.errorMessage)) || 'Não foi possível abrir este servidor.'); });
+  }
+  // Abre o túnel local (127.0.0.1 é origem segura) e vai para o servidor por ele.
+  function enter(url, tunnel) {
     if (!tunnel) { location.replace(url); return; }
     var u = new URL(url), port = Number(u.port || 80);
     var ports = [port, 3001, 8088].filter(function (p, i, a) { return a.indexOf(p) === i; });
     err.style.color = '#334155'; err.textContent = 'Abrindo o túnel local...';
-    var done = false, to = setTimeout(function () { if (!done) { err.style.color = '#b91c1c'; err.textContent = 'O túnel não respondeu (plugin nativo sem retorno). Desmarque o modo teste ou reinstale o app.'; } }, 6000);
-    function fail(m) { done = true; clearTimeout(to); err.style.color = '#b91c1c'; err.textContent = 'Túnel: ' + m; }
+    var done = false, to = setTimeout(function () { if (!done) showErr('O túnel não respondeu (plugin nativo sem retorno). Desmarque o modo teste ou reinstale o app.'); }, 6000);
+    function fail(m) { done = true; clearTimeout(to); showErr('Túnel: ' + m); }
     try {
       var T = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Tunnel;
       if (!T || typeof T.start !== 'function') { fail('plugin nativo indisponível'); return; }
