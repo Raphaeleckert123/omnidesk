@@ -9,14 +9,15 @@ import { api } from '@/lib/api';
 import { clock } from '@/lib/format';
 import { type Message } from '@/lib/types';
 
-export function Bubble({ m, convId, onMedia }: { m: Message; convId: string; onMedia(media: Message['media']): void }) {
+/** `readOnly`: conversa antiga aberta pelo histórico (mostra a transcrição pronta, sem pedir uma nova). */
+export function Bubble({ m, convId, onMedia, readOnly }: { m: Message; convId: string; onMedia(media: Message['media']): void; readOnly?: boolean }) {
   if (m.senderType === 'system' && m.media) {
     // Gravação de chamada (nota interna com o áudio).
     return (
       <div className="flex justify-center">
         <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
           <div className="mb-1">🎙️ {m.body} · {clock(m.createdAt)}</div>
-          <Attachment media={m.media} type={m.type} light={false} convId={convId} onMedia={onMedia} />
+          <Attachment media={m.media} type={m.type} light={false} convId={convId} onMedia={onMedia} readOnly={readOnly} />
         </div>
       </div>
     );
@@ -44,7 +45,7 @@ export function Bubble({ m, convId, onMedia }: { m: Message; convId: string; onM
             {note ? `Nota interna · ${m.senderName ?? ''}` : m.senderType === 'bot' ? (m.meta?.ai ? '✨ Assistente IA' : 'Robô') : m.senderName}
           </div>
         )}
-        {m.media && <Attachment media={m.media} type={m.type} light={!fromContact && !note && m.senderType === 'agent'} convId={convId} onMedia={onMedia} />}
+        {m.media && <Attachment media={m.media} type={m.type} light={!fromContact && !note && m.senderType === 'agent'} convId={convId} onMedia={onMedia} readOnly={readOnly} />}
         {m.type === 'template' && <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-70">Template · {m.meta?.name}</div>}
         {m.body && <div className="whitespace-pre-wrap break-words">{m.body}</div>}
         {m.meta?.ai && !!m.meta.sources?.length && <div className="mt-1 text-[10px] opacity-70">Fontes: {m.meta.sources.join(' · ')}</div>}
@@ -66,7 +67,7 @@ export function formatSize(bytes: number) {
 
 export type MediaOf = NonNullable<Message['media']>;
 
-export function Attachment({ media, type, light, convId, onMedia }: { media: MediaOf; type: Message['type']; light: boolean; convId: string; onMedia(m: MediaOf): void }) {
+export function Attachment({ media, type, light, convId, onMedia, readOnly }: { media: MediaOf; type: Message['type']; light: boolean; convId: string; onMedia(m: MediaOf): void; readOnly?: boolean }) {
   if (type === 'image') {
     return (
       <a href={media.url} target="_blank" rel="noreferrer" className="mb-1 block">
@@ -79,7 +80,7 @@ export function Attachment({ media, type, light, convId, onMedia }: { media: Med
     return (
       <div className="mb-1 max-w-md">
         <audio controls src={media.url} className="w-64" />
-        <Transcript media={media} light={light} convId={convId} onMedia={onMedia} />
+        {(!readOnly || media.transcript?.status === 'done') && <Transcript media={media} light={light} convId={convId} onMedia={onMedia} />}
       </div>
     );
   }

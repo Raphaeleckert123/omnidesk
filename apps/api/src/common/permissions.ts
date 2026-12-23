@@ -2,6 +2,7 @@ import type { Role } from './types.js';
 
 /** Permissões que o administrador pode liberar ou tirar por usuário, além do perfil (admin / supervisor / atendente). */
 export const PERMISSIONS = {
+  'history.read': { label: 'Ler e pesquisar todo o histórico do cliente durante o atendimento (conversas e gravações)', roles: ['admin', 'supervisor', 'agent'] },
   'reports.view': { label: 'Ver painel e relatórios', roles: ['admin', 'supervisor'] },
   'reports.export': { label: 'Exportar relatórios (CSV)', roles: ['admin', 'supervisor'] },
   'voice.monitor': { label: 'Monitorar ligações (ouvir, sussurrar, entrar e mover de fila)', roles: ['admin', 'supervisor'] },

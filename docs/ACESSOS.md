@@ -51,7 +51,10 @@ POST   /api/channels                                           login perfil:admi
 PATCH  /api/channels/:id                                       login perfil:admin
 GET    /api/channels/:id/templates                             login perfil:admin,supervisor,agent
 POST   /api/channels/:id/test                                  login perfil:admin
+POST   /api/channels/:id/whatsapp/retry-setup                  login perfil:admin
 GET    /api/channels/active                                    login perfil:admin,supervisor,agent
+POST   /api/channels/whatsapp/embedded-signup                  login perfil:admin
+GET    /api/channels/whatsapp/signup-config                    login perfil:admin
 GET    /api/conversations                                      login
 GET    /api/conversations/:id                                  login
 POST   /api/conversations/:id/accept                           login
@@ -65,6 +68,8 @@ POST   /api/conversations/:id/customer                         login
 PUT    /api/conversations/:id/customer                         login
 GET    /api/conversations/:id/events                           login
 GET    /api/conversations/:id/history                          login
+GET    /api/conversations/:id/history/:otherId/messages        login
+GET    /api/conversations/:id/history/search                   login
 POST   /api/conversations/:id/media/:mediaId/transcribe        login
 GET    /api/conversations/:id/messages                         login
 POST   /api/conversations/:id/messages                         login
@@ -129,6 +134,11 @@ POST   /api/knowledge/unanswered/:id/answer                    login perfil:admi
 POST   /api/knowledge/unanswered/:id/ignore                    login perfil:admin,supervisor
 POST   /api/knowledge/unanswered/:id/reopen                    login perfil:admin,supervisor
 GET    /api/media/:id                                          PÚBLICA
+GET    /api/platform/access                                    login perfil:admin
+GET    /api/platform/tenants                                   login perfil:admin
+POST   /api/platform/tenants                                   login perfil:admin
+POST   /api/platform/tenants/:id/reactivate                    login perfil:admin
+POST   /api/platform/tenants/:id/suspend                       login perfil:admin
 POST   /api/privacy/anonymize                                  login perfil:admin
 GET    /api/privacy/export                                     login perfil:admin
 POST   /api/privacy/retention/run                              login perfil:admin
@@ -176,8 +186,10 @@ PATCH  /api/tags/:id                                           login perm:tags.m
 GET    /api/users                                              login
 POST   /api/users                                              login perfil:admin
 PATCH  /api/users/:id                                          login perfil:admin
+POST   /api/users/:id/reset-2fa                                login perfil:admin
 PATCH  /api/users/me/status                                    login
 GET    /api/users/permissions                                  login perfil:admin
+GET    /api/users/remote-access                                login perfil:admin
 GET    /api/v1/agents                                          chave:conversations:read
 GET    /api/v1/conversations                                   chave:conversations:read
 GET    /api/v1/conversations/:id                               chave:conversations:read
@@ -192,21 +204,50 @@ PATCH  /api/v1/customers/:id                                   chave:customers:w
 GET    /api/v1/departments                                     chave:conversations:read
 GET    /api/v1/openapi.json                                    PÚBLICA
 PUT    /api/voice/agents/:userId/state                         login perfil:admin,supervisor
-GET    /api/voice/board                                        login perfil:admin,supervisor
+GET    /api/voice/board                                        login perfil:admin,supervisor,agent
+GET    /api/voice/callbacks                                    login perfil:admin,supervisor
+POST   /api/voice/callbacks/:id/cancel                         login perfil:admin,supervisor
 GET    /api/voice/calls                                        login perfil:admin,supervisor,agent
 POST   /api/voice/calls/:id/hangup                             login perfil:admin,supervisor,agent
 POST   /api/voice/calls/:id/hold                               login perfil:admin,supervisor,agent
+POST   /api/voice/calls/:id/monitor                            login perfil:admin,supervisor,agent perm:voice.monitor
+POST   /api/voice/calls/:id/move                               login perfil:admin,supervisor,agent perm:voice.monitor
 POST   /api/voice/calls/:id/transfer                           login perfil:admin,supervisor,agent
 POST   /api/voice/calls/outbound                               login perfil:admin,supervisor,agent
+DELETE /api/voice/channels/:id/prompts/:name                   login perfil:admin
+GET    /api/voice/channels/:id/prompts/:name                   login perfil:admin
 POST   /api/voice/channels/:id/prompts/:name                   login perfil:admin
+GET    /api/voice/code-call                                    login perfil:admin,supervisor,agent perm:voice.code
+POST   /api/voice/code-call                                    login perfil:admin,supervisor,agent perm:voice.code
+DELETE /api/voice/code-call/:channelId                         login perfil:admin,supervisor,agent perm:voice.code
+DELETE /api/voice/code-call/:id/audio                          login perfil:admin,supervisor,agent perm:voice.code
+GET    /api/voice/code-call/:id/audio                          login perfil:admin,supervisor,agent perm:voice.code
 PUT    /api/voice/departments/:id/skills                       login perfil:admin
+DELETE /api/voice/device                                       login perfil:admin,supervisor,agent
+GET    /api/voice/device                                       login perfil:admin,supervisor,agent
+POST   /api/voice/device                                       login perfil:admin,supervisor,agent
+PUT    /api/voice/device                                       login perfil:admin,supervisor,agent
 GET    /api/voice/extensions                                   login perfil:admin,supervisor,agent
 GET    /api/voice/internal-calls                               login perfil:admin,supervisor,agent
+GET    /api/voice/lines/status                                 login perfil:admin
 GET    /api/voice/me                                           login perfil:admin,supervisor,agent
 PUT    /api/voice/me/state                                     login perfil:admin,supervisor,agent
+DELETE /api/voice/monitor                                      login perfil:admin,supervisor,agent perm:voice.monitor
 GET    /api/voice/prompts                                      login perfil:admin
+GET    /api/voice/queue-prompts                                login perfil:admin
+GET    /api/voice/queues                                       login perfil:admin,supervisor,agent
+POST   /api/voice/queues                                       login perfil:admin
+DELETE /api/voice/queues/:id                                   login perfil:admin
+PATCH  /api/voice/queues/:id                                   login perfil:admin
+PUT    /api/voice/queues/:id/members                           login perfil:admin
+DELETE /api/voice/queues/:id/prompts/:name                     login perfil:admin
+GET    /api/voice/queues/:id/prompts/:name                     login perfil:admin
+POST   /api/voice/queues/:id/prompts/:name                     login perfil:admin
 GET    /api/voice/reports                                      login perfil:admin,supervisor
-GET    /api/voice/reports.csv                                  login perfil:admin,supervisor
+GET    /api/voice/reports.csv                                  login perfil:admin,supervisor perm:reports.export
+GET    /api/voice/reports/schedule                             login perfil:admin
+PUT    /api/voice/reports/schedule                             login perfil:admin
+POST   /api/voice/reports/schedule/send                        login perfil:admin
 GET    /api/voice/softphone                                    login perfil:admin,supervisor,agent
 GET    /api/webhooks/instagram/:key                            PÚBLICA
 POST   /api/webhooks/instagram/:key                            PÚBLICA
@@ -215,6 +256,8 @@ POST   /api/webhooks/messenger/:key                            PÚBLICA
 POST   /api/webhooks/telegram/:key                             PÚBLICA
 GET    /api/webhooks/whatsapp/:key                             PÚBLICA
 POST   /api/webhooks/whatsapp/:key                             PÚBLICA
+GET    /api/webhooks/whatsapp/app                              PÚBLICA
+POST   /api/webhooks/whatsapp/app                              PÚBLICA
 POST   /api/whatsapp-calls/:id/accept                          login
 POST   /api/whatsapp-calls/:id/reject                          login
 POST   /api/whatsapp-calls/:id/terminate                       login

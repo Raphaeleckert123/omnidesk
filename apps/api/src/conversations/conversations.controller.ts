@@ -3,12 +3,13 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { MAX_MEDIA_BYTES } from '../media/media.service.js';
 import { CurrentUser } from '../common/decorators.js';
 import type { AuthUser } from '../common/types.js';
-import { AttachmentDto, ListConversationsQuery, OutboundDto, PriorityDto, SendMessageDto, TemplateDto, TransferDto, UpdateContactDto } from './conversations.dto.js';
+import { AttachmentDto, HistoryListQuery, HistoryMessagesQuery, HistorySearchQuery, ListConversationsQuery, OutboundDto, PriorityDto, SendMessageDto, TemplateDto, TransferDto, UpdateContactDto } from './conversations.dto.js';
 import { ConversationsService } from './conversations.service.js';
+import { HistoryService } from './history.service.js';
 
 @Controller('conversations')
 export class ConversationsController {
-  constructor(private readonly svc: ConversationsService) {}
+  constructor(private readonly svc: ConversationsService, private readonly past: HistoryService) {}
 
   @Get()
   list(@CurrentUser() user: AuthUser, @Query() q: ListConversationsQuery) {
@@ -32,8 +33,20 @@ export class ConversationsController {
   }
 
   @Get(':id/history')
-  history(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.svc.contactHistory(user, id);
+  history(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query() q: HistoryListQuery) {
+    return this.past.list(user, id, q.before);
+  }
+
+  /** Procura um texto em todas as conversas deste cliente. */
+  @Get(':id/history/search')
+  searchHistory(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query() q: HistorySearchQuery) {
+    return this.past.search(user, id, q);
+  }
+
+  /** Mensagens (e gravações) de um atendimento anterior deste cliente. */
+  @Get(':id/history/:otherId/messages')
+  readHistory(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('otherId', ParseUUIDPipe) otherId: string, @Query() q: HistoryMessagesQuery) {
+    return this.past.read(user, id, otherId, q);
   }
 
   @Post(':id/messages')

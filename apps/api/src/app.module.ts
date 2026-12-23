@@ -30,6 +30,7 @@ import { ChannelsController } from './channels/channels.controller.js';
 import { JwtAuthGuard, RolesGuard, TokenVerifier } from './common/guards.js';
 import { ChannelDispatcher } from './conversations/channel-dispatcher.service.js';
 import { ConversationsController } from './conversations/conversations.controller.js';
+import { HistoryService } from './conversations/history.service.js';
 import { ConversationsService } from './conversations/conversations.service.js';
 import { WhatsAppCallsController } from './whatsapp/whatsapp-calls.controller.js';
 import { WhatsAppCallsService } from './whatsapp/whatsapp-calls.service.js';
@@ -118,7 +119,7 @@ import { TenantStatusService } from './common/tenant-status.service.js';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     RedisService, AbuseGuardService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
-    MessagingService, RoutingService, ConversationsService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, EmbeddedSignupService, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
+    MessagingService, RoutingService, ConversationsService, HistoryService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, EmbeddedSignupService, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, InboundGuardService, FloodGuardService, IncidentService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, UnansweredService, BackupsService, BackupCloudService,
     AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, VoiceReportScheduleService, VoiceQueuesService, VoiceMetricsService, VoiceAnalyticsService, VoiceMonitorService, CodeCallService, InternalCallsService, DeskPhoneService, LineStatusService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],

@@ -11,18 +11,19 @@ import { Avatar, Badge, Button, ErrorText, Field, Input } from '@/components/ui'
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { dateTime } from '@/lib/format';
-import { STATUS_LABEL, type ConversationView, type Customer } from '@/lib/types';
+import { type ConversationView, type Customer } from '@/lib/types';
+import { PastCard, type OpenAt, type PastConversation } from './history';
 import { CsatBadge, InsightsPanel, ReviewPanel } from './insights';
 
-export function ContactPanel({ conv, onSaved }: { conv: ConversationView; onSaved(c: ConversationView): void }) {
+export function ContactPanel({ conv, onSaved, onHistory }: { conv: ConversationView; onSaved(c: ConversationView): void; onHistory(at: OpenAt | null): void }) {
   const [form, setForm] = useState({ name: conv.contact.name, email: conv.contact.email ?? '', phone: conv.contact.phone ?? '' });
-  const [history, setHistory] = useState<ConversationView[]>([]);
+  const [history, setHistory] = useState<PastConversation[]>([]);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const { user } = useAuth();
 
   useEffect(() => { setForm({ name: conv.contact.name, email: conv.contact.email ?? '', phone: conv.contact.phone ?? '' }); }, [conv.contact]);
-  useEffect(() => { api.get<ConversationView[]>(`/conversations/${conv.id}/history`).then(setHistory).catch(() => {}); }, [conv.id]);
+  useEffect(() => { api.get<PastConversation[]>(`/conversations/${conv.id}/history`).then(setHistory).catch(() => {}); }, [conv.id, conv.customer?.id]);
 
   async function save() {
     setError('');
@@ -65,18 +66,15 @@ export function ContactPanel({ conv, onSaved }: { conv: ConversationView; onSave
         )}
       </div>
       <div>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Atendimentos anteriores</h3>
-        {history.length === 0 && <p className="text-sm text-slate-400">Nenhum.</p>}
-        <ul className="space-y-2">
-          {history.map((h) => (
-            <li key={h.id} className="rounded-lg border border-slate-200 p-2 text-xs">
-              <div className="font-medium">#{h.protocol}</div>
-              <div className="text-slate-500">{dateTime(h.createdAt)} · {h.department?.name ?? '—'}</div>
-              <div className="text-slate-500">{STATUS_LABEL[h.status]}{h.assignedUser ? ` · ${h.assignedUser.name}` : ''} {h.csat?.score != null && <CsatBadge score={h.csat.score} />}</div>
-              {h.aiInsights?.summary && <p className="mt-1 line-clamp-4 text-slate-600" title={h.aiInsights.summary}>✨ {h.aiInsights.summary}</p>}
-            </li>
-          ))}
-        </ul>
+        <div className="mb-2 flex items-center justify-between">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Atendimentos anteriores</h3>
+          <button className="text-xs text-brand-700 hover:underline" onClick={() => onHistory(null)}>procurar</button>
+        </div>
+        {history.length === 0 && <p className="text-sm text-slate-500">Nenhum.</p>}
+        <div className="space-y-2">
+          {history.slice(0, 5).map((h) => <PastCard key={h.id} h={h} onOpen={() => onHistory({ id: h.id })} />)}
+          {history.length > 5 && <button className="text-xs text-brand-700 hover:underline" onClick={() => onHistory(null)}>ver todos</button>}
+        </div>
       </div>
       {user?.role === 'admin' && (
         <PrivacyActions subject={conv.customer ? { customerId: conv.customer.id } : { contactId: conv.contact.id }}

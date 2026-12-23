@@ -18,6 +18,22 @@ export class ListConversationsQuery {
   @IsOptional() @IsIn(['breached', 'stalled', 'unanswered']) flag?: 'breached' | 'stalled' | 'unanswered';
 }
 
+export class HistoryListQuery {
+  @IsOptional() @IsDateString() before?: string;
+}
+
+export class HistorySearchQuery {
+  @Transform(trim) @IsString() @MinLength(2) @MaxLength(100) q: string;
+  @IsOptional() @IsString() @MaxLength(80) cursor?: string;
+}
+
+/** Mensagem de referência: ler em volta dela, antes ou depois. */
+export class HistoryMessagesQuery {
+  @IsOptional() @IsUUID() around?: string;
+  @IsOptional() @IsUUID() before?: string;
+  @IsOptional() @IsUUID() after?: string;
+}
+
 export class PriorityDto {
   @Type(() => Number) @IsInt() @Min(0) @Max(2) priority: number;
 }

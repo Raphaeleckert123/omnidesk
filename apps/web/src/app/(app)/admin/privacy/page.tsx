@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Button, Card, ErrorText, Field, Input, PageHeader } from '@/components/ui';
+import { ShortRetention } from '@/components/retention';
 import { api } from '@/lib/api';
 
 interface Privacy {
@@ -65,13 +66,14 @@ export default function PrivacySettingsPage() {
       <Card className="space-y-4 p-5">
         <div>
           <h2 className="font-semibold">Prazos de guarda</h2>
-          <p className="text-sm text-slate-500">Em dias; 0 = guardar sem prazo. O sistema apaga sozinho, de hora em hora, o que passar do prazo. Protocolos, datas, tempos e notas continuam nos relatórios.</p>
+          <p className="text-sm text-slate-500">Em dias; 0 = guardar sem prazo (padrão). O que é apagado sai também do histórico que o atendente consulta. O sistema apaga sozinho, de hora em hora, o que passar do prazo. Protocolos, datas, tempos e notas continuam nos relatórios.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-3">
           {days('conversationDays', 'Conversas finalizadas', 'Mensagens, anexos, gravações, transcrições e análises.', s.pending.conversations)}
           {days('recordingDays', 'Gravações de ligações', 'Clientes e entre ramais. O prazo de cada canal de telefone também vale (o menor vence).', s.pending.recordings)}
           {days('mediaDays', 'Anexos', 'Fotos, áudios, vídeos e documentos (a mensagem fica).', s.pending.media)}
         </div>
+        <ShortRetention days={[Number(s.conversationDays), Number(s.recordingDays)]} />
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-0.5" checked={s.anonymizeContacts} onChange={(e) => setS({ ...s, anonymizeContacts: e.target.checked })} />
           <span>Anonimizar também os contatos sem cadastro de cliente quando todas as conversas deles já tiverem sido apagadas

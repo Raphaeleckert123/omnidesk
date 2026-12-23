@@ -16,6 +16,7 @@ import { STATUS_COLOR } from './shared';
 import { Bubble } from './message-bubble';
 import { Composer } from './composer';
 import { ContactPanel } from './contact-panel';
+import { HistoryModal, type OpenAt } from './history';
 import { TransferModal } from './transfer-modal';
 
 export const EVENT_LABEL: Record<ConversationEventRow['type'], (d: Record<string, any> | null) => string> = {
@@ -55,6 +56,7 @@ export function ConversationPanel({ id, onChanged, onGone }: { id: string; onCha
   const [error, setError] = useState('');
   const [transferOpen, setTransferOpen] = useState(false);
   const [eventsOpen, setEventsOpen] = useState(false);
+  const [past, setPast] = useState<{ at: OpenAt | null } | null>(null);
   const phone = usePhone();
   const [calling, setCalling] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -130,7 +132,7 @@ export function ConversationPanel({ id, onChanged, onGone }: { id: string; onCha
               {conv.assignedUser && ` · ${conv.assignedUser.name}`}
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {canCall && (
               <Button variant="secondary" disabled={calling} title="Ligar para o cliente pelo telefone do painel"
                 onClick={async () => { setCalling(true); setError(''); const ok = await phone!.dial({ conversationId: id }); setCalling(false); if (!ok) setError('Não foi possível ligar: veja o aviso no telefone (barra lateral).'); }}>
@@ -139,15 +141,18 @@ export function ConversationPanel({ id, onChanged, onGone }: { id: string; onCha
             )}
             {canAccept && <Button onClick={() => act(() => { markSelfAssigned(id); return api.post(`/conversations/${id}/accept`); })}>{conv.status === 'open' ? 'Assumir' : 'Atender'}</Button>}
             {canManage && (
-              <Select className="w-28 text-sm" value={conv.priority} aria-label="Prioridade" title="Prioridade do atendimento"
-                onChange={(e) => act(() => api.patch(`/conversations/${id}/priority`, { priority: Number(e.target.value) }))}>
-                {PRIORITY_LABEL.map((l, i) => <option key={l} value={i}>{l}</option>)}
-              </Select>
+              <div className="w-28">
+                <Select className="text-sm" value={conv.priority} aria-label="Prioridade" title="Prioridade do atendimento"
+                  onChange={(e) => act(() => api.patch(`/conversations/${id}/priority`, { priority: Number(e.target.value) }))}>
+                  {PRIORITY_LABEL.map((l, i) => <option key={l} value={i}>{l}</option>)}
+                </Select>
+              </div>
             )}
             {conv.status === 'closed' && !isVoice && (mine || sup) && (
               <Button variant="secondary" onClick={() => act(() => api.post(`/conversations/${id}/reopen`))}>Reabrir</Button>
             )}
-            <Button variant="ghost" onClick={() => setEventsOpen(true)} title="Histórico de movimentações">Histórico</Button>
+            <Button variant="ghost" onClick={() => setPast({ at: null })} title="Atendimentos anteriores deste cliente e pesquisa em todas as conversas">🔎 Histórico</Button>
+            <Button variant="ghost" onClick={() => setEventsOpen(true)} title="Quem assumiu, transferiu, finalizou...">Movimentações</Button>
             {canManage && <Button variant="secondary" onClick={() => setTransferOpen(true)}>Transferir</Button>}
             {canManage && (
               <Button variant="secondary" onClick={() => confirm('Finalizar este atendimento?') && act(() => api.post(`/conversations/${id}/close`))}>
@@ -170,8 +175,9 @@ export function ConversationPanel({ id, onChanged, onGone }: { id: string; onCha
         <Composer conv={conv} canReply={mine && conv.status === 'open'} />
       </section>
 
-      <ContactPanel conv={conv} onSaved={setConv} />
+      <ContactPanel conv={conv} onSaved={setConv} onHistory={(at) => setPast({ at })} />
 
+      {past && <HistoryModal conv={conv} start={past.at} onClose={() => setPast(null)} />}
       {eventsOpen && <EventsModal convId={id} onClose={() => setEventsOpen(false)} />}
       {transferOpen && (
         <TransferModal conv={conv} onClose={() => setTransferOpen(false)}

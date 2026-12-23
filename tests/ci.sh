@@ -69,6 +69,8 @@ node canais.test.mjs
 # Prioridade, SLA, alertas, reabrir, histórico e filtros
 fresh
 node atendimento.test.mjs
+# Histórico do cliente dentro de um atendimento: ler, pesquisar, permissão e auditoria
+node historico.test.mjs
 # Automação por eventos
 fresh
 node automacao.test.mjs

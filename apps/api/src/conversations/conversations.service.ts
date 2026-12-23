@@ -393,18 +393,6 @@ export class ConversationsService {
     return this.messaging.present(rows.reverse());
   }
 
-  /** Histórico de atendimentos anteriores do mesmo contato. */
-  async contactHistory(user: AuthUser, id: string) {
-    const conv = await this.findAccessible(user, id);
-    // Com cliente cadastrado, junta os atendimentos de todos os canais dele (WhatsApp, chat, telefone).
-    const contact = await this.contacts.findOneBy({ id: conv.contactId });
-    const raws = await withViewJoins(this.conversations.createQueryBuilder('c'))
-      .where('c.tenantId = :tid AND c.id <> :id', { tid: user.tenantId, id: conv.id })
-      .andWhere(contact?.customerId ? 'ct.customerId = :cust' : 'c.contactId = :cid', { cust: contact?.customerId, cid: conv.contactId })
-      .orderBy('c.createdAt', 'DESC').limit(20).getRawMany();
-    return raws.map(toView);
-  }
-
   async sendMessage(user: AuthUser, id: string, body: string, internal = false) {
     const conv = await this.findAccessible(user, id);
     if (!internal) await this.assertCanReply(user, conv);

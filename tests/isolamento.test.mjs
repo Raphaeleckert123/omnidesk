@@ -58,7 +58,7 @@ let probes = 0, leaks = 0;
 for (const [label, { id, path }] of Object.entries(ids)) {
   const base = `${path}/${id}`;
   const tries = [['GET', base], ['PATCH', base, {}], ['PUT', base, {}], ['DELETE', base]];
-  if (label === 'conversations') tries.push(['GET', `${base}/messages`], ['GET', `${base}/history`], ['POST', `${base}/messages`, { text: 'invasão' }], ['POST', `${base}/accept`, {}], ['POST', `${base}/close`, {}], ['POST', `${base}/transfer`, {}]);
+  if (label === 'conversations') tries.push(['GET', `${base}/messages`], ['GET', `${base}/history`], ['GET', `${base}/history/search?q=teste`], ['GET', `${base}/history/${base.split('/').pop()}/messages`], ['POST', `${base}/messages`, { text: 'invasão' }], ['POST', `${base}/accept`, {}], ['POST', `${base}/close`, {}], ['POST', `${base}/transfer`, {}]);
   for (const [m, p, b] of tries) {
     const r = await http(m, p, b, B);
     probes++;

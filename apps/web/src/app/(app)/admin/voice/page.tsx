@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select } from '@/components/ui';
+import { ShortRetention } from '@/components/retention';
 import { api } from '@/lib/api';
 import { dateTime } from '@/lib/format';
 import { ChannelAiFields, cleanChannelAi, DEFAULT_CHANNEL_AI, type ChannelAi } from '@/components/channel-ai';
@@ -364,6 +365,7 @@ export default function VoiceAdminPage() {
             <div className="grid grid-cols-2 gap-3">
               <Field label="Meta de atendimento (s)" hint="Nível de serviço: atendidas até este tempo"><Input value={form.slaSeconds} onChange={(e) => setForm({ ...form, slaSeconds: e.target.value })} /></Field>
               <Field label="Guardar gravações por (dias)" hint="Vazio = para sempre. Depois disso o áudio é apagado."><Input value={form.retention} onChange={(e) => setForm({ ...form, retention: e.target.value })} placeholder="365" /></Field>
+              <div className="col-span-2 empty:hidden"><ShortRetention days={[Number(form.retention)]} /></div>
             </div>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.record} onChange={(e) => setForm({ ...form, record: e.target.checked })} />

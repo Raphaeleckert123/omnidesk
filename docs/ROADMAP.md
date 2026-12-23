@@ -8,6 +8,7 @@ Regras de cada entrega: analisar o código existente, pequenas entregas, testes 
 - [x] SLA por setor: primeira resposta e resolução, indicador e alerta (escalonamento automático fica na etapa de automação)
 - [x] Alerta de atendimento parado (sem resposta há X min) para o atendente e o supervisor
 - [x] Reabrir protocolo encerrado (mantendo o número) e histórico de movimentações (quem fez o quê)
+- [x] Histórico do cliente dentro do atendimento: ler e pesquisar todas as conversas, transcrições e arquivos, de qualquer canal
 - [x] Pesquisa por protocolo, nome, telefone e e-mail
 - [ ] Pesquisa pelo conteúdo das mensagens — exige índice sobre texto cifrado
 - [x] Filtros avançados: canal, etiqueta, período, SLA, prioridade, sem resposta

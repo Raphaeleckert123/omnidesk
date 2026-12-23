@@ -14,6 +14,7 @@ const LABELS: Record<string, string> = {
   'tenant.signup': 'Empresa criada', 'user.create': 'Usuário criado', 'user.update': 'Usuário alterado',
   'department.create': 'Setor criado', 'department.update': 'Setor alterado', 'department.delete': 'Setor excluído',
   'channel.create': 'Canal criado', 'channel.update': 'Canal alterado',
+  'history.read': 'Histórico do cliente: conversa antiga aberta', 'history.search': 'Histórico do cliente: pesquisa',
   'conversation.accept': 'Atendimento assumido', 'conversation.transfer': 'Atendimento transferido', 'conversation.close': 'Atendimento finalizado',
   'backup.requested': 'Backup pedido pelo painel',
 };
