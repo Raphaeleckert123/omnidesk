@@ -31,7 +31,8 @@ interface Engine {
 
 export async function manage(range: ReturnType<typeof engineRange>, port: number, host: string | undefined) {
   const { min, max } = range;
-  const rules: Rules = { ...RULES, up: env('ENGINE_UP_LOAD', RULES.up), upMs: env('ENGINE_UP_MS', RULES.upMs), downMs: env('ENGINE_DOWN_MS', RULES.downMs) };
+  const upMs = env('ENGINE_UP_MS', RULES.upMs);
+  const rules: Rules = { ...RULES, up: env('ENGINE_UP_LOAD', RULES.up), upMs, rushMs: Math.min(RULES.rushMs, upMs), downMs: env('ENGINE_DOWN_MS', RULES.downMs) };
   const policy = new ScalePolicy(min, max, rules);
   const engines = new Map<number, Engine>();
   const changes: EnginesState['changes'] = [];

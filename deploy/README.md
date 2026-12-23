@@ -755,7 +755,8 @@ máquina: 139 ms, nenhum erro, e todas as ligações atendidas e gravadas (Aster
 **Motores automáticos.** Cada motor usa cerca de um núcleo, então um só não aproveita um servidor de vários. O sistema cuida
 disso sozinho:
 
-- **Liga mais um** quando a ocupação média dos motores passa de 70% por 2 minutos.
+- **Liga mais um** quando a ocupação média dos motores passa de 70% por 2 minutos, ou em 20 segundos se passar de 85%
+  (todo mundo entrando junto no começo do turno).
 - **Desliga um** depois de 30 minutos em que o movimento caberia folgado nos outros. Nunca o que comanda as ligações. As
   telas dos atendentes que estavam nele reconectam sozinhas em segundos, aos poucos.
 - **Repõe** o motor que parar por defeito, com os outros atendendo.

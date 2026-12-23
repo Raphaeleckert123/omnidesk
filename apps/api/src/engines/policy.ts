@@ -19,6 +19,8 @@ export type Decision =
 export interface Rules {
   /** Média dos motores que pede mais um, mantida por `upMs`. */
   up: number; upMs: number;
+  /** Motores quase travados de tão cheios (todo mundo entrando junto): liga mais um já depois de `rushMs`. */
+  rush: number; rushMs: number;
   /** Se com um motor a menos a ocupação ficaria até aqui por `downMs`, um deles sai. */
   down: number; downMs: number;
   /** Servidor inteiro ocupado: outro motor só dividiria o mesmo processador. */
@@ -30,7 +32,7 @@ export interface Rules {
 }
 
 export const RULES: Rules = {
-  up: 0.7, upMs: 120_000, down: 0.45, downMs: 30 * 60_000, cpuFull: 0.9, full: 0.8, skew: 0.3, hot: 0.75, rebalanceMs: 10 * 60_000,
+  up: 0.7, upMs: 120_000, rush: 0.85, rushMs: 20_000, down: 0.45, downMs: 30 * 60_000, cpuFull: 0.9, full: 0.8, skew: 0.3, hot: 0.75, rebalanceMs: 10 * 60_000,
 };
 
 /** Memória (MB) reservada para banco, Asterisk e sistema, e a de cada motor. */
@@ -72,6 +74,14 @@ export class ScalePolicy {
     const start = at - r.upMs;
     // Guarda uma medida anterior à janela: é ela que prova que a janela inteira foi observada.
     while (this.samples.length > 2 && this.samples[1]!.at <= start) this.samples.shift();
+    if (this.samples[0]!.at <= at - r.rushMs && n < this.max && !memoryShort) {
+      const last = this.samples.filter((s) => s.at >= at - r.rushMs);
+      if (avg(last.map((s) => avg(s.engines.map((e) => e.load)))) >= r.rush && avg(last.map((s) => s.cpu)) < r.cpuFull) {
+        this.calmSince = null;
+        this.shortage = null;
+        return { do: 'up' };
+      }
+    }
     if (this.samples[0]!.at > start) return null;
 
     const load = new Map(engines.map((e) => [e.id, avg(this.samples.map((s) => s.engines.find((x) => x.id === e.id)?.load ?? 0))]));
