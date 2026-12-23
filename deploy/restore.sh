@@ -302,6 +302,14 @@ CONF" || { echo "FALHA: não consegui abrir a cópia-base (chave errada ou sem e
   [ -z "$short" ] || echo "AVISO: não há nada guardado entre essa gravação e o instante pedido. Confira se o horário acima é o que você espera."
   echo "O que tem nele:"
   for t in tenants users contacts conversations messages; do printf '   %-14s %s\n' "$t" "$(q "SELECT count(*) FROM $t" || echo "não abriu")"; done
+  # Anexos que chegaram depois do último backup, se vieram da nuvem junto com a cópia contínua. Só os que este banco conhece.
+  : > "$work/anexos"
+  if [ -d "$DIR/continuo/anexos" ]; then
+    q 'SELECT "storageKey" FROM media' | LC_ALL=C sort > "$work/no-banco" || true
+    (cd "$DIR/continuo/anexos" && find . -type f) | sed 's|^\./||' | LC_ALL=C sort > "$work/na-pasta"
+    LC_ALL=C comm -12 "$work/no-banco" "$work/na-pasta" > "$work/anexos"
+    echo "   anexos do dia   $(wc -l < "$work/anexos" | tr -d ' ') (chegaram depois do último backup)"
+  fi
   if [ "${2:-}" = --teste ]; then echo "Teste concluído: a cópia contínua restaura. Nada foi alterado."; return; fi
 
   keep="omnidesk_antes_$(date +%Y%m%d%H%M%S)"
@@ -320,11 +328,15 @@ CONF" || { echo "FALHA: não consegui abrir a cópia-base (chave errada ou sem e
   fi
   $C start postgres; i=0
   until $C exec -T postgres pg_isready -q -U omni < /dev/null; do i=$((i + 1)); [ "$i" -lt 90 ] || { echo "O banco não subiu; veja: $C logs postgres"; exit 1; }; sleep 2; done
+  if [ -s "$work/anexos" ]; then
+    tar -C "$DIR/continuo/anexos" -cf - -T "$work/anexos" | in_storage 'tar -xf -' \
+      || echo "AVISO: o banco voltou, mas não consegui trazer os anexos de $DIR/continuo/anexos"
+  fi
   $C start api web
   $C start backup wal 2>/dev/null || true
   echo "Pronto: o sistema voltou a $([ "$1" = ultimo ] && echo "${last:-$1}" || echo "$1")."
   echo "Quando tiver certeza, apague o banco de antes: docker volume rm $keep"
-  echo "Os anexos não mudam por aqui. Servidor novo: restaure-os com --anexos ROTULO."
+  echo "Os anexos dos backups não mudam por aqui. Servidor novo: restaure-os antes, com o último backup (sh deploy/restore.sh ROTULO)."
 }
 
 extract_keys() {

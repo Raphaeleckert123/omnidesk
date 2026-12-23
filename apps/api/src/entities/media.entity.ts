@@ -18,5 +18,5 @@ export class Media {
   @Column({ type: 'varchar', length: 10, nullable: true }) transcriptStatus: 'pending' | 'done' | 'failed' | null;
   @Column({ type: 'varchar', length: 200, nullable: true }) transcriptError: string | null;
   @Column({ type: 'timestamptz', nullable: true }) transcriptAt: Date | null;
-  @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
+  @Index() @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
 }

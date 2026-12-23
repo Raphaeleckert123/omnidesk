@@ -216,12 +216,14 @@ O horário é o do servidor; `ultimo` no lugar da data vai até a última mudan�
 o sistema no ar: o comando mostra a última gravação e quantos registros há e **só troca depois que você digita
 RESTAURAR**. O banco que estava em uso fica guardado num volume do Docker, com o nome mostrado no final, até você apagar.
 
-- **Anexos e gravações não entram aqui**, só no backup diário. Se o servidor morrer às 18 h, as conversas do dia voltam, mas
-  os arquivos recebidos desde a madrugada não. Para não depender disso, guarde as mídias num S3 (`MEDIA_S3_*`).
+- **Anexos e gravações do dia vão para a nuvem um a um, assim que chegam** (pasta `continuo/anexos/`), e saem de lá quando
+  o backup diário os leva. Voltam junto com `--momento`. Vão cifrados com a `DATA_ENCRYPTION_KEY`, que está no backup das
+  chaves: sem ela não abrem. Um anexo apagado do sistema (LGPD, prazo de guarda) sai da nuvem em até uma hora. Se *anexos*
+  estiver desligado nas configurações do backup, nada disso é enviado.
 - **Sem chave pública de criptografia, a cópia fica só no servidor** e não protege contra a perda dele.
 - Uma cópia-base do banco inteiro é refeita a cada 7 dias, no horário do backup, e o que passou do prazo sai do servidor e
   da nuvem. Por isso o destino precisa permitir **listar** o bucket; sem essa permissão o envio funciona, mas os trechos
-  antigos se acumulam lá, e o painel avisa.
+  antigos se acumulam lá, os anexos do dia não vão, e o painel avisa.
 - **Não apague arquivos de `backups/continuo/` à mão.** Se faltar um trecho, o serviço percebe e faz outra cópia-base, mas
   não dá mais para voltar a um instante anterior a ela.
 - Se o serviço ficar parado, o banco guarda no máximo 4 GB de mudanças à espera dele (`BACKUP_CONTINUOUS_MAX_WAL`), e com
@@ -284,8 +286,8 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --b
 AGE_KEY=../omnidesk-backup.key sh deploy/restore.sh 2026-12-15_030000
 ```
 
-Isso volta à madrugada. **Para recuperar também o que veio depois dela**, baixe do bucket a pasta `PASTA/continuo/` para
-`./backups/continuo/` e, no fim, rode:
+Isso volta à madrugada. **Para recuperar também o que veio depois dela** (conversas, cadastros, anexos e gravações), baixe do
+bucket a pasta `PASTA/continuo/` inteira para `./backups/continuo/` e, no fim, rode:
 
 ```sh
 sh deploy/restore.sh --momento                  # mostra os bancos que há na pasta: o antigo e o que acabou de nascer aqui

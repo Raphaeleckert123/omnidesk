@@ -1,10 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { openFile, sealFile } from '../common/crypto.js';
+import { isSealedFile, openFile, sealFile } from '../common/crypto.js';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { mkdir, open, rename, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve, sep } from 'node:path';
 import { EntityManager, In, Repository } from 'typeorm';
 import { config } from '../config.js';
 import { Media } from '../entities/index.js';
@@ -89,6 +89,21 @@ export class MediaService {
       sha256: createHash('sha256').update(buffer).digest('hex'),
     }));
     return { media, type };
+  }
+
+  /** Caminho no disco de um anexo, para a cópia na nuvem. null = não está neste disco, ou é antigo e está sem cifra. */
+  async sealedPath(storageKey: string): Promise<string | null> {
+    const path = resolve(this.root, storageKey);
+    if (storageKey.startsWith('s3:') || !path.startsWith(this.root + sep)) return null;
+    const f = await open(path).catch(() => null);
+    if (!f) return null;
+    try {
+      const head = Buffer.alloc(8);
+      await f.read(head, 0, 8, 0);
+      return isSealedFile(head) ? path : null;
+    } finally {
+      await f.close();
+    }
   }
 
   async describe(ids: (string | null | undefined)[], absolute = false): Promise<Map<string, MediaView>> {

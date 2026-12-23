@@ -112,8 +112,10 @@ export function sealFile(plain: Buffer): Buffer {
   return Buffer.concat([FILE_MAGIC, iv, c.getAuthTag(), data]);
 }
 
+export const isSealedFile = (head: Buffer) => head.subarray(0, 8).equals(FILE_MAGIC);
+
 export function openFile(stored: Buffer): Buffer {
-  if (stored.length < 36 || !stored.subarray(0, 8).equals(FILE_MAGIC)) return stored; // anexo antigo, sem cifra
+  if (stored.length < 36 || !isSealedFile(stored)) return stored; // anexo antigo, sem cifra
   const d = createDecipheriv('aes-256-gcm', FILE_KEY, stored.subarray(8, 20));
   d.setAuthTag(stored.subarray(20, 36));
   return Buffer.concat([d.update(stored.subarray(36)), d.final()]);

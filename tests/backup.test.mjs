@@ -462,7 +462,7 @@ check(restou.length === 1 && (await objs()).objects.some((o) => o.key.includes(`
   const trecho = (n) => writeFileSync(join(here, `${seg(n)}.gz.age`), randomBytes(9000));
   const estado = (over = {}) => writeFileSync(join(dir, 'estado.json'), JSON.stringify({ on: true, system: SYS, checkedAt: new Date().toISOString(), from: '2026-01-02T03:00:00Z', until: new Date().toISOString(), base: null, makingBase: false, encrypted: true, days: 7, error: '', ...over }));
   const base = (label, n) => { writeFileSync(join(here, `base_${label}.tar.gz.age`), randomBytes(50_000)); writeFileSync(join(here, `base_${label}.json`), JSON.stringify({ label, file: `base_${label}.tar.gz.age`, startWal: seg(n) })); };
-  const nuvem = () => [...mock.objects.keys()].filter((k) => k.startsWith('/bkp/omni/continuo/')).sort();
+  const nuvem = () => [...mock.objects.keys()].filter((k) => k.startsWith('/bkp/omni/continuo/') && !k.includes('/anexos/')).sort(); // o diário e as cópias-base
   const situacao = async () => (await http('GET', '/api/backups', undefined, admin)).data.continuous;
   check((await situacao()) === null, 'instalação sem o serviço da cópia contínua: painel não mostra nada');
 
@@ -501,6 +501,34 @@ check(restou.length === 1 && (await objs()).objects.some((o) => o.key.includes(`
   check(!!limpa && !nuvem().some((k) => k === `${N}${seg(2)}.gz.age`), 'o que passou do prazo sai da nuvem, inclusive o banco de um servidor antigo');
   const sobra = nuvem().map((k) => k.slice('/bkp/omni/continuo/'.length));
   check([5, 6, 7].every((n) => sobra.includes(`${SYS}/${seg(n)}.gz.age`)) && sobra.includes(`${SYS}/base_2026-01-09_030000.json`) && sobra.includes(`6888888888888888888/${seg(1)}.gz.age`), 'fica o necessário para voltar a qualquer instante do prazo, e o banco anterior ainda recente');
+
+  // Anexos que chegam entre um backup e outro
+  const A = '/bkp/omni/continuo/anexos/', doDia = () => [...mock.objects.keys()].filter((k) => k.startsWith(A));
+  const conv = (await db.query('SELECT id, "tenantId" FROM conversations LIMIT 1')).rows[0];
+  const anexo = async (nome, { quando = 'now()', conteudo = Buffer.concat([Buffer.from('OMNIENC1'), randomBytes(7000)]) } = {}) => {
+    const key = `${conv.tenantId}/2026/12/${nome}`;
+    if (conteudo) { mkdirSync(join(MEDIA_DIR, conv.tenantId, '2026/12'), { recursive: true }); writeFileSync(join(MEDIA_DIR, key), conteudo); }
+    await db.query(`INSERT INTO media ("tenantId", "conversationId", "fileName", "mimeType", size, "storageKey", sha256) VALUES ($1, $2, 'x.pdf', 'application/pdf', 1, $3, 'x')`, [conv.tenantId, conv.id, key]);
+    if (quando !== 'now()') await db.query(`UPDATE media SET "createdAt" = ${quando} WHERE "storageKey" = $1`, [key]);
+    return key;
+  };
+  t = Date.now(); const novo = await anexo('novo');
+  check(!!(await until(() => mock.objects.has(A + novo))) && mock.objects.get(A + novo).equals(readFileSync(join(MEDIA_DIR, novo))), `anexo novo na nuvem em ${((Date.now() - t) / 1000).toFixed(1)} s, como está no disco`);
+  const claro = await anexo('sem-cifra', { conteudo: Buffer.from('%PDF antigo em claro') }), some = await anexo('sumiu', { conteudo: null }), fora = await anexo('../../../fora', { conteudo: null });
+  const outro = await anexo('outro'); await until(() => mock.objects.has(A + outro));
+  check(![claro, some, fora].some((k) => mock.objects.has(A + k)), 'anexo antigo sem cifra não sai do servidor, e arquivo que sumiu não atrapalha os outros');
+  const m = await until(async () => { const x = (await situacao()).cloud.media; return x && !x.error && !x.pending ? x : null; });
+  check(m?.complete === true, 'painel sabe que os anexos do dia também estão lá, e os antigos num backup');
+  await db.query('DELETE FROM media WHERE "storageKey" = $1', [outro]);
+  check(!!(await until(() => !mock.objects.has(A + outro))) && mock.objects.has(A + novo), 'anexo apagado do sistema (LGPD) sai também da nuvem');
+  await db.query(`UPDATE backup_runs SET "startedAt" = now() + interval '1 hour' WHERE id = (SELECT id FROM backup_runs WHERE status = 'ok' AND "uploadStatus" = 'done' AND "mediaParts" IS NOT NULL ORDER BY "startedAt" DESC LIMIT 1)`);
+  check(!!(await until(() => doDia().length === 0)), 'depois que um backup os leva para a nuvem, a cópia avulsa sai');
+  await db.query(`UPDATE backup_runs SET "startedAt" = now() - interval '1 hour' WHERE "startedAt" > now()`);
+  check(!!(await until(() => mock.objects.has(A + novo))), 'e volta a mandar o que nenhum backup tem');
+  await put({ includeMedia: false });
+  check(!!(await until(() => doDia().length === 0)) && !(await situacao()).cloud.media, 'anexos desligados no painel: nada de anexo na nuvem');
+  await put({ includeMedia: true });
+  await db.query(`DELETE FROM media WHERE "storageKey" LIKE '%/2026/12/%' AND sha256 = 'x'`);
 
   // Chave de acesso que não pode listar: envia mesmo assim e avisa
   mock.flags.denyList = true; await sleepMs(1500); trecho(8); estado();

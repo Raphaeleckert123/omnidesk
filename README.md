@@ -492,7 +492,7 @@ e quando pedido no painel (*Administração → Backups*), cifrado com `age`, **
 Cloudflare R2, Wasabi, Google Cloud Storage, Spaces, MinIO...) com tentativas automáticas e prazo de retenção, conferência
 de integridade, teste de restauração (`sh deploy/restore.sh --teste ROTULO`) e passo a passo para servidor novo. Os anexos e
 gravações são copiados uma vez só: cada backup leva os novos e reaproveita os que já estavam copiados.
-Entre um backup e outro, a **cópia contínua do banco** guarda cada mudança e envia para a nuvem a cada minuto: se o servidor
+Entre um backup e outro, a **cópia contínua do banco** guarda cada mudança e envia para a nuvem a cada minuto, com os anexos e gravações do dia: se o servidor
 morrer, perdem-se minutos, e um engano se desfaz voltando ao instante anterior a ele (`sh deploy/restore.sh --momento`).
 Detalhes em [deploy/README.md](deploy/README.md#5-backup).
 

@@ -39,7 +39,7 @@ ENV
 # API e painel não importam aqui: ficam parados no lugar deles, para o restore.sh ter o que parar e iniciar.
 cat > "$T/compose.yml" <<'YML'
 services:
-  api: { image: "${BACKUP_IMAGE}", build: !reset null, entrypoint: ["sleep", "infinity"], ports: !override [], environment: !override {}, volumes: !override [], networks: !override [default], depends_on: !reset [], healthcheck: { disable: true } }
+  api: { image: "${BACKUP_IMAGE}", build: !reset null, entrypoint: ["sleep", "infinity"], ports: !override [], environment: !override {}, volumes: !override ["media:/app/storage"], networks: !override [default], depends_on: !reset [], healthcheck: { disable: true } }
   web: { image: "${BACKUP_IMAGE}", build: !reset null, entrypoint: ["sleep", "infinity"], ports: !override [], environment: !override {}, depends_on: !reset [] }
 YML
 export OMNI_COMPOSE="-p $P --env-file $T/env -f docker-compose.yml -f deploy/docker-compose.prod.yml -f $T/compose.yml"
@@ -70,6 +70,7 @@ escreve() { # uma mensagem a cada 0,2 s, com a hora, como a operação faria
 dc up -d api web postgres wal >/dev/null 2>&1 || { echo "Não consegui subir o ambiente"; dc up -d api web postgres wal 2>&1 | tail -5; exit 1; }
 sql "CREATE TABLE messages (id bigserial PRIMARY KEY, at timestamptz); CREATE TABLE tenants (id int); CREATE TABLE users (id int); CREATE TABLE contacts (id int); CREATE TABLE conversations (id int)"
 sql "INSERT INTO contacts SELECT generate_series(1, 20000)"
+sql "CREATE TABLE media (\"storageKey\" text)"; sql "INSERT INTO media VALUES ('emp/2026/12/do-dia'), ('emp/2026/12/de-antes')"
 escreve
 espera 60 '[ "$(seg "$(estado from)")" -gt 0 ]'; check $? "cópia-base feita sozinha e cópia contínua valendo"
 [ "$(seg "$(estado until)")" -ge "$(seg "$(estado from)")" ]; check $? "o intervalo mostrado no painel faz sentido desde o primeiro instante"
@@ -153,8 +154,12 @@ dc up -d api web postgres wal >/dev/null 2>&1; espera 60 '[ -n "$(id_banco)" ]';
 [ "$B1" != "$B2" ] && [ -z "$(sql "SELECT to_regclass('messages')")" ]; check $? "servidor novo, com banco novo e vazio"
 espera 60 "[ \$(nbases $B2) -gt 0 ]"
 r=$(restaura --momento ultimo); echo "$r" | grep -q "mais de um banco"; check $? "com dois bancos na pasta, pergunta qual em vez de adivinhar"
+# A API manda para a nuvem os anexos do dia, e eles voltam junto. O que o banco não conhece fica de fora.
+mkdir -p "$T/backups/continuo/anexos/emp/2026/12"; for x in do-dia apagado-depois; do echo "conteúdo de $x" > "$T/backups/continuo/anexos/emp/2026/12/$x"; done
+dc exec -T api sh -c 'mkdir -p /app/storage/emp/2026/12 && echo original > /app/storage/emp/2026/12/de-antes' < /dev/null
 r=$(echo RESTAURAR | BACKUP_SISTEMA=$B1 restaura --momento ultimo); ANTES="$ANTES $(echo "$r" | sed -n 's/.*volume rm //p')"
 is "$(sql 'SELECT count(*) FROM contacts')" 20000 "dados de volta no servidor novo"
+is "$(dc exec -T api sh -c 'cd /app/storage/emp/2026/12 && ls | tr "\n" " " && cat do-dia de-antes' < /dev/null | tr '\n' '|')" "de-antes do-dia conteúdo de do-dia|original|" "anexos do dia de volta, sem mexer nos que já estavam lá"
 perda=$(sql "SELECT round((to_timestamp($fimreal) - max(at) > interval '0')::int * extract(epoch FROM to_timestamp($fimreal) - max(at)), 1) FROM messages")
 awk -v p="$perda" 'BEGIN { exit !(p != "" && p < 9) }'; check $? "perda de $perda s (trechos fechados a cada 3 s neste teste)"
 espera 60 "[ \"\$(estado system)\" = $B1 ] && [ \$(seg \"\$(estado until)\") -ge $(date +%s) ]"; check $? "a cópia contínua segue no banco restaurado"

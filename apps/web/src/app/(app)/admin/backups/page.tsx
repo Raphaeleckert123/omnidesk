@@ -18,7 +18,7 @@ interface Run {
 }
 interface Continuous {
   on: boolean; days: number; from: string | null; until: string | null; makingBase: boolean; encrypted: boolean; error: string | null; stopped: boolean;
-  cloud: { until: string | null; error: string | null } | null;
+  cloud: { until: string | null; error: string | null; media: { pending: number; complete: boolean; error: string | null } | null } | null;
 }
 interface Data { runs: Run[]; lastOk: Run | null; lastUploaded: Run | null; continuous: Continuous | null }
 
@@ -55,7 +55,7 @@ function ContinuousCard({ c }: { c: Continuous }) {
   const state = !c.on ? { label: 'Desligada', color: 'gray' as const }
     : c.stopped ? { label: 'Parada', color: 'red' as const }
       : !c.from ? { label: c.error ? 'Com problema' : 'Começando', color: c.error ? 'red' as const : 'blue' as const }
-        : c.error || local > 5 || c.cloud?.error ? { label: 'Com atraso ou aviso', color: 'yellow' as const }
+        : c.error || local > 5 || c.cloud?.error || c.cloud?.media?.error ? { label: 'Com atraso ou aviso', color: 'yellow' as const }
           : !Number.isFinite(cloud) ? { label: 'Só neste servidor', color: 'yellow' as const } : { label: 'Em dia', color: 'green' as const };
   return (
     <Card className="p-4">
@@ -74,13 +74,16 @@ function ContinuousCard({ c }: { c: Continuous }) {
           </p>
           <p className="mt-1 text-sm text-slate-600">
             {Number.isFinite(cloud)
-              ? <>Se o servidor morrer agora, a nuvem tem tudo até {cloud < 1 ? 'menos de um minuto atrás' : cloud === 1 ? '1 minuto atrás' : `${cloud} minutos atrás`}.</>
+              ? <>Se o servidor morrer agora, a nuvem tem tudo até {cloud < 1 ? 'menos de um minuto atrás' : cloud === 1 ? '1 minuto atrás' : `${cloud} minutos atrás`}
+                {c.cloud?.media?.complete && !c.cloud.media.error && (c.cloud.media.pending ? <>, menos {c.cloud.media.pending} {c.cloud.media.pending === 1 ? 'anexo que está' : 'anexos que estão'} a caminho</> : <>, inclusive os anexos e gravações</>)}.
+                {c.cloud?.media && !c.cloud.media.complete && ' Os anexos e gravações antigos vão no próximo backup.'}</>
               : 'Ainda não protege contra a perda do servidor: a cópia fica só no disco dele. Configure um destino na nuvem acima.'}
           </p>
           {c.stopped && <p role="alert" className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">O serviço não dá sinal há mais de 3 minutos. Confira com <code>omni ps wal</code> e <code>omni logs wal</code>.</p>}
           {!c.stopped && c.error && <p role="alert" className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">No servidor: {c.error}.</p>}
           {c.cloud?.error && <p role="alert" className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Na nuvem: {c.cloud.error}.</p>}
-          <p className="mt-2 text-xs text-slate-500">Guarda os últimos {c.days} dias. Para voltar: <code>sh deploy/restore.sh --momento &quot;2026-12-15 14:29&quot;</code>. Os anexos não entram aqui; eles vão no backup diário.</p>
+          {c.cloud?.media?.error && <p role="alert" className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Anexos que chegaram depois do último backup não estão indo para a nuvem: {c.cloud.media.error}.</p>}
+          <p className="mt-2 text-xs text-slate-500">Guarda os últimos {c.days} dias. Para voltar: <code>sh deploy/restore.sh --momento &quot;2026-12-15 14:29&quot;</code>. Os anexos vão no backup diário e, com a nuvem configurada, também um a um assim que chegam.</p>
         </>
       )}
     </Card>
