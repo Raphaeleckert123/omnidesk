@@ -10,6 +10,7 @@ import {
 import { PhoneDock, PhoneStatusButton } from '@/components/PhoneWidget';
 import { WaCallDock } from '@/components/WaCallDock';
 import { CodeCallCenter } from '@/components/code-call';
+import { DeskMovedNotice } from '@/components/desk-moved';
 import { NotificationInvite, NotificationWatcher } from '@/components/notifications';
 import { SoundAlerts } from '@/components/sound-alerts';
 import { Avatar, cx } from '@/components/ui';
@@ -169,6 +170,7 @@ function Shell({ children }: { children: ReactNode }) {
             </div>
           )}
           {!collapsed && <NotificationInvite />}
+          {!collapsed && user?.role === 'admin' && <DeskMovedNotice />}
           <div className={cx('flex gap-1', collapsed && 'flex-col')}>
             <button onClick={toggleStatus} disabled={busy} title={available ? 'Disponível (clique para pausar)' : 'Em pausa (clique para ficar disponível)'}
               className={cx('flex flex-1 items-center gap-2 rounded-md py-1.5 text-[13px] font-medium transition', collapsed ? 'justify-center px-2' : 'px-2.5',

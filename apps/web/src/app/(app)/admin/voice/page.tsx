@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select } from '@/components/ui';
+import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select, Textarea } from '@/components/ui';
 import { ShortRetention } from '@/components/retention';
 import { api } from '@/lib/api';
 import { dateTime } from '@/lib/format';
@@ -9,6 +9,7 @@ import { ChannelAiFields, cleanChannelAi, DEFAULT_CHANNEL_AI, type ChannelAi } f
 import { AudioList } from '@/components/voice-audio';
 import { useTags } from '@/components/tags';
 import type { Department, UserRow, VoiceMe, VoiceQueueRow } from '@/lib/types';
+import { Extensions } from './extensions';
 import { Queues } from './queues';
 
 interface IvrOption { digit: string; departmentId: string; queueId?: string; priority?: number }
@@ -19,7 +20,8 @@ interface VoiceChannel {
     ai?: ChannelAi;
     defaultDepartmentId?: string | null;
     trunk?: {
-      host: string; port?: number; transport?: Transport; username?: string; register?: boolean; fromNumber?: string;
+      host: string; port?: number; transport?: Transport; username?: string; register?: boolean;
+      fromNumbers?: { number: string; label?: string }[]; fromNumber?: string; callerIdMode?: 'pai' | 'from';
       srtp?: boolean; allowedIps?: string[]; maxCalls?: number;
     };
     intercom?: boolean;
@@ -44,6 +46,8 @@ interface Form {
   id?: string; name: string; active: boolean; intercom: boolean;
   host: string; port: string; transport: Transport; username: string; register: boolean; sipPassword: string; hasSipPassword: boolean;
   srtp: boolean; allowedIps: string; maxCalls: string;
+  /** Números de saída, um por linha ("número, nome"). */
+  numbers: string; fromNumber: string; callerIdMode: 'pai' | 'from';
   ai: ChannelAi; defaultDepartmentId: string; ivr: IvrOption[]; ivrTimeoutSeconds: string; identifyDocument: boolean; record: boolean; maxWaitSeconds: string;
   overflowDepartmentId: string; wrapUpSeconds: string; ringSeconds: string; slaSeconds: string; retention: string;
   out: Required<Pick<Outbound, 'enabled' | 'mobile' | 'landline' | 'tollFree' | 'international' | 'manualDial' | 'dialFormat' | 'onlyBusinessHours'>>;
@@ -73,6 +77,13 @@ function LineSituation({ line }: { line: LineStatus }) {
 
 const pick = (labels: Record<string, string>, keep: (name: string) => boolean) => Object.fromEntries(Object.entries(labels).filter(([n]) => keep(n)));
 const list = (s: string) => s.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+
+/** "51 3333-0001, Cobrança" → { number: '5133330001', label: 'Cobrança' }, uma por linha. */
+const parseNumbers = (text: string) => text.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+  const [first = '', ...rest] = l.split(/[,;\t]/);
+  const label = rest.join(',').trim();
+  return { number: first.replace(/[\s().-]/g, ''), ...(label ? { label } : {}) };
+});
 
 const num = (s: string, fallback: number) => (s.trim() === '' || Number.isNaN(Number(s)) ? fallback : Math.round(Number(s)));
 
@@ -124,6 +135,8 @@ export default function VoiceAdminPage() {
       host: t?.host ?? '', port: t?.port ? String(t.port) : '', transport: t?.transport ?? 'udp', username: t?.username ?? '',
       register: t?.register ?? true, sipPassword: '', hasSipPassword: !!c?.hasSipPassword,
       srtp: !!t?.srtp, allowedIps: (t?.allowedIps ?? []).join(', '), maxCalls: t?.maxCalls ? String(t.maxCalls) : '',
+      numbers: (t?.fromNumbers ?? (t?.fromNumber ? [{ number: t.fromNumber }] : [])).map((n: { number: string; label?: string }) => (n.label ? `${n.number}, ${n.label}` : n.number)).join('\n'),
+      fromNumber: t?.fromNumber ?? '', callerIdMode: t?.callerIdMode ?? 'pai',
       slaSeconds: String(v?.slaSeconds ?? 20), retention: v?.recordingRetentionDays ? String(v.recordingRetentionDays) : '',
       out: {
         enabled: !!o?.enabled, mobile: o?.mobile ?? true, landline: o?.landline ?? true, tollFree: o?.tollFree ?? true,
@@ -143,6 +156,7 @@ export default function VoiceAdminPage() {
   async function save() {
     if (!form) return;
     setError('');
+    const numbers = parseNumbers(form.numbers);
     const settings = {
       defaultDepartmentId: form.defaultDepartmentId || null,
       intercom: form.intercom,
@@ -152,6 +166,8 @@ export default function VoiceAdminPage() {
         ...(form.port ? { port: num(form.port, form.transport === 'tls' ? 5061 : 5060) } : {}), ...(form.username.trim() ? { username: form.username.trim() } : {}),
         srtp: form.transport === 'tls' && form.srtp, allowedIps: list(form.allowedIps),
         ...(form.maxCalls.trim() ? { maxCalls: num(form.maxCalls, 30) } : {}),
+        fromNumbers: numbers, callerIdMode: form.callerIdMode,
+        ...(numbers.some((n) => n.number === form.fromNumber) ? { fromNumber: form.fromNumber } : {}),
       } }),
       voice: {
         ivr: form.ivr.filter((o) => o.departmentId).map((o) => ({ digit: o.digit, departmentId: o.departmentId, ...(o.queueId ? { queueId: o.queueId } : {}), priority: o.priority ?? 0 })),
@@ -240,6 +256,8 @@ export default function VoiceAdminPage() {
         </Card>
       ))}
       {items.length === 0 && <p className="text-sm text-slate-500">Nenhuma linha de telefone ainda.</p>}
+
+      <div id="ramais" className="scroll-mt-6 empty:hidden"><Extensions version={items} /></div>
 
       <Queues departments={departments} users={users} onChange={load} />
 
@@ -429,6 +447,29 @@ export default function VoiceAdminPage() {
                     </Field>
                   )}
                 </div>
+                {!form.intercom && (
+                  <>
+                    <Field label="Números de saída" hint="O que o cliente vê. Um por linha, do jeito que a operadora pede; depois da vírgula, um nome para você reconhecer. Vazio = a operadora decide.">
+                      <Textarea rows={3} value={form.numbers} onChange={(e) => setForm({ ...form, numbers: e.target.value })} placeholder={'5133330001, Geral\n5133330002, Cobrança'} />
+                    </Field>
+                    {!!form.numbers.trim() && (
+                      <div className="grid grid-cols-2 gap-3">
+                        <Field label="Número padrão" hint="Para os ramais sem número próprio. Dê um número a cada ramal em “Ramais e número de saída”.">
+                          <Select value={form.fromNumber} onChange={(e) => setForm({ ...form, fromNumber: e.target.value })}>
+                            <option value="">Nenhum (a operadora decide)</option>
+                            {parseNumbers(form.numbers).map((n, i) => <option key={i} value={n.number}>{n.number}{n.label ? ` · ${n.label}` : ''}</option>)}
+                          </Select>
+                        </Field>
+                        <Field label="Como a operadora lê o número" hint="Se o cliente continuar vendo outro número, troque aqui ou pergunte à operadora.">
+                          <Select value={form.callerIdMode} onChange={(e) => setForm({ ...form, callerIdMode: e.target.value as Form['callerIdMode'] })}>
+                            <option value="pai">Ao lado da conta (mais comum)</option>
+                            <option value="from">No lugar da conta</option>
+                          </Select>
+                        </Field>
+                      </div>
+                    )}
+                  </>
+                )}
                 <Field label="Prefixos bloqueados" hint="Ex.: 11 4004 (números que começam assim). 0500 e 0900 já são bloqueados sempre.">
                   <Input value={form.outBlocked} onChange={(e) => setForm({ ...form, outBlocked: e.target.value })} />
                 </Field>

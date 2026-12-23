@@ -71,6 +71,8 @@ export interface LiveCall {
   dir?: 'out' | '';
   /** Saída: número como vai para a operadora. */
   dial?: string;
+  /** Saída: número da empresa que o cliente vê (vazio = o que a operadora usar). */
+  shown?: string;
   /** Saída: estado do atendente antes de ligar (volta para ele se a ligação não completar). */
   prev?: string;
   prevReason?: string;

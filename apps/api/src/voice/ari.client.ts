@@ -48,6 +48,8 @@ export class AriError extends Error {
 }
 
 type Handler = (e: AriEvent) => void | Promise<void>;
+/** Um aparelho registrou, voltou a responder ou sumiu: de quem é (aor), de onde veio (uri) e como está. */
+type ContactHandler = (c: { aor: string; uri: string; status: string }) => void | Promise<void>;
 
 const LEADER_KEY = 'voice:ari:leader';
 const LEADER_TTL_MS = 15_000;
@@ -64,6 +66,10 @@ export class AriClient implements OnApplicationBootstrap, OnApplicationShutdown 
   private readonly logger = new Logger(AriClient.name);
   private readonly instanceId = randomUUID();
   private readonly sockets: (WebSocket | null)[] = config.voice.ariUrls.map(() => null);
+  /** Segunda conexão, só para saber de onde os telefones de mesa registram (não se mistura com os eventos das chamadas). */
+  private readonly watchers: (WebSocket | null)[] = config.voice.ariUrls.map(() => null);
+  private readonly watchDevices = config.voice.deviceNets.length > 0 && !config.voice.sipProxy;
+  private contactHandlers: ContactHandler[] = [];
   private readonly connectedNodes = new Set<number>();
   private handlers: Handler[] = [];
   private onConnectHandlers: ((node: number) => void)[] = [];
@@ -90,6 +96,10 @@ export class AriClient implements OnApplicationBootstrap, OnApplicationShutdown 
 
   onEvent(h: Handler) {
     this.handlers.push(h);
+  }
+
+  onContact(h: ContactHandler) {
+    this.contactHandlers.push(h);
   }
 
   /** Chamado quando a instância conecta (ou reconecta) a um Asterisk: hora de reenviar configuração. */
@@ -119,7 +129,7 @@ export class AriClient implements OnApplicationBootstrap, OnApplicationShutdown 
   async onApplicationShutdown() {
     this.stopping = true;
     if (this.leaderTimer) clearInterval(this.leaderTimer);
-    for (const ws of this.sockets) ws?.close();
+    for (const ws of [...this.sockets, ...this.watchers]) ws?.close();
     if (this.isLeader) {
       await this.redis.client.eval(
         "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0", 1, LEADER_KEY, this.instanceId,
@@ -138,11 +148,11 @@ export class AriClient implements OnApplicationBootstrap, OnApplicationShutdown 
       if (leader && !this.isLeader) {
         this.isLeader = true;
         this.logger.log('Esta instância recebe os eventos do Asterisk');
-        config.voice.ariUrls.forEach((_, i) => this.openSocket(i));
+        config.voice.ariUrls.forEach((_, i) => { this.openSocket(i); this.openWatcher(i); });
       } else if (!leader && this.isLeader) {
         this.isLeader = false;
         this.logger.warn('Perdeu a liderança dos eventos do Asterisk');
-        this.sockets.forEach((ws) => ws?.close());
+        [...this.sockets, ...this.watchers].forEach((ws) => ws?.close());
       }
       if (this.isLeader) await this.redis.client.set('voice:ari:connected', this.connectedNodes.size > 0 ? '1' : '0', 'PX', LEADER_TTL_MS);
     } catch (err) {
@@ -150,11 +160,44 @@ export class AriClient implements OnApplicationBootstrap, OnApplicationShutdown 
     }
   }
 
-  private openSocket(node: number, attempt = 0) {
-    if (this.stopping || !this.isLeader || this.sockets[node]) return;
+  private connect(node: number, app: string) {
     const base = config.voice.ariUrls[node]!.replace(/^http/, 'ws');
     const key = encodeURIComponent(`${config.voice.ariUser}:${config.voice.ariPassword}`);
-    const ws = new WebSocket(`${base}/ari/events?app=${config.voice.app}&subscribeAll=false&api_key=${key}`);
+    return new WebSocket(`${base}/ari/events?app=${app}&subscribeAll=false&api_key=${key}`);
+  }
+
+  private openWatcher(node: number, attempt = 0) {
+    if (!this.watchDevices || this.stopping || !this.isLeader || this.watchers[node]) return;
+    const app = `${config.voice.app}-aparelhos`;
+    const ws = this.connect(node, app);
+    this.watchers[node] = ws;
+    let opened = false;
+    ws.onopen = () => {
+      opened = true;
+      // Primeiro o filtro: sem ele, a assinatura traria também cada passo de cada ligação dos ramais.
+      void this.request(node, 'PUT', `/applications/${app}/eventFilter`, {}, { allowed: [{ type: 'ContactStatusChange' }] })
+        .then(() => this.request(node, 'POST', `/applications/${app}/subscription`, { eventSource: 'endpoint:PJSIP' }))
+        .catch((err) => this.logger.warn(`Endereço dos telefones de mesa indisponível: ${(err as Error).message}`));
+    };
+    ws.onmessage = (msg) => {
+      let e: { type?: string; contact_info?: { aor?: string; uri?: string; contact_status?: string } };
+      try { e = JSON.parse(String(msg.data)); } catch { return; }
+      const c = e.contact_info;
+      if (e.type !== 'ContactStatusChange' || !c?.aor || !c.uri) return;
+      for (const h of this.contactHandlers) {
+        Promise.resolve(h({ aor: c.aor, uri: c.uri, status: c.contact_status ?? '' })).catch((err) => this.logger.error(`Erro tratando o endereço de um aparelho: ${(err as Error).message}`));
+      }
+    };
+    ws.onerror = () => undefined;
+    ws.onclose = () => {
+      this.watchers[node] = null;
+      setTimeout(() => this.openWatcher(node, opened ? 0 : attempt + 1), opened ? 1_000 : Math.min(30_000, 1_000 * 2 ** Math.min(attempt, 5))).unref();
+    };
+  }
+
+  private openSocket(node: number, attempt = 0) {
+    if (this.stopping || !this.isLeader || this.sockets[node]) return;
+    const ws = this.connect(node, config.voice.app);
     this.sockets[node] = ws;
     let opened = false;
     ws.onopen = () => {

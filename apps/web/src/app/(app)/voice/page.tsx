@@ -206,7 +206,7 @@ export default function VoicePage() {
             {history.map((c) => (
               <tr key={c.id}>
                 <td className="py-2">{dateTime(c.startedAt)}</td>
-                <td>{c.direction === 'out' ? `↗ ${c.toNumber}` : c.fromNumber}</td>
+                <td title={c.direction === 'out' && c.fromNumber ? `Saiu por ${c.fromNumber}` : undefined}>{c.direction === 'out' ? `↗ ${c.toNumber}` : c.fromNumber}</td>
                 <td>{CALL_LABEL[c.status] ?? c.status}{c.transfers ? ` · ${c.transfers} transf.` : ''}{c.recordingMediaId ? ' · 🎙️' : ''}{c.rating ? ` · nota ${c.rating}` : ''}
                   {c.mos != null && c.mos < 3.5 ? <span className="ml-1 text-xs text-amber-700" title={`Qualidade do áudio estimada (MOS): ${c.mos}`}>· áudio ruim</span> : null}</td>
                 <td>{duration(c.waitSeconds)}</td>

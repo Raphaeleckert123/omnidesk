@@ -457,6 +457,23 @@ falhar antes de o cliente atender (fora do ar, congestionada ou erro 5xx), a lig
 com o número e o formato dela. Ocupado, não atendeu e número inexistente não acionam a reserva. O atendimento e a
 auditoria (`voice.outbound_backup`) registram quando isso acontece.
 
+### Número de saída de cada ramal
+
+O número que o cliente vê quando a empresa liga. Sem configurar nada, quem decide é a operadora (como antes).
+
+1. Na linha, *Editar → Ligações de saída → Números de saída*: um por linha, **do jeito que a operadora pede** (com ou sem
+   o 55), e um nome depois da vírgula (`5133330002, Cobrança`). Escolha o *Número padrão*.
+2. Em *Ramais e número de saída*, escolha o número de cada ramal, ou marque vários e use *Aplicar a todos*. O mesmo
+   número pode servir a quantos ramais você quiser. A escolha vale para o navegador e para o telefone de mesa ou ATA.
+
+- Se o ramal usa um número de uma linha, as ligações dele saem por essa linha. *Automático* usa o padrão da linha.
+- Se a linha principal falhar e a ligação sair pela reserva, vai o número padrão da reserva.
+- **Só vale número que é seu nessa operadora.** Ela confere e pode trocar o número ou recusar a ligação.
+- O cliente continua vendo outro número? Troque *Como a operadora lê o número*: *ao lado da conta* manda o número no
+  cabeçalho `P-Asserted-Identity` e mantém a conta no `From` (o mais comum); *no lugar da conta* manda o número no `From`.
+  Se nenhum dos dois resolver, pergunte à operadora qual cabeçalho ela lê.
+- O número que apareceu em cada ligação fica no histórico; trocar o número de um ramal fica na auditoria.
+
 ### Telefone de mesa ou ATA
 
 O atendente pode receber as ligações num telefone IP (Grandstream, Yealink, Intelbras etc.) ou num telefone comum
@@ -476,12 +493,34 @@ ligado a um ATA, em vez do navegador. A fila, a URA, a gravação e o painel con
 4. Quando o painel mostrar **Aparelho conectado**, escolha **Telefone de mesa** e clique em *Entrar no telefone*.
 
 No aparelho chegam as ligações da fila, as transferências e os retornos; o botão **Ligar** do painel toca o aparelho e,
-quando o atendente atende, a central chama o cliente. Do teclado do aparelho só saem ligações para os ramais (1001,
-1002...): ligação para fora é sempre pelo painel, onde valem as regras de saída. Espera e transferência também pelo painel.
+quando o atendente atende, a central chama o cliente. Espera e transferência são pelo painel.
+
+**Discar no teclado do aparelho:** ramais (1001, 1002...) e números de fora, com o número de saída do ramal. O número vai
+para a central, nunca direto para a operadora, e passa pelas **mesmas regras** do botão *Ligar* (tipos de número, limites,
+horário, gravação com aviso). Para isso:
+
+- *Digitar número livre* precisa permitir: o padrão é **só supervisores**; escolha *Todos* para os atendentes discarem.
+- Com o *DDD local* preenchido na linha, vale discar sem DDD e também com `0` na frente, para quem está acostumado a
+  "pegar linha". `00` + país para o exterior, se a linha liberar.
+- Números curtos (190, 192, 193 e outros de até 7 dígitos) **não saem pelo aparelho**. Tenha outro telefone para emergência.
+- Ligação recusada dá sinal de ocupado no aparelho, e o motivo aparece no telefone do painel.
+
+**Onde está cada aparelho:** a central descobre o endereço IP sozinha quando o aparelho registra; ninguém digita. A lista
+fica em *Telefonia → Ramais e número de saída*. Se o ramal aparece de outro endereço, o administrador vê um aviso e
+escolhe:
+
+- *Está certo*: o endereço novo passa a ser o habitual (o normal quando o roteador troca o IP).
+- *Travar neste aparelho* (opcional, desligado de fábrica): o ramal só funciona vindo daquele endereço, mesmo que alguém
+  descubra a senha. **Reserve o IP do aparelho no roteador (DHCP) antes de travar**; senão ele para de funcionar quando o
+  endereço mudar. *Destravar* desfaz.
+
+A central não usa o MAC: ele não chega até o servidor quando há um roteador no meio e qualquer programa consegue copiá-lo.
 
 - Trocar a senha do atendente pelo administrador, ou desativá-lo, cancela o acesso do aparelho.
-- Senha errada várias vezes no aparelho faz o fail2ban bloquear o IP por 24 h. Para destravar:
-  `omni exec fail2ban fail2ban-client set omnidesk-asterisk unbanip 192.168.0.50`.
+- Aparelho com a senha antiga fica tentando sozinho. Por isso as redes locais de `VOIP_DEVICE_NETS` não são bloqueadas
+  pelo fail2ban (as senhas são sorteadas pela central, com 24 caracteres). Faixa pública continua sujeita ao bloqueio até
+  o aparelho registrar a primeira vez; para destravar:
+  `omni exec fail2ban fail2ban-client set omnidesk-asterisk unbanip 203.0.113.50`.
 - O SIP desses aparelhos vai sem cifra: use só na rede da empresa ou por VPN.
 - Precisa da instalação de produção (o Asterisk na rede do servidor). Com Kamailio na frente, o recurso ainda não existe.
 

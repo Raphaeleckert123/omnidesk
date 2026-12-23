@@ -45,6 +45,7 @@ O PABX é um Asterisk que só cuida do áudio; a API decide URA, filas e transfe
 | URA, fila ACD, espera com áudio, transferência, conferência, transbordo | **B** | `tests/voz.test.mjs` com Asterisk simulado (`mock-ari.mjs`). |
 | Carga de voz (250 atendentes, 248 ligações simultâneas) | **B** | `tests/voz-carga.mjs`, simulada. |
 | Carga geral: 450 atendentes de chat com 3 motores, ou 200 de chat e 250 de voz com backup rodando | **B** | `tests/carga.sh`, em 4 vCPUs. Resposta p95 ≤ 173 ms, sem erros. Áudio real medido à parte, sem WebRTC. |
+| Número de saída por ramal, discagem para fora pelo telefone de mesa ou ATA, endereço do aparelho e trava | **B** | `tests/voz-numero.test.mjs` (simulado) e `tests/asterisk.test.mjs` (Asterisk real, operadora e aparelho simulados). **Falta** confirmar com a operadora e com um aparelho físico: cada operadora lê o número num cabeçalho. |
 | Kamailio na frente de vários Asterisk | **B** | Testa só a configuração gerada e o segredo dos ramais. |
 | Gravações em armazenamento S3 externo e prazo de guarda | **B** | S3 simulado que confere a assinatura. |
 | Fail2ban, firewall, SIP/TLS | **C** | Arquivos prontos em `deploy/`; sem teste com tráfego real. |

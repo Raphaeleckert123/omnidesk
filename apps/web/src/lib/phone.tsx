@@ -192,6 +192,8 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     api.get<VoiceMe>('/voice/me').then(setMe).catch(() => setMe(null));
   }, []);
   useSocketEvent<VoiceMe>('voice_state', useCallback((s) => setMe(s), []));
+  // Ligação discada no telefone de mesa e recusada pela central: o aparelho só dá sinal de ocupado, o motivo aparece aqui.
+  useSocketEvent<{ text: string }>('voice_notice', useCallback((n) => setError(n.text), []));
 
   const loadExtensions = useCallback(() => { api.get<Extension[]>('/voice/extensions').then(setExtensions).catch(() => {}); }, []);
   useEffect(loadExtensions, [loadExtensions, reg]);

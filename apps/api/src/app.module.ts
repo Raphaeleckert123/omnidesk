@@ -82,6 +82,8 @@ import { VoiceAnalyticsService } from './voice/voice-analytics.service.js';
 import { VoiceQueuesController } from './voice/queues.controller.js';
 import { InternalCallsService } from './voice/internal-calls.service.js';
 import { DeskPhoneService } from './voice/desk-phone.service.js';
+import { DeskWatchService } from './voice/desk-watch.service.js';
+import { ExtensionsService } from './voice/extensions.service.js';
 import { ConversationCustomerController, CustomersController, TagsController } from './customers/customers.controller.js';
 import { CustomersService } from './customers/customers.service.js';
 import { AutomationController } from './automation/automation.controller.js';
@@ -121,7 +123,7 @@ import { TenantStatusService } from './common/tenant-status.service.js';
     RedisService, AbuseGuardService, LoginGuardService, TokenVerifier, AuditService, AuthService, UsersService, RealtimeService, AgentsGateway, WebchatGateway,
     MessagingService, RoutingService, ConversationsService, HistoryService, SlaService, WhatsAppCallsService, SuppliersService, ChannelDispatcher, WhatsAppClient, EmbeddedSignupService, TelegramClient, MetaMessagingClient, EmailService, EmailInboxService, VisitorTokenService, VisitorGuard,
     FlowEngine, MediaService, InboundGuardService, FloodGuardService, IncidentService, AiBreakerService, AiService, TranscriptionService, KnowledgeService, UnansweredService, BackupsService, BackupCloudService,
-    AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, VoiceReportScheduleService, VoiceQueuesService, VoiceMetricsService, VoiceAnalyticsService, VoiceMonitorService, CodeCallService, InternalCallsService, DeskPhoneService, LineStatusService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
+    AriClient, AcdStore, AsteriskConfigService, VoiceService, VoiceReportsService, VoiceReportScheduleService, VoiceQueuesService, VoiceMetricsService, VoiceAnalyticsService, VoiceMonitorService, CodeCallService, InternalCallsService, DeskPhoneService, DeskWatchService, ExtensionsService, LineStatusService, CustomersService, AutomationService, CampaignsService, PrivacyService, ApiKeysService, WebhooksService,
   ],
 })
 export class AppModule {}

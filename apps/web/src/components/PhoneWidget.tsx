@@ -225,6 +225,7 @@ export function PhoneDock() {
           <div className="space-y-2 rounded-xl bg-sky-50 p-3">
             <div className="text-sm font-semibold text-sky-900">Ligando para {peerName}</div>
             <div className="text-xs text-sky-800">{call.from} · {call.status === 'dialing' ? 'chamando o cliente...' : 'conectando o seu telefone...'}</div>
+            {call.shown && <div className="text-xs text-sky-800">O cliente vê o número {call.shown}</div>}
             <Button variant="danger" className="w-full py-1.5 text-xs" onClick={phone.hangup}>Cancelar</Button>
           </div>
         )}

@@ -11,6 +11,7 @@ import { User } from '../entities/index.js';
 import { AcdStore } from './acd.store.js';
 import { AriClient } from './ari.client.js';
 import { AsteriskConfigService, deskEndpoint, deskNets, deskSipPassword } from './asterisk-config.service.js';
+import { DeskWatchService } from './desk-watch.service.js';
 import { VoiceService } from './voice.service.js';
 
 export type VoiceDevice = 'web' | 'desk';
@@ -24,6 +25,7 @@ export class DeskPhoneService {
     private readonly store: AcdStore,
     private readonly audit: AuditService,
     private readonly voice: VoiceService,
+    private readonly watch: DeskWatchService,
   ) {}
 
   private enabled() {
@@ -41,11 +43,11 @@ export class DeskPhoneService {
   }
 
   private find(userId: string) {
-    return this.users.findOne({ where: { id: userId }, select: { id: true, voiceDevice: true, deskKey: true } });
+    return this.users.findOne({ where: { id: userId }, select: { id: true, voiceDevice: true, deskKey: true, deskLocked: true, deskKnownIp: true } });
   }
 
   async status(user: AuthUser) {
-    if (!this.enabled()) return { available: false, device: 'web' as VoiceDevice, configured: false, online: false, username: '', server: '' };
+    if (!this.enabled()) return { available: false, device: 'web' as VoiceDevice, configured: false, online: false, username: '', server: '', lockedTo: '' };
     const u = await this.find(user.id);
     const configured = !!u?.deskKey;
     let online = false;
@@ -56,6 +58,7 @@ export class DeskPhoneService {
     return {
       available: true, device: u?.voiceDevice ?? ('web' as VoiceDevice), configured, online,
       username: configured ? deskEndpoint(user.id) : '', server: config.voice.deviceHost,
+      lockedTo: u?.deskLocked ? u.deskKnownIp ?? '' : '',
     };
   }
 
@@ -65,6 +68,7 @@ export class DeskPhoneService {
     await this.assertIdle(user.id);
     const key = randomBytes(18).toString('base64url');
     await this.users.update({ id: user.id }, { deskKey: key });
+    await this.watch.forget(user.id);
     await this.asteriskConfig.sync(true);
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'voice.device.create', entity: 'user', entityId: user.id });
     return { server: config.voice.deviceHost, username: deskEndpoint(user.id), password: deskSipPassword(user.id, key) };
@@ -87,6 +91,7 @@ export class DeskPhoneService {
     const u = await this.find(user.id);
     if (u?.voiceDevice === 'desk') await this.leave(user);
     await this.users.update({ id: user.id }, { deskKey: null, voiceDevice: 'web' });
+    await this.watch.forget(user.id);
     await this.asteriskConfig.sync(true);
     await this.audit.log({ tenantId: user.tenantId, userId: user.id, action: 'voice.device.delete', entity: 'user', entityId: user.id });
     return this.status(user);

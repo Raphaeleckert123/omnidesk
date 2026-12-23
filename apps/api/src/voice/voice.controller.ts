@@ -4,7 +4,7 @@ import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Transform } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsIP, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { readFile } from 'node:fs/promises';
 import { Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service.js';
@@ -17,6 +17,7 @@ import { MAX_PROMPT_BYTES } from './wav.js';
 import { VoiceQueuesService } from './queues.service.js';
 import { InternalCallsService } from './internal-calls.service.js';
 import { DeskPhoneService } from './desk-phone.service.js';
+import { ExtensionsService, type DeskAction } from './extensions.service.js';
 import { LineStatusService } from './line-status.service.js';
 import { VoiceService } from './voice.service.js';
 import { MONITOR_MODES, type MonitorMode } from './monitor.service.js';
@@ -40,6 +41,19 @@ class StateDto {
 
 class DeviceDto {
   @IsIn(['web', 'desk']) device: 'web' | 'desk';
+}
+
+class OutboundNumberDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(1000) @IsUUID(undefined, { each: true }) userIds: string[];
+  /** null = padrão. */
+  @ValidateIf((o: OutboundNumberDto) => o.channelId !== null) @IsUUID() channelId: string | null;
+  @IsOptional() @Matches(/^\+?\d{8,15}$/, { message: 'Número de saída inválido' }) number?: string | null;
+}
+
+class DeskActionDto {
+  @IsIn(['accept', 'lock', 'unlock']) action: DeskAction;
+  /** Endereço mostrado na tela quando o administrador decidiu. */
+  @IsOptional() @IsIP(undefined, { message: 'Endereço inválido' }) ip?: string;
 }
 
 class SupervisorStateDto {
@@ -115,6 +129,7 @@ export class VoiceController {
     private readonly audit: AuditService,
     private readonly desk: DeskPhoneService,
     private readonly lines: LineStatusService,
+    private readonly ramais: ExtensionsService,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
     @InjectRepository(DepartmentMember) private readonly members: Repository<DepartmentMember>,
   ) {}
@@ -124,6 +139,32 @@ export class VoiceController {
   @Get('lines/status')
   lineStatus(@CurrentUser() user: AuthUser) {
     return this.lines.status(user.tenantId);
+  }
+
+  /** Ramais: número de saída de cada um e onde está o telefone de mesa. */
+  @Roles('admin')
+  @Get('numbers')
+  numbers(@CurrentUser() user: AuthUser) {
+    return this.ramais.list(user.tenantId);
+  }
+
+  @Roles('admin')
+  @Put('numbers')
+  setNumbers(@CurrentUser() user: AuthUser, @Body() dto: OutboundNumberDto) {
+    return this.ramais.assign(user, dto.userIds, dto.channelId, dto.number ?? null);
+  }
+
+  /** Telefones de mesa que mudaram de endereço (aviso ao administrador). */
+  @Roles('admin')
+  @Get('devices/moved')
+  movedDevices(@CurrentUser() user: AuthUser) {
+    return this.ramais.moved(user.tenantId);
+  }
+
+  @Roles('admin')
+  @Put('devices/:userId')
+  deskAction(@CurrentUser() user: AuthUser, @Param('userId', ParseUUIDPipe) userId: string, @Body() dto: DeskActionDto) {
+    return this.ramais.desk(user, userId, dto.action, dto.ip);
   }
 
   /** Dados para o telefone (softphone WebRTC) do painel: só do próprio usuário. */

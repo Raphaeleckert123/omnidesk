@@ -36,6 +36,17 @@ export class User {
   @Column({ type: 'varchar', length: 8, default: 'web' }) voiceDevice: 'web' | 'desk';
   /** Sorteio que entra na senha SIP do telefone de mesa. Vazio = sem aparelho. */
   @Column({ type: 'varchar', length: 48, nullable: true, select: false }) deskKey: string | null;
+  /** Último endereço de rede de onde o aparelho registrou (a central descobre sozinha). */
+  @Column({ type: 'varchar', length: 45, nullable: true }) deskIp: string | null;
+  /** Endereço habitual do aparelho: diferente do último = mudou de lugar, e o administrador é avisado. */
+  @Column({ type: 'varchar', length: 45, nullable: true }) deskKnownIp: string | null;
+  @Column({ type: 'timestamptz', nullable: true }) deskSeenAt: Date | null;
+  /** Só aceita o aparelho vindo do endereço habitual. */
+  @Column({ default: false }) deskLocked: boolean;
+
+  /** Linha e número que o cliente vê nas ligações deste ramal. Vazio = o padrão da linha. */
+  @Column('uuid', { nullable: true }) outboundChannelId: string | null;
+  @Column({ type: 'varchar', length: 20, nullable: true }) outboundNumber: string | null;
 
   @CreateDateColumn({ type: 'timestamptz' }) createdAt: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updatedAt: Date;

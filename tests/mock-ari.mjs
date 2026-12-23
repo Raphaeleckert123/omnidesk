@@ -18,10 +18,14 @@ const WAV = (() => {
 export function startMockAri({ port = 4020, password }) {
   const auth = `Basic ${Buffer.from(`omnidesk:${password}`).toString('base64')}`;
   const sockets = new Set();
+  const watchers = new Set(); // aplicação que só ouve o registro dos aparelhos
   const st = {
     channels: new Map(), bridges: new Map(), playbacks: new Map(), recordings: new Map(), stored: new Map(),
     agents: new Map(), // endpoint -> { registered, mode, delayMs, talkMs }
     originates: [], snoops: [], dials: [], customer: {}, reloads: 0, plays: [], answered: new Set(), mutes: [], mohs: [], rings: 0, unauthorized: 0,
+    addrs: {}, // endpoint -> endereço de onde o aparelho fala (CHANNEL(pjsip,remote_addr))
+    hangups: {}, // canal -> motivo pedido pela central ao desligar
+    watch: { filter: null, sources: [] },
     playMs: 30, longPlayMs: 60_000, seq: 0, modules: [], variables: [],
     // Estatística de RTP devolvida para qualquer canal (tempos em segundos, como no Asterisk).
     rtp: { rtt: 0.04, rxjitter: 0.003, txjitter: 0.002, rxploss: 5, rxcount: 995, txploss: 0, txcount: 1000 },
@@ -59,11 +63,11 @@ export function startMockAri({ port = 4020, password }) {
   }
 
   /** O Asterisk liga para o ramal do atendente (originate). */
-  function originate(id, q) {
+  function originate(id, q, variables) {
     const endpoint = q.get('endpoint') ?? '';
     const out = /^PJSIP\/([0-9+]{3,30})@(t_[0-9a-f]{32})$/.exec(endpoint);
-    if (out) return originateCustomer(id, q, out[1], out[2]);
-    const name = /^PJSIP\/(a_[0-9a-f]{32})$/.exec(endpoint)?.[1];
+    if (out) return originateCustomer(id, q, out[1], out[2], variables);
+    const name = /^PJSIP\/([ad]_[0-9a-f]{32})$/.exec(endpoint)?.[1];
     const a = name ? st.agents.get(name) : null;
     if (!a?.registered) return { status: 500, body: { error: 'Allocation failed' } };
     const args = (q.get('appArgs') ?? '').split(',');
@@ -90,10 +94,10 @@ export function startMockAri({ port = 4020, password }) {
   }
 
   /** Ligação de saída: o Asterisk liga para o cliente pelo tronco. Comportamento do "cliente" em st.customer. */
-  function originateCustomer(id, q, number, trunk) {
+  function originateCustomer(id, q, number, trunk, variables) {
     const cust = st.customer?.trunks?.[trunk] ?? st.customer ?? {}; // por tronco, quando o teste quer linhas diferentes
     const args = (q.get('appArgs') ?? '').split(',');
-    st.dials.push({ id, number, trunk, callId: args[1], at: Date.now() });
+    st.dials.push({ id, number, trunk, callId: args[1], callerId: q.get('callerId'), variables, at: Date.now() });
     if (cust.mode === 'fail') return { status: 500, body: { error: 'Allocation failed' } };
     const c = { id, name: `PJSIP/${trunk}-${(++st.seq).toString(16).padStart(8, '0')}`, state: 'Down', kind: 'c',
       caller: { name: '', number }, dialplan: { context: 'omnidesk-saida', exten: number, priority: 1 }, inStasis: false };
@@ -147,12 +151,12 @@ export function startMockAri({ port = 4020, password }) {
         return send(200, { chan: id });
       }
       if (p === '/control/dial-extension') {
-        // Ramal (a_...) discou um número interno: o plano de discagem manda para a central (Stasis int,<número>).
+        // Ramal discou: o plano de discagem manda para a central (Stasis int,<número>; de 8 dígitos em diante, ext,<número>).
         const id = `${Date.now() / 1000}.${++st.seq}`;
         const c = { id, name: `PJSIP/${b.endpoint}-${st.seq.toString(16).padStart(8, '0')}`, state: 'Ring', kind: 'a', endpoint: b.endpoint,
           caller: { name: '', number: '' }, dialplan: { context: 'omnidesk-ramais', exten: b.exten, priority: 1 }, inStasis: true };
         st.channels.set(id, c);
-        emit({ type: 'StasisStart', args: ['int', b.exten], channel: chanJson(c) });
+        emit({ type: 'StasisStart', args: [b.exten.length >= 8 ? 'ext' : 'int', b.exten], channel: chanJson(c) });
         return send(200, { chan: id });
       }
       if (p === '/control/dtmf') { const c = st.channels.get(b.chan); if (c) emit({ type: 'ChannelDtmfReceived', digit: b.digit, channel: chanJson(c) }); return send(200, {}); }
@@ -162,16 +166,23 @@ export function startMockAri({ port = 4020, password }) {
         emit({ type: 'StasisStart', args: ['in'], channel: { id: `h-${++st.seq}`, name: `PJSIP/${b.trunk}-h`, state: 'Up', caller: { number: '5511' }, dialplan: { exten: 'h' } } });
         return send(200, {});
       }
+      if (p === '/control/contact') {
+        // O aparelho registrou deste endereço: o Asterisk avisa quem assinou os endpoints.
+        const msg = JSON.stringify({ type: 'ContactStatusChange', application: 'omnidesk-aparelhos', endpoint: { technology: 'PJSIP', resource: b.endpoint, state: 'online' },
+          contact_info: { aor: b.endpoint, uri: `sip:${b.endpoint}@${b.ip}:5060`, contact_status: b.status ?? 'NonQualified', roundtrip_usec: '0' } });
+        for (const ws of watchers) ws.send(msg);
+        return send(200, { heard: watchers.size });
+      }
       if (p === '/control/agent') { st.agents.set(b.endpoint, { ...(st.agents.get(b.endpoint) ?? {}), ...b }); return send(200, {}); }
       if (p === '/control/config') { Object.assign(st, b); return send(200, {}); }
       if (p === '/control/stored') { st.stored.set(b.name, WAV); return send(200, {}); } // gravação que "sobrou" no Asterisk
-      if (p === '/control/drop-socket') { for (const ws of sockets) ws.terminate(); return send(200, {}); }
+      if (p === '/control/drop-socket') { for (const ws of [...sockets, ...watchers]) ws.terminate(); return send(200, {}); }
       if (p === '/control/state') {
         return send(200, {
           channels: [...st.channels.values()].map((c) => ({ id: c.id, kind: c.kind, endpoint: c.endpoint, bridge: c.bridge ?? null, state: c.state })),
           bridges: [...st.bridges.entries()].map(([id, br]) => ({ id, type: br.type, channels: [...br.channels], recording: br.recording ?? null })),
           originates: st.originates, snoops: st.snoops, dials: st.dials, reloads: st.reloads, plays: st.plays, stored: [...st.stored.keys()], recordings: [...st.recordings.keys()],
-          mutes: st.mutes, mohs: st.mohs, variables: st.variables, rings: st.rings, unauthorized: st.unauthorized, sockets: sockets.size,
+          mutes: st.mutes, mohs: st.mohs, variables: st.variables, rings: st.rings, unauthorized: st.unauthorized, sockets: sockets.size, answered: [...st.answered], watch: st.watch, hangups: st.hangups,
         });
       }
       return send(404, {});
@@ -198,19 +209,27 @@ export function startMockAri({ port = 4020, password }) {
     if (res0 === 'asterisk' && id === 'modules' && m === 'GET' && sub) {
       return st.modules.includes(sub) ? send(200, { name: sub, status: 'Running', use_count: 0, description: sub, support_level: 'core' }) : send(404, { message: 'Module could not be found in running modules' });
     }
+    if (res0 === 'applications' && id === 'omnidesk-aparelhos') {
+      if (!watchers.size) return send(404, { message: 'Application not found' });
+      if (sub === 'eventFilter' && m === 'PUT') { st.watch.filter = await readBody(req); return send(200, { name: id }); }
+      if (sub === 'subscription' && m === 'POST') { st.watch.sources.push(q.get('eventSource')); return send(200, { name: id }); }
+    }
+    if (res0 === 'endpoints' && id === 'PJSIP' && m === 'GET' && !sub) {
+      return send(200, [...st.agents].map(([resource, a]) => ({ technology: 'PJSIP', resource, state: a.registered ? 'online' : 'offline', channel_ids: [] })));
+    }
     if (res0 === 'endpoints' && id === 'PJSIP' && m === 'GET') {
       return send(200, { technology: 'PJSIP', resource: sub, state: st.agents.get(sub)?.registered ? 'online' : 'offline', channel_ids: [] });
     }
     if (res0 === 'channels') {
       if (m === 'POST' && !sub) {
         if (st.channels.has(id)) return send(409, { message: 'Channel with given unique ID already exists' });
-        const r = originate(id, q);
+        const r = originate(id, q, (await readBody(req)).variables ?? null);
         return send(r.status, r.body);
       }
       const c = st.channels.get(id);
       if (!c) return send(404, { message: 'Channel not found' });
       if (m === 'GET' && !sub) return send(200, chanJson(c));
-      if (m === 'DELETE' && !sub) { destroy(id, Number(q.get('reason_code') ?? 16)); return send(204); }
+      if (m === 'DELETE' && !sub) { st.hangups[id] = q.get('reason_code') ?? ''; destroy(id, Number(q.get('reason_code') ?? 16)); return send(204); }
       if (sub === 'rtp_statistics' && m === 'GET') return send(200, st.rtp);
       if (sub === 'record' && m === 'POST') {
         const name = q.get('name');
@@ -233,6 +252,10 @@ export function startMockAri({ port = 4020, password }) {
       if (sub === 'answer' && m === 'POST') { c.state = 'Up'; st.answered.add(id); return send(204); }
       if (sub === 'ring') { if (m === 'POST') st.rings++; return send(204); }
       if (sub === 'mute') { st.mutes.push({ chan: id, on: m === 'POST', direction: q.get('direction') }); return send(204); }
+      if (sub === 'variable' && m === 'GET') {
+        const ip = st.addrs[c.endpoint];
+        return ip && q.get('variable') === 'CHANNEL(pjsip,remote_addr)' ? send(200, { value: `${ip}:5060` }) : send(404, { message: 'Provided variable was not found' });
+      }
       if (sub === 'variable' && m === 'POST') { st.variables.push({ chan: id, variable: q.get('variable'), value: q.get('value') }); return send(204); }
       if (sub === 'moh') { st.mohs.push({ chan: id, on: m === 'POST' }); return send(204); }
       if (sub === 'play' && m === 'POST') {
@@ -317,20 +340,21 @@ export function startMockAri({ port = 4020, password }) {
   const wss = new WebSocketServer({ noServer: true });
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://x');
-    if (url.pathname !== '/ari/events' || url.searchParams.get('api_key') !== `omnidesk:${password}` || url.searchParams.get('app') !== 'omnidesk') {
+    if (url.pathname !== '/ari/events' || url.searchParams.get('api_key') !== `omnidesk:${password}` || !['omnidesk', 'omnidesk-aparelhos'].includes(url.searchParams.get('app'))) {
       st.unauthorized++;
       socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      sockets.add(ws);
-      ws.on('close', () => sockets.delete(ws));
+      const group = url.searchParams.get('app') === 'omnidesk' ? sockets : watchers;
+      group.add(ws);
+      ws.on('close', () => group.delete(ws));
     });
   });
 
   return new Promise((resolve) => server.listen(port, process.env.MOCK_ARI_HOST ?? '127.0.0.1', () => resolve({
     server, st,
-    close: () => new Promise((r) => { for (const ws of sockets) ws.terminate(); server.close(() => r()); }),
+    close: () => new Promise((r) => { for (const ws of [...sockets, ...watchers]) ws.terminate(); server.close(() => r()); }),
   })));
 }
 

@@ -96,6 +96,8 @@ export interface VoiceCallView {
   direction: 'in' | 'out';
   departmentId: string | null; departmentName: string; agentId: string | null; agentName?: string;
   startedAt: number; queuedAt: number | null; answeredAt: number | null; held: boolean; transfers: number;
+  /** Ligação feita: número da empresa que o cliente vê (vazio = o da operadora). */
+  shown?: string;
 }
 
 export interface VoiceMe {

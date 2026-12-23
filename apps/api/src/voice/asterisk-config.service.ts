@@ -10,7 +10,8 @@ import { sel } from '../common/types.js';
 import { config } from '../config.js';
 import { Channel, User } from '../entities/index.js';
 import { AriClient } from './ari.client.js';
-import { deviceNetAllowed, isForbiddenAddress, resolveHost, tooBroad } from './trunk-rules.js';
+import { numberInFrom } from './caller-number.js';
+import { deviceNetAllowed, isForbiddenAddress, isPrivateAddress, resolveHost, tooBroad } from './trunk-rules.js';
 
 export const CONFIG_FILE = 'pjsip_omnidesk.conf';
 export const DIALPLAN_FILE = 'extensions_omnidesk.conf';
@@ -49,6 +50,8 @@ export const intercomEndpoint = (channelId: string) => `i_${channelId.replace(/-
 /** Número interno que identifica o interfone nas telas (6 dígitos fixos por canal). */
 export const intercomNumber = (channelId: string) => `9${String(parseInt(channelId.slice(0, 8), 16) % 100_000).padStart(5, '0')}`;
 export const userIdFromEndpoint = (name: string) => fromHex(name, 'a_') ?? fromHex(name, 'd_');
+/** Dono do telefone de mesa que abriu este canal (null se o canal é de outra coisa). */
+export const deskUserId = (chan: { name: string }) => fromHex(/^PJSIP\/(.+)-[0-9a-f]+$/.exec(chan.name)?.[1] ?? '', 'd_');
 export const channelIdFromEndpoint = (name: string) => fromHex(name, 't_') ?? fromHex(name, 'i_');
 
 function fromHex(name: string, prefix: string): string | null {
@@ -247,7 +250,7 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
     })).filter((c) => !off.has(c.tenantId));
     const tenants = [...new Set(voice.map((c) => c.tenantId))];
     const agents = tenants.length
-      ? await this.users.find({ where: { tenantId: In(tenants), active: true }, select: sel<User>('id', 'tenantId', 'name', 'tokenVersion', 'deskKey'), order: { createdAt: 'ASC' } })
+      ? await this.users.find({ where: { tenantId: In(tenants), active: true }, select: sel<User>('id', 'tenantId', 'name', 'tokenVersion', 'deskKey', 'deskLocked', 'deskKnownIp'), order: { createdAt: 'ASC' } })
       : [];
 
     const out: string[] = [
@@ -258,6 +261,7 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
     const extensions = new Map<string, string>();
     for (const t of tenants) for (const [id, n] of await this.extensions(t)) extensions.set(id, n);
     const internal = (tenantId: string) => `omnidesk-ramais-${tenantId.replace(/-/g, '')}`;
+    const deskContext = (tenantId: string) => `omnidesk-mesa-${tenantId.replace(/-/g, '')}`;
     const dialplan = ['; Gerado automaticamente pelo OmniDesk. NÃO edite.', ''];
     for (const t of tenants) {
       dialplan.push(
@@ -268,6 +272,14 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
         ]),
         'exten => h,1,NoOp(Fim da chamada)', '',
       );
+      // Telefone de mesa e ATA também ligam para fora: 8 dígitos ou mais vão para a central, que aplica as mesmas
+      // regras do botão Ligar (o Asterisk nunca disca sozinho). Número curto (190, 4004 sem DDD...) não passa.
+      if (deskNets().length) {
+        dialplan.push(
+          `[${deskContext(t)}]`, `include => ${internal(t)}`,
+          `exten => _[0-9+]XXXXXX.,1,Stasis(${config.voice.app},ext,\${FILTER(0-9+,\${EXTEN})})`, ' same => n,Hangup()', '',
+        );
+      }
     }
     /**
      * Quem pode falar SIP com o PABX: IPs das operadoras + redes internas. O resto é recusado (ACL).
@@ -281,6 +293,10 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
     for (const net of devices) permit.add(net);
     if (config.voice.deviceNets.length > devices.length && !proxy) this.logger.warn('VOIP_DEVICE_NETS: entrada ignorada (rede ampla demais ou endereço inválido)');
     const operators = new Set<string>(); // nunca banidas pelo firewall (um IP forjado derrubaria o telefone)
+    // Nem os telefones de mesa: um aparelho com a senha antiga, ou travado em outro endereço, insiste sozinho e derrubaria
+    // os vizinhos que saem pelo mesmo IP. As senhas são sorteadas pela central: não há o que adivinhar.
+    for (const net of devices.filter(isPrivateAddress)) operators.add(net);
+    if (devices.length) for (const u of agents) if (u.deskKey && u.deskKnownIp && isIP(u.deskKnownIp)) operators.add(u.deskKnownIp);
     if (proxy) {
       // O Kamailio é quem fala SIP com o Asterisk: precisa estar na ACL (rede interna ou o IP dele).
       const host = proxy.replace(/:\d+$/, '');
@@ -319,7 +335,8 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
         // Kamailio). O padrão do Asterisk também aceita pelo nome, e o nome (t_<id do canal>) não é segredo.
         `[${id}]`, 'type=endpoint', `transport=${transport}`, 'context=omnidesk-entrada', 'identify_by=ip', 'disallow=all', 'allow=alaw,ulaw,g722',
         `aors=${id}`, ...(hasAuth ? [`outbound_auth=${id}-auth`] : []),
-        ...(user ? [`from_user=${user}`] : []), `from_domain=${t.host}`,
+        // from_user passa por cima do número: na linha que manda o número no From, a conta fica só no Contact.
+        ...(user ? [numberInFrom(t) ? `contact_user=${user}` : `from_user=${user}`] : []), `from_domain=${t.host}`,
         'direct_media=no', ...HARDENING, 'tone_zone=br', 'rtp_symmetric=yes', 'force_rport=yes', 'rewrite_contact=yes', 'dtmf_mode=rfc4733',
         'trust_id_inbound=no', 'send_pai=no', 'allow_subscribe=no', ...viaProxy,
         ...(t.srtp && tls ? ['media_encryption=sdes', 'media_encryption_optimistic=no'] : []), '',
@@ -384,12 +401,13 @@ export class AsteriskConfigService implements OnApplicationBootstrap, OnApplicat
         `[${id}-auth]`, 'type=auth', 'auth_type=userpass', `username=${id}`, `password=${agentSipPassword(u.id, u.tokenVersion)}`, '',
         `[${id}]`, 'type=aor', 'max_contacts=1', 'remove_existing=yes', 'qualify_frequency=0', '',
       );
-      // Telefone de mesa / ATA: mesmo atendente, SIP comum pela rede informada. Só recebe e disca ramais.
+      // Telefone de mesa / ATA: mesmo atendente, SIP comum pela rede informada. Travado, só entra vindo do endereço habitual.
       if (!devices.length || !u.deskKey) continue;
       const desk = deskEndpoint(u.id);
       endpoints.add(desk);
+      const lock = u.deskLocked && u.deskKnownIp && isIP(u.deskKnownIp) ? ['deny=0.0.0.0/0.0.0.0', 'deny=::/0', `permit=${u.deskKnownIp}`] : [];
       out.push(
-        `[${desk}]`, 'type=endpoint', 'transport=transport-udp', `context=${internal(u.tenantId)}`, ...HARDENING, 'disallow=all', 'allow=alaw,ulaw,g722',
+        `[${desk}]`, 'type=endpoint', 'transport=transport-udp', `context=${deskContext(u.tenantId)}`, ...lock, ...HARDENING, 'disallow=all', 'allow=alaw,ulaw,g722',
         `auth=${desk}-auth`, `aors=${desk}`, `callerid="${display}" <${extensions.get(u.id)}>`, 'trust_id_inbound=no', 'allow_subscribe=no', 'device_state_busy_at=1',
         'direct_media=no', 'rtp_symmetric=yes', 'force_rport=yes', 'rewrite_contact=yes', 'dtmf_mode=rfc4733', `from_domain=${fromDomain}`, '',
         `[${desk}-auth]`, 'type=auth', 'auth_type=userpass', `username=${desk}`, `password=${deskSipPassword(u.id, u.deskKey)}`, '',

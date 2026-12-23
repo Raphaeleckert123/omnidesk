@@ -7,7 +7,7 @@ import { useAuth } from '@/lib/auth';
 import { usePhone } from '@/lib/phone';
 import { Button, cx, ErrorText } from './ui';
 
-interface Device { available: boolean; device: 'web' | 'desk'; configured: boolean; online: boolean; username: string; server: string }
+interface Device { available: boolean; device: 'web' | 'desk'; configured: boolean; online: boolean; username: string; server: string; lockedTo: string }
 interface Secret { server: string; username: string; password: string }
 
 export function DeskPhoneSettings() {
@@ -67,6 +67,7 @@ export function DeskPhoneSettings() {
           {d.online ? 'Aparelho conectado' : 'Aparelho ainda não conectou'}
         </div>
       )}
+      {d.lockedTo && <p className="rounded-lg bg-slate-50 p-2 text-[11px] text-slate-600">Ramal travado no endereço {d.lockedTo}{d.online ? '.' : ': de outro lugar ele não conecta. Quem destrava é o administrador, em Telefonia.'}</p>}
       {secret && (
         <dl className="space-y-1 rounded-lg bg-amber-50 p-2 text-amber-950">
           {([['Servidor SIP', secret.server || 'IP do servidor na sua rede'], ['Usuário e autenticação', secret.username], ['Senha', secret.password]] as const).map(([k, v]) => (

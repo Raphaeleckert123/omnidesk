@@ -23,10 +23,12 @@ import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { CustomersService } from '../customers/customers.service.js';
 import { cleanDocument, maskDocument } from '../common/documents.js';
 import { InternalCallsService } from './internal-calls.service.js';
+import { callerIdParts, pickNumber, shownFrom } from './caller-number.js';
+import { DeskWatchService } from './desk-watch.service.js';
 import { VoiceReportsService } from './voice-reports.service.js';
 import { AcdStore, queueScore, type AgentState, type AgentVoiceStatus, type LiveCall } from './acd.store.js';
 import { TALK_BRIDGE, AriClient, AriError, type AriChannel, type AriEvent, RECORDING_COLLECT_MS } from './ari.client.js';
-import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredentials, channelIdFromEndpoint, intercomEndpoint, intercomSipPassword, trunkEndpoint } from './asterisk-config.service.js';
+import { agentEndpoint, agentSipPassword, AsteriskConfigService, kamailioCredentials, channelIdFromEndpoint, deskUserId, intercomEndpoint, intercomSipPassword, trunkEndpoint } from './asterisk-config.service.js';
 import { checkAllowed, dialString, failureText, NumberError, numberVariants, outboundRules, parseNumber, OPERATOR_FAILURES, type Dialing } from './outbound.js';
 import { promptPath, queueSounds, type PromptName, type QueuePromptName, installDefaultSounds, recordingNotice } from './prompts.js';
 import { TenantStatusService } from '../common/tenant-status.service.js';
@@ -90,6 +92,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     private readonly metrics: VoiceMetricsService,
     private readonly monitors: VoiceMonitorService,
     private readonly codes: CodeCallService,
+    private readonly deskWatch: DeskWatchService,
     @InjectRepository(Customer) private readonly customerRepo: Repository<Customer>,
     @InjectRepository(VoiceCallback) private readonly callbacks: Repository<VoiceCallback>,
     @InjectRepository(Channel) private readonly channels: Repository<Channel>,
@@ -271,12 +274,14 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     switch (e.type) {
       case 'StasisStart': {
         if (!chan) return;
+        void this.deskWatch.fromChannel(e.node, chan);
         if (e.args?.[0] === 'monitor' && e.args[1]) return this.run(`m:${e.args[1]}`, () => this.monitors.answered(e.args![1]!, chan.id));
         if (e.args?.[0] === 'snoop' && e.args[1]) return this.run(`m:${e.args[1]}`, () => this.monitors.snoopEntered(e.args![1]!, chan.id));
         if (e.args?.[0] === 'code' && e.args[1]) return this.codes.answered(e.args[1], chan.id);
-        if (['in', 'out', 'outc', 'agent'].includes(e.args?.[0] ?? '') && chan.dialplan?.exten !== 'h') void this.smoothAudio(e.node, chan.id);
+        if (['in', 'out', 'outc', 'agent', 'ext'].includes(e.args?.[0] ?? '') && chan.dialplan?.exten !== 'h') void this.smoothAudio(e.node, chan.id);
         // "h" = extensão de fim de chamada do Asterisk: nunca é uma chamada nova.
         if (e.args?.[0] === 'int' && e.args[1] && chan.dialplan?.exten !== 'h') return this.run(chan.id, () => this.internal.start(e.node, chan, e.args![1]!));
+        if (e.args?.[0] === 'ext' && e.args[1] && chan.dialplan?.exten !== 'h') return this.run(chan.id, () => this.deskDial(e.node, chan, e.args![1]!));
         if (e.args?.[0] === 'intb' && e.args[1]) return this.run(`i:${e.args[1]}`, () => this.internal.answered(chan.id, e.args![1]!));
         if (e.args?.[0] === 'in' && chan.dialplan?.exten !== 'h') return this.run(chan.id, () => this.inbound(e.node, chan));
         if ((e.args?.[0] === 'out' || e.args?.[0] === 'outc') && e.args[1]) {
@@ -767,10 +772,11 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       status: 'open', assignedUserId: call.agent, assignedAt: now, lastMessageAt: now,
     }));
     const dial = dialString(num, rules);
-    await this.store.patchCall(call.id, { conv: conv.id, dial });
+    const shown = await this.numberOf(call.agent, channel!);
+    await this.store.patchCall(call.id, { conv: conv.id, dial, shown });
     await this.calls.insert({
       id: call.id, tenantId: call.tenantId, channelId: call.channelId, conversationId: conv.id, contactId: call.contact, direction: 'out',
-      fromNumber: (channel!.settings!.trunk!.username || channel!.name).slice(0, 30), toNumber: num.e164, status: 'ringing', startedAt: now,
+      fromNumber: shownFrom(channel!.settings!.trunk, shown, channel!.name), toNumber: num.e164, status: 'ringing', startedAt: now,
       agentUserId: call.agent, departmentId: call.dept || null, queueId: call.queue ?? null, callbackId: cb.id,
     });
     await this.callbacks.update(cb.id, { status: 'calling', attempts: cb.attempts + 1, agentUserId: call.agent });
@@ -1248,8 +1254,8 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       if (call.status === 'answered') {
         await this.wrapUp(call);
       } else if (out && !(call.cb && call.status === 'ringing')) {
-        // Ligação de saída que não completou: o atendente volta para onde estava (livre ou na pausa).
-        const back = call.prev === 'paused' ? 'paused' : 'available';
+        // Ligação de saída que não completou: o atendente volta para onde estava (livre, na pausa ou fora do PABX).
+        const back = call.prev === 'paused' || call.prev === 'offline' ? call.prev : 'available';
         await this.store.setAgent({ userId: call.agent, tenantId: call.tenantId }, back, { reason: back === 'paused' ? call.prevReason || 'Pausa' : '', expect: ['oncall'] });
       } else if (call.status === 'ringing') {
         await this.store.setAgent({ userId: call.agent, tenantId: call.tenantId }, 'available', { expect: ['ringing'] });
@@ -1275,8 +1281,13 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   private async wrapUp(call: LiveCall) {
-    const wrap = await this.wrapUpFor(call);
     const agent = { userId: call.agent, tenantId: call.tenantId };
+    // Quem ligou do telefone de mesa sem estar no PABX continua fora dele: não passa a receber chamadas da fila.
+    if (call.dir === 'out' && call.prev === 'offline') {
+      await this.store.setAgent(agent, 'offline', { endedCall: true, expect: ['oncall'] });
+      return;
+    }
+    const wrap = await this.wrapUpFor(call);
     if (wrap > 0) {
       await this.store.setAgent(agent, 'wrapup', { endedCall: true, expect: ['oncall'] });
       await this.store.scheduleWrapUp(call.agent, Date.now() + wrap * 1000);
@@ -1630,8 +1641,10 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
    * Proteção contra fraude de tarifação: só tipos de número liberados no canal (internacional desligado por padrão,
    * 0500/0900 sempre bloqueados), limite por atendente por hora, por empresa por dia e simultâneas, horário de
    * atendimento opcional, e discagem livre (número digitado) só para quem o administrador liberar.
+   *
+   * `desk`: a ligação nasceu no teclado do telefone de mesa, que já está na linha (não precisa tocar o ramal).
    */
-  async dial(user: AuthUser, dto: { conversationId?: string; number?: string; channelId?: string }) {
+  async dial(user: AuthUser, dto: { conversationId?: string; number?: string; channelId?: string }, desk?: { node: number; chan: string }) {
     if (!this.ari.enabled) throw new NotFoundException('PABX não configurado neste servidor');
     const tenantId = user.tenantId;
 
@@ -1656,7 +1669,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     if (!input) throw new BadRequestException('Este contato não tem telefone. Digite o número.');
 
     // 2) Canal de voz (tronco) usado para sair.
-    const channel = await this.outboundChannel(user, source, dto.channelId);
+    const { channel, shown } = await this.outboundLine(user, source, dto.channelId);
     const rules = outboundRules(channel.settings?.voice?.outbound);
     if (!rules.enabled) throw new ForbiddenException('Ligações de saída estão desligadas neste canal. O administrador libera em Configurações › Telefonia (PABX).');
     if (!channel.settings?.trunk?.host) throw new BadRequestException('O canal de voz não tem operadora (tronco) configurada');
@@ -1691,10 +1704,11 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     // 4) Atendente: precisa estar no PABX, com o ramal conectado e sem outra chamada.
     const agent = await this.store.getAgent(user.id);
     const prev = agent?.status ?? 'offline';
-    if (!['available', 'paused', 'wrapup'].includes(prev)) {
+    // O telefone de mesa disca mesmo com o atendente fora do PABX (e ele continua fora depois da ligação).
+    if (!['available', 'paused', 'wrapup', ...(desk ? ['offline'] : [])].includes(prev)) {
       throw new ConflictException(prev === 'offline' ? 'Entre no PABX (telefone do painel) antes de ligar' : 'Você já está em uma chamada');
     }
-    if (!(await this.endpointOnline(user.id))) throw new BadRequestException(await this.offlineMessage(user.id));
+    if (!desk && !(await this.endpointOnline(user.id))) throw new BadRequestException(await this.offlineMessage(user.id));
 
     // 5) Limites (trava por empresa para os simultâneos não passarem do teto com cliques ao mesmo tempo).
     const release = await this.store.lock(`out:${tenantId}`, 5_000);
@@ -1745,20 +1759,20 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         tenantId, contactId: contact.id, channelId: channel.id, departmentId: source?.departmentId ?? null,
         status: 'open', assignedUserId: user.id, assignedAt: now, lastMessageAt: now,
       }));
-      const node = this.outNode();
+      const node = desk?.node ?? this.outNode();
       call = {
         id: randomUUID(), tenantId, channelId: channel.id, node, chan: `omni-c-${randomUUID()}`, conv: conv.id, contact: contact.id,
         contactName: contact.name, from: '', to: num.e164, status: 'ringing', dept: source?.departmentId ?? '', prio: 0, enq: 0,
-        started: now.getTime(), answered: 0, agent: user.id, achan: `omni-a-${randomUUID()}`, bridge: '', rec: '', ivrUntil: 0,
+        started: now.getTime(), answered: 0, agent: user.id, achan: desk?.chan ?? `omni-a-${randomUUID()}`, bridge: '', rec: '', ivrUntil: 0,
         ringAt: now.getTime(), playback: '', held: 0, transfers: 0, missed: 0, target: '',
-        dir: 'out', dial: dialString(num, rules), prev, prevReason: agent?.reason ?? '',
+        dir: 'out', dial: dialString(num, rules), shown, prev, prevReason: agent?.reason ?? '',
       };
       await this.store.createCall(call);
       await this.store.mapChannel(call.achan, `a:${call.id}`);
       await this.store.setAgent({ userId: user.id, tenantId, name: user.name }, 'oncall', { call: call.id, expect: ['oncall'] });
       await this.calls.insert({
         id: call.id, tenantId, channelId: channel.id, conversationId: conv.id, contactId: contact.id, direction: 'out',
-        fromNumber: (channel.settings?.trunk?.username || channel.name).slice(0, 30), toNumber: num.e164, status: 'ringing',
+        fromNumber: shownFrom(channel.settings?.trunk, shown, channel.name), toNumber: num.e164, status: 'ringing',
         startedAt: now, agentUserId: user.id, departmentId: source?.departmentId ?? null,
       });
       source2 = source && source.id !== conv.id ? source : null;
@@ -1776,9 +1790,18 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const conv = await this.conversations.findOneByOrFail({ id: call.conv });
     await this.note(conv, `📞 Ligação para ${num.e164} feita por ${user.name}`, { event: 'start', callId: call.id, direction: 'out' });
     if (source2) await this.note(source2, `📞 ${user.name} ligou para ${num.e164}`, { event: 'outbound', callId: call.id, conversationId: conv.id }, true);
-    await this.audit.log({ tenantId, userId: user.id, action: 'voice.outbound', entity: 'voice_call', entityId: call.id, meta: { number: num.e164, kind: num.kind } });
+    await this.audit.log({ tenantId, userId: user.id, action: 'voice.outbound', entity: 'voice_call', entityId: call.id, meta: { number: num.e164, kind: num.kind, ...(shown ? { shown } : {}), ...(desk ? { desk: true } : {}) } });
     this.emitAgent(user.id, 'oncall', { call, departmentName: '' });
     this.board(tenantId);
+
+    if (desk) {
+      // O aparelho já está na linha: atende (abre o áudio) e segue como se o atendente tivesse aceitado o toque.
+      await this.run(call.chan, async () => {
+        if (await this.ari.quiet(call.node, 'POST', `/channels/${call.achan}/answer`)) await this.outAgentAnswered(call.id, call.achan);
+        else await this.finish(call, 'cancelada pelo atendente');
+      });
+      return { callId: call.id, conversationId: call.conv, number: num.e164 };
+    }
 
     // 7) Toca o ramal do atendente. O telefone do painel reconhece o cabeçalho e atende sozinho.
     const endpoint = await this.asteriskConfig.dialFor(user.id);
@@ -1793,6 +1816,29 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       throw new BadRequestException('Não foi possível chamar o seu ramal. Confira o telefone do painel.');
     }
     return { callId: call.id, conversationId: call.conv, number: num.e164 };
+  }
+
+  /**
+   * Número de fora discado no teclado do telefone de mesa ou ATA. Vale o mesmo que o botão Ligar: linha e número do
+   * ramal, tipos liberados, limites, discagem livre e gravação. Recusada, a ligação cai e o motivo aparece no painel.
+   */
+  private async deskDial(node: number, chan: AriChannel, dialed: string) {
+    const id = deskUserId(chan);
+    const u = id ? await this.users.findOneBy({ id, active: true }) : null;
+    if (!u) {
+      await this.ari.quiet(node, 'DELETE', `/channels/${chan.id}`, { reason_code: '21' });
+      return;
+    }
+    try {
+      await this.dial({ id: u.id, tenantId: u.tenantId, role: u.role, name: u.name }, { number: dialed }, { node, chan: chan.id });
+    } catch (err) {
+      const known = err instanceof HttpException;
+      const reason = known ? err.message : 'não foi possível completar agora';
+      if (!known) this.logger.error(`Telefone de mesa de ${u.id}: ${(err as Error).message}`);
+      await this.ari.quiet(node, 'DELETE', `/channels/${chan.id}`, { reason_code: '21' });
+      await this.audit.log({ tenantId: u.tenantId, userId: u.id, action: 'voice.desk_refused', entity: 'user', entityId: u.id, meta: { number: dialed.slice(0, 30), reason } });
+      this.realtime.toAgents([rooms.user(u.id)], 'voice_notice', { text: `Telefone de mesa, ${dialed.slice(0, 30)}: ${reason}` });
+    }
   }
 
   /** O atendente atendeu a própria ligação: põe ele numa ponte (ouvindo o toque) e liga para o cliente. */
@@ -1814,10 +1860,12 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     }
     await this.store.patchCall(call.id, { status: 'dialing', bridge, ringAt: Date.now() });
     await this.calls.update(call.id, { status: 'dialing' });
+    const line = await this.channels.findOneBy({ id: call.channelId });
+    const { callerId, variables } = callerIdParts(line?.settings?.trunk, call.shown ?? '');
     try {
       await this.ari.request(call.node, 'POST', `/channels/${call.chan}`, {
-        endpoint: `PJSIP/${call.dial}@${trunkEndpoint(call.channelId)}`, app: config.voice.app, appArgs: `outc,${call.id}`, timeout: 60,
-      });
+        endpoint: `PJSIP/${call.dial}@${trunkEndpoint(call.channelId)}`, app: config.voice.app, appArgs: `outc,${call.id}`, timeout: 60, callerId,
+      }, variables && { variables });
     } catch (err) {
       // Tronco fora do ar (o Asterisk nem chega a discar).
       this.logger.warn(`Ligação ${call.id}: operadora recusou: ${(err as Error).message}`);
@@ -1848,15 +1896,19 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     } catch {
       return false;
     }
-    await this.store.patchCall(call.id, { via: backup.id, dial, ringAt: Date.now() });
+    // O número do ramal é da linha que falhou: a operadora da reserva só aceita os dela.
+    const shown = pickNumber(backup.settings.trunk);
+    const { callerId, variables } = callerIdParts(backup.settings.trunk, shown);
+    await this.store.patchCall(call.id, { via: backup.id, dial, shown, ringAt: Date.now() });
     try {
       await this.ari.request(call.node, 'POST', `/channels/${call.chan}`, {
-        endpoint: `PJSIP/${dial}@${trunkEndpoint(backup.id)}`, app: config.voice.app, appArgs: `outc,${call.id}`, timeout: 60,
-      });
+        endpoint: `PJSIP/${dial}@${trunkEndpoint(backup.id)}`, app: config.voice.app, appArgs: `outc,${call.id}`, timeout: 60, callerId,
+      }, variables && { variables });
     } catch (err) {
       this.logger.warn(`Ligação ${call.id}: linha reserva também recusou: ${(err as Error).message}`);
       return false;
     }
+    await this.calls.update(call.id, { fromNumber: shownFrom(backup.settings.trunk, shown, backup.name) });
     const conv = await this.conversations.findOneBy({ id: call.conv, tenantId: call.tenantId });
     if (conv) await this.note(conv, `⚠️ A operadora da linha “${line.name}” falhou: ligando pela linha reserva “${backup.name}”`, { event: 'backup', callId: call.id }, true);
     await this.audit.log({ tenantId: call.tenantId, userId: call.agent, action: 'voice.outbound_backup', entity: 'voice_call', entityId: call.id, meta: { line: line.id, backup: backup.id } });
@@ -1927,22 +1979,31 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
 
   /**
    * Linha por onde a ligação sai. Com mais de uma linha, o atendente não escolhe a de outro setor (cada uma tem
-   * as suas regras: a de um setor pode liberar o que as outras bloqueiam). A da própria conversa sempre pode.
+   * as suas regras: a de um setor pode liberar o que as outras bloqueiam). A da própria conversa sempre pode, e a do
+   * número que o administrador deu ao ramal também (é por ela que ele liga, salvo se escolher outra).
    */
-  private async outboundChannel(user: AuthUser, source: Conversation | null, wanted?: string) {
+  private async outboundLine(user: AuthUser, source: Conversation | null, wanted?: string): Promise<{ channel: Channel; shown: string }> {
     const tenantId = user.tenantId;
+    const own = await this.users.findOne({ where: { id: user.id }, select: { id: true, outboundChannelId: true, outboundNumber: true } });
     const all = await this.channels.find({ where: { tenantId, type: 'voice', active: true }, order: { createdAt: 'ASC' } });
     const lines = all.filter((c) => c.settings?.trunk?.host && outboundRules(c.settings.voice?.outbound).enabled);
-    const mine = async (c: Channel) => isSupervisor(user) || lines.length < 2 || !c.settings?.defaultDepartmentId || c.id === source?.channelId
+    const mine = async (c: Channel) => isSupervisor(user) || lines.length < 2 || !c.settings?.defaultDepartmentId || c.id === source?.channelId || c.id === own?.outboundChannelId
       || (await this.members.existsBy({ tenantId, userId: user.id, departmentId: c.settings.defaultDepartmentId }));
-    let channel = all.find((c) => c.id === (wanted ?? source?.channelId));
+    // Linha do ramal desligada ou sem ligação de saída: volta à escolha de sempre.
+    let channel = (wanted ? undefined : lines.find((c) => c.id === own?.outboundChannelId)) ?? all.find((c) => c.id === (wanted ?? source?.channelId));
     if (!channel && !wanted) {
       for (const c of lines) if (await mine(c)) { channel = c; break; }
       channel ??= all[0];
     }
     if (!channel) throw new NotFoundException('Sua empresa não tem um canal de voz ativo');
     if (!(await mine(channel))) throw new ForbiddenException('Esta linha é de outro setor. Use a linha do seu setor.');
-    return channel;
+    return { channel, shown: pickNumber(channel.settings?.trunk, channel.id === own?.outboundChannelId ? own.outboundNumber : null) };
+  }
+
+  /** Número que o cliente vê quando este atendente liga por esta linha. */
+  private async numberOf(userId: string, line: Channel) {
+    const own = await this.users.findOne({ where: { id: userId }, select: { id: true, outboundChannelId: true, outboundNumber: true } });
+    return pickNumber(line.settings?.trunk, own?.outboundChannelId === line.id ? own.outboundNumber : null);
   }
 
   /** Operadora que identifica ligação local sem o DDD: guarda o telefone completo, para reconhecer o cliente. */
@@ -2086,9 +2147,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       if (cur.playback) await this.ari.quiet(cur.node, 'DELETE', `/playbacks/${cur.playback}`);
       await this.ari.quiet(cur.node, 'DELETE', `/channels/${cur.chan}/moh`);
       await this.ari.quiet(cur.node, 'DELETE', `/channels/${cur.chan}/mute`, { direction: 'in' });
-      const wrap = await this.wrapUpFor(cur);
-      await this.store.setAgent({ userId: oldAgent, tenantId: cur.tenantId }, wrap > 0 ? 'wrapup' : 'available', { endedCall: true, expect: ['oncall'] });
-      if (wrap > 0) await this.store.scheduleWrapUp(oldAgent, Date.now() + wrap * 1000);
+      await this.wrapUp(cur);
       this.emitAgent(oldAgent);
       await this.calls.update(cur.id, { transfers: cur.transfers + 1, departmentId: rt.departmentId, queueId: rt.id });
       const targetUser = target ? await this.users.findOneBy({ id: target }) : null;
@@ -2324,7 +2383,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       id: c.id, conversationId: c.conv, from: c.dir === 'out' ? c.to : c.from, contactName: c.contactName, status: c.status,
       direction: c.dir === 'out' ? 'out' : 'in', departmentId: c.dept || null,
       departmentName: departmentName ?? '', agentId: c.agent || null, startedAt: c.started, queuedAt: c.enq || null,
-      answeredAt: c.answered || null, held: !!c.held, transfers: c.transfers,
+      answeredAt: c.answered || null, held: !!c.held, transfers: c.transfers, shown: c.dir === 'out' ? c.shown ?? '' : '',
     };
   }
 

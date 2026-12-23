@@ -165,6 +165,12 @@ node voz-codigo.test.mjs
 node voz-limites.test.mjs
 node voz-saida.test.mjs
 node voz-linha.test.mjs
+# Número de saída por ramal e telefone de mesa (que só existe com a rede dos aparelhos liberada)
+export VOIP_DEVICE_NETS=192.168.0.0/24 VOIP_DEVICE_HOST=192.168.0.2:5060
+fresh
+node voz-numero.test.mjs
+unset VOIP_DEVICE_NETS VOIP_DEVICE_HOST
+fresh
 # Carga (nível call center). Valores menores aqui para o CI ser rápido; ver o cabeçalho do arquivo.
 CARGA_ATENDENTES="${CARGA_ATENDENTES:-60}" CARGA_CHAMADAS="${CARGA_CHAMADAS:-400}" CARGA_POR_SEGUNDO="${CARGA_POR_SEGUNDO:-20}" \
   CARGA_CONVERSA_MS="${CARGA_CONVERSA_MS:-2000}" node voz-carga.mjs

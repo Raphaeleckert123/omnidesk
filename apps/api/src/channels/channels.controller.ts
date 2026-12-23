@@ -32,6 +32,11 @@ const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? val
 // impede que um valor digitado no painel injete linhas na configuração do PABX.
 const CONF_MSG = 'Use só letras, números e . - _ @ : + (sem espaços, ponto e vírgula ou colchetes)';
 
+class LineNumberDto {
+  @Transform(trim) @Matches(/^\+?\d{8,15}$/, { message: 'Número de saída: só dígitos (de 8 a 15), do jeito que a operadora pede' }) number: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(40) label?: string;
+}
+
 class TrunkDto {
   @Transform(trim) @IsString() @Matches(/^[A-Za-z0-9.-]{1,120}$/, { message: 'Servidor SIP: informe o domínio ou IP da operadora' }) host: string;
   @IsOptional() @IsInt() @Min(1) @Max(65535) port?: number;
@@ -42,7 +47,9 @@ class TrunkDto {
   @IsOptional() @IsInt() @Min(1) @Max(5000) maxCalls?: number;
   @IsOptional() @Transform(trim) @IsString() @Matches(SAFE_CONF_VALUE, { message: `Usuário SIP: ${CONF_MSG}` }) username?: string;
   @IsOptional() @IsBoolean() register?: boolean;
-  @IsOptional() @Transform(trim) @Matches(/^\+?\d{8,15}$/, { message: 'Número de saída: só dígitos, com DDI e DDD' }) fromNumber?: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => LineNumberDto) fromNumbers?: LineNumberDto[];
+  @IsOptional() @Transform(trim) @Matches(/^\+?\d{8,15}$/, { message: 'Número de saída: só dígitos (de 8 a 15), do jeito que a operadora pede' }) fromNumber?: string;
+  @IsOptional() @IsIn(['pai', 'from']) callerIdMode?: 'pai' | 'from';
 }
 
 class IvrOptionDto {
@@ -445,6 +452,9 @@ export class ChannelsController {
     // Faixa larga demais abriria o PABX da instalação inteira (e as senhas dos ramais de todas as empresas) para a internet.
     if (s?.trunk?.allowedIps?.some(tooBroad)) throw new BadRequestException('IPs da operadora: use um IP ou uma faixa estreita (no mínimo /24)');
     if (s?.trunk?.host) await this.assertTrunk(tenantId, s.trunk);
+    const numbers = (s?.trunk?.fromNumbers ?? []).map((n) => n.number);
+    if (new Set(numbers).size !== numbers.length) throw new BadRequestException('Números de saída: há número repetido na lista');
+    if (s?.trunk?.fromNumber && numbers.length && !numbers.includes(s.trunk.fromNumber)) throw new BadRequestException('O número padrão precisa estar na lista de números da linha');
     if (s?.voice?.outbound?.international && !s.voice.outbound.countryCodes?.length) throw new BadRequestException('Ligações internacionais: liste os países (DDI) liberados');
     if (s?.voice?.outbound?.dialFormat === 'csp' && !s.voice.outbound.csp) throw new BadRequestException('Informe o código da operadora (CSP) para discar com ele');
     const digits = (s?.voice?.ivr ?? []).map((o) => o.digit);

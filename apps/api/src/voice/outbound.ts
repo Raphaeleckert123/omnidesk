@@ -74,6 +74,8 @@ export function parseNumber(input: string, dialing: Dialing = {}): ParsedNumber 
     if (d.length === 11 || d.length === 12) d = d.slice(1); // 0 + DDD + número
     else if (d.length === 13 || d.length === 14) d = d.slice(3); // 0 + operadora (CSP) + DDD + número
   }
+  // "0" para pegar linha, costume de PABX, na frente de um número local (nenhum DDD começa com 0).
+  if (localDdd && /^0(9\d{8}|[2-5]\d{7})$/.test(d)) d = d.slice(1);
   // Só o número, sem DDD (celular de 9 dígitos ou fixo de 8): vale o DDD local da linha.
   if (localDdd && /^(9\d{8}|[2-5]\d{7})$/.test(d)) d = localDdd + d;
 

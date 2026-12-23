@@ -169,6 +169,60 @@ try {
   await http('POST', `/api/voice/calls/${via.data?.callId}/hangup`, undefined, ana);
   await until(async () => (await db.query(`SELECT 1 FROM voice_calls WHERE id = $1 AND status = 'completed'`, [via.data?.callId])).rows[0]);
 
+  // ---- Número de saída do ramal: o que chega na operadora
+  const [N1, N2] = ['555133330001', '555133330002'];
+  const rangs = () => [...readFileSync(`${WORK}/operadora-atende.log`, 'utf8').matchAll(/^tocando (.*) pai=(.*)$/gm)].map((m) => ({ from: m[1], pai: m[2] }));
+  const numbered = (extra) => http('PATCH', `/api/channels/${ch.data.id}`, { settings: { trunk: { host: '127.0.0.2', register: false, username: 'conta123', fromNumbers: [{ number: N1 }, { number: N2 }], fromNumber: N1, ...extra } } }, admin);
+  const talkOut = async (id) => {
+    await until(async () => (await db.query('SELECT status FROM voice_calls WHERE id = $1', [id])).rows[0]?.status === 'answered', 25_000, 100);
+    const got = rangs().at(-1);
+    await http('POST', `/api/voice/calls/${id}/hangup`, undefined, ana);
+    await until(async () => (await db.query('SELECT 1 FROM voice_calls WHERE id = $1 AND "endedAt" IS NOT NULL', [id])).rows[0]);
+    return got;
+  };
+  const dialAs = async (n) => {
+    await http('PUT', '/api/voice/me/state', { status: 'available' }, ana);
+    const c = await http('POST', '/api/voice/calls/outbound', { channelId: ch.data.id, number: n }, ana);
+    return c.status === 201 ? talkOut(c.data.callId) : { from: JSON.stringify(c.data), pai: '' };
+  };
+  const me = (await http('GET', '/api/voice/numbers', undefined, admin)).data.extensions.find((x) => x.name.startsWith('Ana'));
+  check(rangs().every((x) => !x.pai), 'linha sem número: nada além da conta vai para a operadora');
+  check((await numbered({})).status === 200 && (await http('PUT', '/api/voice/numbers', { userIds: [me.userId], channelId: ch.data.id, number: N2 }, admin)).status === 200, 'número de saída dado ao ramal');
+  await sleep(1500);
+  let sip = await dialAs('51 99999-0031');
+  check(sip.from.includes('<sip:conta123@') && sip.pai.includes(`<sip:${N2}@`) && !/anonymous/i.test(sip.from), `a operadora recebe a conta no From e o número do ramal no P-Asserted-Identity (${sip.from.split(';')[0]} | ${sip.pai})`);
+  await numbered({ callerIdMode: 'from' });
+  await sleep(1500);
+  sip = await dialAs('51 99999-0032');
+  check(sip.from.includes(`<sip:${N2}@`) && !sip.pai, `linha no outro modo: o número vai no From (${sip.from.split(';')[0]})`);
+
+  // ---- Telefone de mesa ou ATA ligando para fora pelo teclado
+  await http('PUT', '/api/voice/me/state', { status: 'offline' }, ana);
+  desk('mesa-disca', 5074, creds.data, ['--no-register', '--dial', '051999990033', '--talk', '5']);
+  const byDesk = await until(async () => (await db.query(`SELECT * FROM voice_calls WHERE "toNumber" = '+5551999990033' AND status = 'answered'`)).rows[0], 25_000);
+  check(!!byDesk && byDesk.fromNumber === N2 && rangs().at(-1).from.includes(`<sip:${N2}@`), 'discado no teclado do aparelho: o cliente atende e vê o número do ramal');
+  const deskEnd = await until(async () => (await db.query(`SELECT * FROM voice_calls WHERE "toNumber" = '+5551999990033' AND status = 'completed'`)).rows[0], 25_000);
+  const heardDesk = Number(await heardSpeech('mesa-disca'));
+  check(!!deskEnd && deskEnd.talkSeconds >= 3 && heardDesk > 50, `com áudio, aviso de gravação e registro (${deskEnd?.talkSeconds}s, ${heardDesk} quadros com fala no aparelho)`);
+  check((await http('GET', '/api/voice/me', undefined, ana)).data.status === 'offline', 'e quem estava fora do PABX continua fora');
+  desk('mesa-exterior', 5076, creds.data, ['--no-register', '--dial', '0015125550100', '--talk', '3']);
+  check(!!(await until(() => /ligação recusada \d+/.test(readFileSync(`${WORK}/mesa-exterior.log`, 'utf8')))) && !rangs().some((x) => /5125550100/.test(x.from)), 'ligação internacional discada no aparelho é recusada');
+
+  // ---- Endereço do aparelho: descoberto sozinho; travado, só vale dali
+  const place = async () => (await http('GET', '/api/voice/numbers', undefined, admin)).data.extensions.find((x) => x.userId === me.userId).desk;
+  const where = await place();
+  check(where.ip === MYIP && where.online && !where.moved, `a central descobriu o endereço do aparelho sozinha (${where.ip})`);
+  check((await http('PUT', `/api/voice/devices/${me.userId}`, { action: 'lock', ip: MYIP }, admin)).status === 200, 'ramal travado neste aparelho');
+  await sleep(1500);
+  phone('mesa-intruso', ['--server', '127.0.0.1:15060', '--bind', '127.0.0.3:5078', '--user', creds.data.username, `--password=${creds.data.password}`, '--no-register', '--dial', '51999990034', '--talk', '3', '--life', '8']);
+  check(!!(await until(() => /senha recusada/.test(readFileSync(`${WORK}/mesa-intruso.log`, 'utf8')))), 'de outro endereço, nem com a senha certa');
+  desk('mesa-certa', 5079, creds.data, ['--no-register', '--dial', '51999990035', '--talk', '2']);
+  check(!!(await until(async () => (await db.query(`SELECT 1 FROM voice_calls WHERE "toNumber" = '+5551999990035' AND status = 'completed'`)).rows[0], 25_000)), 'do endereço travado, continua ligando');
+  check(!(await db.query(`SELECT 1 FROM voice_calls WHERE "toNumber" = '+5551999990034'`)).rows.length, 'a ligação do intruso não existiu');
+  await http('PUT', `/api/voice/devices/${me.userId}`, { action: 'unlock' }, admin);
+  await numbered({ username: undefined, fromNumbers: [], fromNumber: undefined });
+  await sleep(1500);
+
   // ---- Entre dois aparelhos: o colega disca o ramal no teclado
   const bcreds = await http('POST', '/api/voice/device', undefined, bruno);
   await http('PUT', '/api/voice/device', { device: 'desk' }, bruno);

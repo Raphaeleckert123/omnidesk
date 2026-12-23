@@ -112,8 +112,12 @@ export interface TrunkSettings {
   username?: string;
   /** Registrar na operadora (a maioria das operadoras de varejo exige). Sem registro, a operadora envia por IP. */
   register?: boolean;
-  /** Número que aparece para o cliente nas ligações feitas (fase 2). */
+  /** Números que a operadora entregou nesta linha e podem aparecer para o cliente nas ligações feitas. */
+  fromNumbers?: { number: string; label?: string }[];
+  /** O que aparece quando o ramal não tem um número próprio. */
   fromNumber?: string;
+  /** Onde o número vai: 'pai' = P-Asserted-Identity, mantendo a conta no From (padrão); 'from' = no próprio From. */
+  callerIdMode?: 'pai' | 'from';
 }
 
 export interface IvrOption {

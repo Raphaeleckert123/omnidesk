@@ -227,12 +227,16 @@ DELETE /api/voice/device                                       login perfil:admi
 GET    /api/voice/device                                       login perfil:admin,supervisor,agent
 POST   /api/voice/device                                       login perfil:admin,supervisor,agent
 PUT    /api/voice/device                                       login perfil:admin,supervisor,agent
+PUT    /api/voice/devices/:userId                              login perfil:admin
+GET    /api/voice/devices/moved                                login perfil:admin
 GET    /api/voice/extensions                                   login perfil:admin,supervisor,agent
 GET    /api/voice/internal-calls                               login perfil:admin,supervisor,agent
 GET    /api/voice/lines/status                                 login perfil:admin
 GET    /api/voice/me                                           login perfil:admin,supervisor,agent
 PUT    /api/voice/me/state                                     login perfil:admin,supervisor,agent
 DELETE /api/voice/monitor                                      login perfil:admin,supervisor,agent perm:voice.monitor
+GET    /api/voice/numbers                                      login perfil:admin
+PUT    /api/voice/numbers                                      login perfil:admin
 GET    /api/voice/prompts                                      login perfil:admin
 GET    /api/voice/queue-prompts                                login perfil:admin
 GET    /api/voice/queues                                       login perfil:admin,supervisor,agent
