@@ -6,6 +6,7 @@ import type { MessageType, SenderType } from '../entities/message.entity.js';
 import { MediaService, type MediaView } from '../media/media.service.js';
 import { RealtimeService, rooms } from '../realtime/realtime.service.js';
 import { WebhooksService } from '../integrations/webhooks.service.js';
+import { RedisService } from '../common/redis.service.js';
 import { ChannelDispatcher } from './channel-dispatcher.service.js';
 import { toView, withViewJoins, type ConversationView } from './conversation-view.js';
 
@@ -36,6 +37,7 @@ export class MessagingService {
     private readonly dispatcher: ChannelDispatcher,
     private readonly mediaService: MediaService,
     private readonly webhooks: WebhooksService,
+    private readonly redis: RedisService,
     @InjectRepository(Conversation) private readonly conversations: Repository<Conversation>,
     @InjectRepository(Message) private readonly messages: Repository<Message>,
   ) {}
@@ -111,12 +113,21 @@ export class MessagingService {
     const privateRooms = this.roomsFor(conv, extraUserIds);
     if (view) void this.webhooks.onConversation(view, conv.tenantId).catch((err) => this.logger.error(`Webhook de atendimento: ${(err as Error).message}`));
     this.realtime.toAgents(privateRooms, 'conversation', view);
-    if (this.inQueue(conv)) return;
     // Colegas do setor só precisam saber que a conversa saiu da fila, sem ver o conteúdo.
-    if (conv.departmentId && this.realtime.agents) {
-      this.realtime.agents.to(rooms.dept(conv.departmentId)).except(privateRooms)
-        .emit('conversation', { id: conv.id, status: conv.status, removed: true });
-    }
+    const left = await this.leftQueue(conv);
+    if (left) this.realtime.agents?.to(rooms.dept(left)).except(privateRooms).emit('conversation', { id: conv.id, status: conv.status, removed: true });
+  }
+
+  /**
+   * Setor cuja fila a conversa acabou de deixar, ou null. O setor em que ela apareceu fica anotado no Redis: o aviso sai
+   * uma vez, na saída, e não a cada mensagem (num setor de centenas de pessoas, seriam centenas de avisos por mensagem).
+   */
+  private async leftQueue(conv: Conversation): Promise<string | null> {
+    const key = `rt:fila:${conv.id}`, now = this.inQueue(conv) ? conv.departmentId : null;
+    try {
+      const before = now ? await this.redis.client.set(key, now, 'EX', 30 * 86_400, 'GET') : await this.redis.client.getdel(key);
+      return before && before !== now ? before : null;
+    } catch { return now ? null : conv.departmentId; }
   }
 
   private inQueue(conv: Conversation) {

@@ -1,0 +1,48 @@
+# Ambiente isolado do teste de carga (tests/carga.sh): mesmo sistema de produção, com volumes próprios, sem portas
+# abertas e com a Meta e o Asterisk simulados. Nada aqui toca na instalação de verdade.
+services:
+  api:
+    ports: !reset []
+    environment:
+      ALLOW_DEMO_SEED: "true"
+      SEED_PASSWORD: ${SEED_PASSWORD}
+      WHATSAPP_GRAPH_URL: http://carga:4010
+      ARI_URL: http://carga:4020
+      ARI_PASSWORD: ${ARI_PASSWORD}
+      TRUST_PROXY: loopback, uniquelocal
+  carga:
+    image: ${CARGA_PROJETO}-api
+    user: "0"
+    healthcheck: { disable: true }
+    environment:
+      API_URL: http://api:3001
+      DATABASE_URL: postgres://omni:${POSTGRES_PASSWORD}@postgres:5432/omni
+      SEED_PASSWORD: ${SEED_PASSWORD}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      WEBCHAT_JWT_SECRET: ${WEBCHAT_JWT_SECRET}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      ARI_PASSWORD: ${ARI_PASSWORD}
+      MOCK_ARI_HOST: 0.0.0.0
+    volumes:
+      - ./tests/carga:/app/tests/carga:ro
+      - ./tests/mock-ari.mjs:/app/tests/mock-ari.mjs:ro
+      - ./tests/mock-servers.mjs:/app/tests/mock-servers.mjs:ro
+      - ./tests/voz-carga.mjs:/app/tests/voz-carga.mjs:ro
+      - ${SAIDA}:/saida
+      - media:/media
+    entrypoint: ["node", "tests/mock-ari.mjs"]
+  backup:
+    image: ${CARGA_IMAGEM_BACKUP:-postgres:16-alpine}
+    environment:
+      PGHOST: postgres
+      PGUSER: omni
+      PGDATABASE: omni
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_INCLUDE_KEYS: "false"
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - ${SAIDA}/backups:/backups
+      - media:/media:ro
+    entrypoint: ["sleep", "infinity"]

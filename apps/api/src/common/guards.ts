@@ -40,7 +40,7 @@ export class TokenVerifier {
 
   /** `ip`: de onde vem a requisição; pela VPN de acesso remoto, a conta precisa estar liberada e com 2FA. */
   async verify(token: string, ip: string | undefined): Promise<AuthUser> {
-    const payload = await this.jwt.verifyAsync(token, { secret: config.jwtAccessSecret });
+    const payload = await this.jwt.verifyAsync(token, { secret: config.jwtAccessKey });
     if (payload.typ !== 'access') throw new Error('tipo de token inválido');
     let state = await this.state(payload.sub);
     if (!state?.active || state.ver !== payload.ver) throw new Error('sessão revogada');

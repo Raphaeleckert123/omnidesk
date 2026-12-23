@@ -104,7 +104,7 @@ import { TenantStatusService } from './common/tenant-status.service.js';
   imports: [
     DatabaseModule,
     JwtModule.register({}),
-    // Limite padrão: 120 requisições por minuto por IP. Rotas sensíveis têm limites menores.
+    // Limite padrão: 120 requisições por minuto em cada rota, por usuário logado (ou por IP, sem login). Rotas sensíveis têm limites menores.
     ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 120 }]),
   ],
   controllers: [

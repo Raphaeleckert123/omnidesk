@@ -71,6 +71,9 @@ fresh
 node atendimento.test.mjs
 # Histórico do cliente dentro de um atendimento: ler, pesquisar, permissão e auditoria
 node historico.test.mjs
+# Escala: limites por usuário, entrada de uma equipe inteira pelo mesmo IP e avisos em tempo real enxutos
+fresh
+node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON escala.test.mjs
 # Automação por eventos
 fresh
 node automacao.test.mjs

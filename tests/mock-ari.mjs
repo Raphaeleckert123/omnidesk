@@ -328,7 +328,7 @@ export function startMockAri({ port = 4020, password }) {
     });
   });
 
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({
+  return new Promise((resolve) => server.listen(port, process.env.MOCK_ARI_HOST ?? '127.0.0.1', () => resolve({
     server, st,
     close: () => new Promise((r) => { for (const ws of sockets) ws.terminate(); server.close(() => r()); }),
   })));

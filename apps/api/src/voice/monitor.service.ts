@@ -79,8 +79,12 @@ export class VoiceMonitorService {
   /** Quem está monitorando cada uma das chamadas (para o painel). */
   async forCalls(callIds: string[]) {
     const out = new Map<string, { userId: string; name: string; mode: MonitorMode }[]>();
-    for (const callId of callIds) {
-      for (const id of await this.r.smembers(`v:mon:call:${callId}`)) {
+    if (!callIds.length) return out;
+    const p = this.r.pipeline();
+    for (const callId of callIds) p.smembers(`v:mon:call:${callId}`);
+    const found = (await p.exec()) ?? [];
+    for (const [i, callId] of callIds.entries()) {
+      for (const id of (found[i]?.[1] as string[] | undefined) ?? []) {
         const s = await this.get(id);
         if (s) out.set(callId, [...(out.get(callId) ?? []), { userId: s.userId, name: s.userName, mode: s.mode }]);
       }

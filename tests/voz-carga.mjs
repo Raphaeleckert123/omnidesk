@@ -22,12 +22,12 @@ const check = (cond, label) => { console.log(`${cond ? 'OK  ' : 'FALHA'} ${label
 const ctl = async (path, body) => (await fetch(ARI + '/control/' + path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })).json();
 const pct = (xs, p) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))] : 0; };
 
-// Cada atendente fala de um IP de loopback diferente (127.0.x.y), como pessoas em computadores diferentes,
-// para o limite de requisições por IP da API valer por pessoa.
+// Cada atendente fala de um IP de loopback diferente (127.0.x.y), como pessoas em computadores diferentes.
 function api(method, path, body, token, localAddress) {
   return new Promise((resolve, reject) => {
     const u = new URL(API + path);
     const data = body ? JSON.stringify(body) : undefined;
+    if (!/^(localhost|127\.)/.test(u.hostname)) localAddress = undefined; // API em outra máquina: sai pelo endereço normal
     const req = request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method, localAddress,
       // O endereço de origem é IPv4: força IPv4 também no destino (localhost pode resolver para ::1 primeiro).
       family: localAddress ? 4 : undefined,

@@ -30,9 +30,9 @@ export default function DashboardPage() {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(() => { api.get<Summary>('/dashboard').then(setData).catch(() => {}); }, []);
+  // No máximo uma atualização a cada 5 s, por mais movimento que haja.
   const schedule = useCallback(() => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(load, 500);
+    timer.current ??= setTimeout(() => { timer.current = null; load(); }, 5_000);
   }, [load]);
 
   useEffect(() => {

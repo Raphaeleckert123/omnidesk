@@ -10,6 +10,7 @@ import { Avatar, Badge, Button, cx, Input, Select } from '@/components/ui';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { duration, timeAgo } from '@/lib/format';
+import { applyConversation, type ConversationEvent } from '@/lib/inbox-lists';
 import { OPEN_EVENT, OPEN_KEY } from '@/lib/phone';
 import { useSocketEvent } from '@/lib/socket';
 import { playSound } from '@/lib/sounds';
@@ -52,24 +53,42 @@ export default function InboxPage() {
   const [channels, setChannels] = useState<{ id: string; type: string; name: string }[]>([]);
   const [outboundOpen, setOutboundOpen] = useState(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastLoad = useRef(0);
+  const seq = useRef(0);
+  const whileLoading = useRef<ConversationEvent[]>([]); // avisos que chegaram enquanto o servidor respondia
+  const closedOpen = view === 'closed';
+  const filtered = !!(search.trim() || tagFilter || flagFilter || prioFilter) || closedOpen;
+  const listsRef = useRef(lists);
 
   const load = useCallback(async () => {
-    const views: View[] = ['mine', 'queue', ...(sup ? (['all'] as View[]) : []), 'closed'];
+    lastLoad.current = Date.now();
+    const mySeq = ++seq.current;
+    whileLoading.current = [];
+    const views: View[] = ['mine', 'queue', ...(sup ? (['all'] as View[]) : []), ...(closedOpen ? (['closed'] as View[]) : [])];
     const q = (search.trim() ? `&search=${encodeURIComponent(search.trim())}` : '') + (tagFilter ? `&tagId=${tagFilter}` : '') + (flagFilter ? `&flag=${flagFilter}` : '') + (prioFilter ? `&priority=${prioFilter}` : '');
-    api.get<InternalCallRow[]>('/voice/internal-calls?limit=100').then((r) => setCalls(r.filter((c) => c.endedAt))).catch(() => {});
-    const results = await Promise.all(views.map((v) => api.get<ConversationView[]>(`/conversations?view=${v}${q}`).catch(() => [])));
-    const next = { mine: [], queue: [], all: [], closed: [] } as Record<View, ConversationView[]>;
-    views.forEach((v, i) => { next[v] = results[i]!; });
-
+    if (closedOpen) api.get<InternalCallRow[]>('/voice/internal-calls?limit=100').then((r) => setCalls(r.filter((c) => c.endedAt))).catch(() => {});
+    const results = await Promise.all(views.map((v) => api.get<ConversationView[]>(`/conversations?view=${v}${q}`).catch(() => null)));
+    if (mySeq !== seq.current) return; // já saiu um pedido mais novo
+    // Lista que falhou continua como estava, em vez de aparecer vazia.
+    let next = { ...listsRef.current };
+    views.forEach((v, i) => { const r = results[i]; if (r) next[v] = r; });
+    // A resposta pode ser anterior a um aviso que chegou no meio do caminho: aplica de novo por cima.
+    if (!filtered && user) for (const ev of whileLoading.current) next = { ...next, ...applyConversation(next, ev, user.id, sup) };
+    listsRef.current = next;
     setLists(next);
-  }, [search, tagFilter, flagFilter, prioFilter, sup]);
+  }, [search, tagFilter, flagFilter, prioFilter, sup, closedOpen, filtered, user]);
 
+  /** Pede as listas ao servidor: a primeira vez sai logo; seguidas, no máximo uma a cada 2 s. */
   const scheduleReload = useCallback(() => {
-    if (reloadTimer.current) clearTimeout(reloadTimer.current);
-    reloadTimer.current = setTimeout(() => { void load(); }, 250);
-  }, [load]);
+    if (reloadTimer.current) return;
+    reloadTimer.current = setTimeout(() => { reloadTimer.current = null; void loadRef.current(); }, Math.max(250, 2000 - (Date.now() - lastLoad.current)));
+  }, []);
+  const loadRef = useRef(load);
+  loadRef.current = load;
 
   useEffect(() => { void load(); }, [load]);
+  // Conferência de tempos em tempos (prazos de SLA, algum aviso perdido). O sorteio espalha os pedidos de quem abriu junto.
+  useEffect(() => { const t = setInterval(scheduleReload, 60_000 + Math.random() * 30_000); return () => clearInterval(t); }, [scheduleReload]);
   // Aberto a partir do telefone (chamada em curso) ou de um aviso do navegador: seleciona a conversa.
   useEffect(() => {
     const open = (id: string | null) => { if (id) { setSelectedId(id); sessionStorage.removeItem(OPEN_KEY); } };
@@ -85,8 +104,18 @@ export default function InboxPage() {
   const hasWhatsApp = channels.some((c) => c.type === 'whatsapp');
   useEffect(() => { document.title = lists.mine.length ? `(${lists.mine.length}) OmniDesk` : 'OmniDesk'; }, [lists.mine.length]);
 
-  useSocketEvent('conversation', scheduleReload);
-  useSocketEvent('message', scheduleReload);
+  // O aviso em tempo real já traz a conversa: atualiza as listas aqui mesmo. Com filtro ligado, quem filtra é o servidor.
+  useSocketEvent<ConversationEvent>('conversation', useCallback((ev) => {
+    whileLoading.current.push(ev);
+    const next = filtered || !user ? null : applyConversation(listsRef.current, ev, user.id, sup);
+    if (!next) { scheduleReload(); return; }
+    listsRef.current = { ...listsRef.current, ...next };
+    setLists(listsRef.current);
+  }, [filtered, user, sup, scheduleReload]));
+  // Mensagem do robô ou do sistema pode vir sem o aviso da conversa.
+  useSocketEvent<{ message: { senderType: string } }>('message', useCallback(({ message }) => {
+    if (message.senderType === 'bot' || message.senderType === 'system') scheduleReload();
+  }, [scheduleReload]));
   useSocketEvent('connect', scheduleReload);
   useSocketEvent<AlertRow>('alert', useCallback((a) => { setAlerts((prev) => [a, ...prev.filter((x) => x.conversationId !== a.conversationId || x.kind !== a.kind)].slice(0, 5)); playSound('message'); }, []));
   // Ligação entre ramais terminou: a gravação chega logo depois.
@@ -126,7 +155,7 @@ export default function InboxPage() {
           )}
           <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
             {VIEWS.filter((v) => !v.supervisorOnly || sup).map((v) => (
-              <button key={v.id} onClick={() => { setView(v.id); if (v.id === 'closed') scheduleReload(); }}
+              <button key={v.id} onClick={() => setView(v.id)}
                 className={cx('flex-1 rounded-md px-2 py-1.5 text-xs font-medium', view === v.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700')}>
                 {v.label}
                 {v.id !== 'closed' && counts[v.id] > 0 && (

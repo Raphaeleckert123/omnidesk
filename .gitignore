@@ -11,3 +11,4 @@ apps/api/storage/
 dump.rdb
 
 deploy/.atualizando/
+tests/carga/saida/

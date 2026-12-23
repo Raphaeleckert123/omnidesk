@@ -1,4 +1,5 @@
 // Carrega e valida variáveis de ambiente. Falha cedo se algo crítico estiver ausente.
+import { createSecretKey } from 'node:crypto';
 import { existsSync } from 'node:fs';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
@@ -66,6 +67,8 @@ export const config = {
   redisUrl: process.env.REDIS_URL ?? 'redis://localhost:6379',
   dbSync: process.env.DB_SYNC === 'true',
   jwtAccessSecret: secret('JWT_ACCESS_SECRET'),
+  /** O mesmo segredo já pronto para conferir tokens (é feito em todo pedido; a partir do texto custa bem mais). */
+  jwtAccessKey: createSecretKey(Buffer.from(secret('JWT_ACCESS_SECRET'))),
   webchatJwtSecret: secret('WEBCHAT_JWT_SECRET'),
   accessTokenTtlSeconds: 15 * 60,
   refreshTokenTtlDays: 7,

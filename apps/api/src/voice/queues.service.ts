@@ -94,9 +94,11 @@ export class VoiceQueuesService {
 
   /** O atendente está em alguma fila? (para poder entrar no telefone) */
   async memberOfAny(tenantId: string, userId: string) {
+    const member = async () => [...(await this.runtime(tenantId)).values()].some((q) => q.members.has(userId));
+    if (await member()) return true;
+    // Pode ter acabado de entrar na fila: confere no banco (só neste caso; no começo do turno entram centenas juntos).
     this.invalidate(tenantId);
-    for (const q of (await this.runtime(tenantId)).values()) if (q.members.has(userId)) return true;
-    return false;
+    return member();
   }
 
   // ---------------- Cadastro ----------------

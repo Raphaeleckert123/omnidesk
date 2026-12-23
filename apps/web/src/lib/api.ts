@@ -27,8 +27,14 @@ export class ApiError extends Error {
 /** Renova a sessão usando o cookie. Várias chamadas simultâneas compartilham a mesma renovação. */
 export function refreshSession(): Promise<boolean> {
   if (!refreshing) {
-    refreshing = fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' })
+    const ask = () => fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' });
+    refreshing = ask()
       .then(async (r) => {
+        // Muita gente renovando ao mesmo tempo (ex.: começo do turno): espera e tenta de novo, sem derrubar o login.
+        for (let i = 0; r.status === 429 && i < 3; i++) {
+          await new Promise((ok) => setTimeout(ok, Math.min(Number(r.headers.get('retry-after')) || 5, 20) * 1000 * (0.5 + Math.random())));
+          r = await ask();
+        }
         if (!r.ok) {
           setAccessToken(null);
           return false;

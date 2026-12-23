@@ -410,8 +410,9 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
 
       const max = channel.settings?.intercom ? 1 : channel.settings?.trunk?.maxCalls ?? config.voice.maxCallsPerTrunk;
       const pending = [...this.admitting.values()];
-      if ((await this.activeOnChannel(channel.tenantId, channel.id)) + pending.filter((p) => p.channelId === channel.id).length >= max) return `${max} ao mesmo tempo na linha`;
-      if ((await this.activeCalls(channel.tenantId)) + pending.filter((p) => p.tenantId === channel.tenantId).length >= config.voice.maxCallsPerTenant) return 'limite da empresa';
+      const busy = await this.store.busy(channel.tenantId, channel.id);
+      if (busy.line + pending.filter((p) => p.channelId === channel.id).length >= max) return `${max} ao mesmo tempo na linha`;
+      if (busy.all + pending.filter((p) => p.tenantId === channel.tenantId).length >= config.voice.maxCallsPerTenant) return 'limite da empresa';
       if ((await this.store.totalActiveCalls()) + pending.length >= config.voice.maxCalls) return 'limite do servidor';
       this.admitting.set(chan.id, { tenantId: channel.tenantId, channelId: channel.id });
       return null;
@@ -899,8 +900,10 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       const waiting = await this.store.queued(tenantId, Math.min(200, avail.length + 20));
       if (!waiting.length) return;
       let queues = await this.queues.runtime(tenantId);
-      // Quem está no telefone e pode receber logo (serve para decidir se a reserva precisa entrar).
-      const logged = new Set((await this.store.getAgents(tenantId)).filter((a) => a.status !== 'offline' && a.status !== 'paused').map((a) => a.userId));
+      // Quem está no telefone e pode receber logo (serve para decidir se a reserva precisa entrar). Só é lido se a fila
+      // tiver reserva ou atendente preferencial.
+      let loggedOnce: Promise<Set<string>> | null = null;
+      const logged = () => (loggedOnce ??= this.store.getAgents(tenantId).then((as) => new Set(as.filter((a) => a.status !== 'offline' && a.status !== 'paused').map((a) => a.userId))));
       const free = new Map(avail.map((a) => [a.userId, a.idleSince]));
       let refreshed = false;
       for (const w of waiting) {
@@ -940,22 +943,25 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   /** Atendentes que podem receber esta chamada agora, na ordem em que devem ser tentados. */
-  private async choose(call: LiveCall, rt: QueueRuntime, free: Map<string, number>, logged: Set<string>): Promise<string[]> {
+  private async choose(call: LiveCall, rt: QueueRuntime, free: Map<string, number>, logged: () => Promise<Set<string>>): Promise<string[]> {
     if (call.target) return free.has(call.target) ? [call.target] : [];
     const q = rt.queue;
     const waited = (Date.now() - (call.qenq || call.enq)) / 1000;
     const onShift = (h: Parameters<typeof isOpen>[0] | null) => isOpen(h ?? undefined);
     // Atendente preferencial: por um tempo, só ele (se estiver no telefone).
-    if (call.preferred && q.stickySeconds > waited && rt.members.has(call.preferred) && logged.has(call.preferred)) {
+    if (call.preferred && q.stickySeconds > waited && rt.members.has(call.preferred) && (await logged()).has(call.preferred)) {
       return free.has(call.preferred) ? [call.preferred] : [];
     }
     // Reserva (nível 2, 3...) só depois da espera configurada, ou já se não há ninguém dos níveis anteriores.
-    const lowerLogged = (level: number) => [...rt.members].some(([u, m]) => m.level < level && logged.has(u) && onShift(m.hours));
+    const lowerLogged = async (level: number) => {
+      const on = await logged();
+      return [...rt.members].some(([u, m]) => m.level < level && on.has(u) && onShift(m.hours));
+    };
     const eligible: { u: string; level: number; skill: number; idle: number }[] = [];
     for (const [u, idle] of free) {
       const m = rt.members.get(u);
       if (!m || !onShift(m.hours)) continue;
-      if (m.level > 1 && waited < (m.level - 1) * q.tierDelaySeconds && lowerLogged(m.level)) continue;
+      if (m.level > 1 && waited < (m.level - 1) * q.tierDelaySeconds && (await lowerLogged(m.level))) continue;
       eligible.push({ u, level: m.level, skill: m.skill, idle });
     }
     if (!eligible.length) return [];
@@ -1699,12 +1705,12 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     let call: LiveCall;
     let source2 = source;
     try {
-      const live = await this.store.getCalls(await this.store.activeCallIds(tenantId));
-      if (live.filter((c) => c.dir === 'out' && !this.isWaitingCallback(c)).length >= rules.maxConcurrent) {
+      const busy = await this.store.busy(tenantId, channel.id);
+      if (busy.out >= rules.maxConcurrent) {
         throw new HttpException(`Limite de ${rules.maxConcurrent} ligações de saída ao mesmo tempo atingido`, HttpStatus.TOO_MANY_REQUESTS);
       }
       const maxCalls = channel.settings?.trunk?.maxCalls;
-      if (maxCalls && live.filter((c) => (c.via || c.channelId) === channel.id && !this.isWaitingCallback(c)).length >= maxCalls) {
+      if (maxCalls && busy.line >= maxCalls) {
         throw new HttpException('Todas as linhas da operadora estão ocupadas', HttpStatus.TOO_MANY_REQUESTS);
       }
       if (rules.maxMinutesPerDay && (await this.outboundSeconds(tenantId)) >= rules.maxMinutesPerDay * 60) {
@@ -1834,7 +1840,7 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     const backup = await this.channels.findOneBy({ id: backupId, tenantId: call.tenantId, type: 'voice', active: true });
     if (!backup?.settings?.trunk?.host) return false;
     const max = backup.settings.trunk.maxCalls;
-    if (max && (await this.activeOnChannel(call.tenantId, backup.id)) >= max) return false;
+    if (max && (await this.store.busy(call.tenantId, backup.id)).line >= max) return false;
     let dial: string;
     try {
       // O número já passou pelas regras da linha original; a reserva só muda o formato que a operadora dela espera.
@@ -2115,27 +2121,49 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       return;
     }
     const now = Date.now();
-    const [agents, calls, queues, users, members] = await Promise.all([
+    const [agents, calls, queues] = await Promise.all([
       this.store.getAgents(tenantId),
       this.store.activeCallIds(tenantId).then((ids) => this.store.getCalls(ids)),
       this.queues.runtime(tenantId),
-      this.users.find({ where: { tenantId, active: true }, select: { id: true, name: true } }),
-      this.members.findBy({ tenantId }),
     ]);
+    // Nomes e setores só de quem aparece no painel.
+    const people = [...new Set([...agents.map((a) => a.userId), ...calls.map((c) => c.agent)])].filter(Boolean);
+    const users: { id: string; name: string; departmentIds: string[] }[] = people.length ? await this.users.query(
+      `SELECT u.id, u.name, coalesce(array_agg(m."departmentId"::text) FILTER (WHERE m."departmentId" IS NOT NULL), '{}') AS "departmentIds"
+       FROM users u LEFT JOIN department_members m ON m."userId" = u.id AND m."tenantId" = u."tenantId"
+       WHERE u."tenantId" = $1 AND u.active AND u.id = ANY($2::uuid[]) GROUP BY u.id, u.name`, [tenantId, people]) : [];
     const names = new Map(users.map((u) => [u.id, u.name]));
+    const departmentsOf = new Map(users.map((u) => [u.id, u.departmentIds]));
     // "Hoje" começa à meia-noite no fuso da empresa (o servidor costuma estar em UTC).
     const tz = await this.reportsService.timezone(tenantId);
-    const [{ start }] = await this.calls.query(`SELECT date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1 AS start`, [tz]);
-    const all = await this.calls.find({ where: { tenantId, startedAt: MoreThanOrEqual(start as Date) }, select: { status: true, waitSeconds: true, talkSeconds: true, answeredAt: true, direction: true, agentUserId: true } });
-    const today = all.filter((c) => c.direction === 'in');
-    const outToday = all.filter((c) => c.direction === 'out');
-    const answered = today.filter((c) => c.answeredAt);
-    const abandoned = today.filter((c) => c.status === 'abandoned' || c.status === 'unanswered');
-    const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0);
     // Nível de serviço (padrão 80/20): atendidas no prazo do canal (20 s) ÷ (atendidas + abandonadas após 5 s).
     const sla = await this.reportsService.slaSeconds(tenantId);
-    const inSla = answered.filter((c) => (c.waitSeconds ?? 0) <= sla).length;
-    const slaBase = answered.length + abandoned.filter((c) => (c.waitSeconds ?? 0) > 5).length;
+    // Números do dia somados no banco, por atendente (o painel é refeito a cada segundo, e o dia tem milhares de ligações).
+    type Sums = Record<'received' | 'answered' | 'abandoned' | 'inSla' | 'late' | 'wait' | 'talk' | 'talked' | 'outbound' | 'outConnected' | 'outTalk' | 'outTalked', number>;
+    const rows: (Sums & { agent: string | null })[] = await this.calls.query(
+      `SELECT "agentUserId" AS agent,
+         count(*) FILTER (WHERE i)::int AS received,
+         count(*) FILTER (WHERE i AND a)::int AS answered,
+         count(*) FILTER (WHERE i AND l)::int AS abandoned,
+         count(*) FILTER (WHERE i AND a AND w <= $3)::int AS "inSla",
+         count(*) FILTER (WHERE i AND l AND w > 5)::int AS late,
+         coalesce(sum(w) FILTER (WHERE i AND a), 0)::float8 AS wait,
+         coalesce(sum("talkSeconds") FILTER (WHERE i), 0)::float8 AS talk,
+         count("talkSeconds") FILTER (WHERE i)::int AS talked,
+         count(*) FILTER (WHERE NOT i)::int AS outbound,
+         count(*) FILTER (WHERE NOT i AND a)::int AS "outConnected",
+         coalesce(sum("talkSeconds") FILTER (WHERE NOT i), 0)::float8 AS "outTalk",
+         count("talkSeconds") FILTER (WHERE NOT i)::int AS "outTalked"
+       FROM (
+         SELECT "agentUserId", "talkSeconds", coalesce("waitSeconds", 0) AS w, direction = 'in' AS i, "answeredAt" IS NOT NULL AS a,
+           status IN ('abandoned', 'unanswered') AS l
+         FROM voice_calls WHERE "tenantId" = $1 AND "startedAt" >= (date_trunc('day', now() AT TIME ZONE $2) AT TIME ZONE $2)
+       ) c GROUP BY 1`, [tenantId, tz, sla]);
+    const sum = (k: keyof Sums) => rows.reduce((n, r) => n + r[k], 0);
+    const avg = (total: number, n: number) => (n ? Math.round(total / n) : 0);
+    const answeredBy = new Map(rows.map((r) => [r.agent, r.answered]));
+    const answered = sum('answered');
+    const slaBase = answered + sum('late');
     const [perQueue, monitors] = await Promise.all([
       this.metrics.todayByQueue(tenantId, tz, sla),
       this.monitors.forCalls(calls.map((c) => c.id)),
@@ -2144,8 +2172,8 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
       enabled: this.ari.enabled, connected: await this.ari.connected(),
       agents: agents.map((a) => ({
         userId: a.userId, name: names.get(a.userId) ?? a.name, status: a.status, since: a.since, reason: a.reason, callId: a.call || null,
-        answeredToday: answered.filter((c) => c.agentUserId === a.userId).length,
-        departmentIds: members.filter((m) => m.userId === a.userId).map((m) => m.departmentId),
+        answeredToday: answeredBy.get(a.userId) ?? 0,
+        departmentIds: departmentsOf.get(a.userId) ?? [],
         queueIds: [...queues.values()].filter((q) => q.members.has(a.userId)).map((q) => q.id),
       })),
       queues: [...queues.values()].map((q) => {
@@ -2169,12 +2197,12 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
         queueId: c.queue || c.dept || null, callback: !!c.cb, monitors: monitors.get(c.id) ?? [],
       })),
       today: {
-        received: today.length, answered: answered.length, abandoned: abandoned.length,
-        averageWaitSeconds: avg(answered.map((c) => c.waitSeconds ?? 0)),
-        averageTalkSeconds: avg(today.filter((c) => c.talkSeconds != null).map((c) => c.talkSeconds!)),
-        serviceLevel: slaBase ? Math.round((inSla / slaBase) * 100) : null, slaSeconds: sla,
-        outbound: outToday.length, outboundConnected: outToday.filter((c) => c.answeredAt).length,
-        averageOutboundTalkSeconds: avg(outToday.filter((c) => c.talkSeconds != null).map((c) => c.talkSeconds!)),
+        received: sum('received'), answered, abandoned: sum('abandoned'),
+        averageWaitSeconds: avg(sum('wait'), answered),
+        averageTalkSeconds: avg(sum('talk'), sum('talked')),
+        serviceLevel: slaBase ? Math.round((sum('inSla') / slaBase) * 100) : null, slaSeconds: sla,
+        outbound: sum('outbound'), outboundConnected: sum('outConnected'),
+        averageOutboundTalkSeconds: avg(sum('outTalk'), sum('outTalked')),
       },
     };
   }
@@ -2236,14 +2264,6 @@ export class VoiceService implements OnApplicationBootstrap, OnApplicationShutdo
     } catch {
       return '';
     }
-  }
-
-  private async activeCalls(tenantId: string) {
-    return (await this.store.getCalls(await this.store.activeCallIds(tenantId))).filter((c) => !this.isWaitingCallback(c)).length;
-  }
-
-  private async activeOnChannel(tenantId: string, channelId: string) {
-    return (await this.store.getCalls(await this.store.activeCallIds(tenantId))).filter((c) => (c.via || c.channelId) === channelId && !this.isWaitingCallback(c)).length;
   }
 
   /** Retorno ainda esperando atendente: não ocupa linha da operadora. */

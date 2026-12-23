@@ -6,12 +6,13 @@ import type { AuthUser } from '../common/types.js';
 import { config } from '../config.js';
 import { ChangePasswordDto, LoginDto, SetupDto, SignupDto, TotpCodeDto, TotpDisableDto, TotpPasswordDto, VerifyMfaDto } from './auth.dto.js';
 import { AuthService, type IssuedSession } from './auth.service.js';
+import { LoginGuardService } from './login-guard.service.js';
 
 const REFRESH_COOKIE = 'omni_rt';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(private readonly auth: AuthService, private readonly guard: LoginGuardService) {}
 
   @Public()
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
@@ -28,25 +29,25 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Throttle({ default: { limit: 240, ttl: 60_000 } }) // as senhas erradas têm limite próprio, bem menor (LoginGuardService.attempt)
   @HttpCode(200)
   @Post('login')
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const result = await this.auth.login(dto.email, dto.password, this.meta(req), req.cookies?.[REFRESH_COOKIE]);
+    const result = await this.guard.attempt('login', req.ip, () => this.auth.login(dto.email, dto.password, this.meta(req), req.cookies?.[REFRESH_COOKIE]));
     if ('mfaRequired' in result) return result;
     return this.respond(req, res, result);
   }
 
   @Public()
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Throttle({ default: { limit: 240, ttl: 60_000 } })
   @HttpCode(200)
   @Post('2fa/verify')
   async verifyMfa(@Body() dto: VerifyMfaDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    return this.respond(req, res, await this.auth.verifyMfa(dto.mfaToken, dto.code, this.meta(req)));
+    return this.respond(req, res, await this.guard.attempt('mfa', req.ip, () => this.auth.verifyMfa(dto.mfaToken, dto.code, this.meta(req))));
   }
 
   @Public()
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Throttle({ default: { limit: 600, ttl: 60_000 } }) // toda a empresa pode sair por um IP só
   @HttpCode(200)
   @Post('refresh')
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {

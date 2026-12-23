@@ -182,6 +182,29 @@ export class AcdStore {
     return this.r.smembers(`v:calls:${tenantId}`);
   }
 
+  /**
+   * Linhas ocupadas agora: na empresa, no canal pedido e em ligações feitas pelos atendentes. Pedido de retorno ainda
+   * esperando atendente não ocupa linha. Contado dentro do Redis: roda a cada chamada que chega, e trazer todas as
+   * chamadas em curso para contar aqui custava a maior parte do processador com a central cheia.
+   */
+  async busy(tenantId: string, channelId: string): Promise<{ all: number; line: number; out: number }> {
+    const [all, line, out] = (await this.r.eval(
+      `local all, line, out = 0, 0, 0
+       for _, id in ipairs(redis.call('smembers', KEYS[1])) do
+         local c = redis.call('hmget', 'v:call:' .. id, 'id', 'via', 'channelId', 'cb', 'status', 'dir')
+         local waiting = c[4] and c[4] ~= '' and (c[5] == 'queued' or c[5] == 'ringing')
+         if c[1] and not waiting then
+           all = all + 1
+           if ((c[2] and c[2] ~= '') and c[2] or c[3]) == ARGV[1] then line = line + 1 end
+           if c[6] == 'out' then out = out + 1 end
+         end
+       end
+       return { all, line, out }`,
+      1, `v:calls:${tenantId}`, channelId,
+    )) as number[];
+    return { all: all!, line: line!, out: out! };
+  }
+
   /** Chamadas ativas na instalação inteira. */
   async totalActiveCalls() {
     let n = 0;

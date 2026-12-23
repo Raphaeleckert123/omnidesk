@@ -1,7 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { HttpException, Injectable } from '@nestjs/common';
 import { RedisService } from '../common/redis.service.js';
 import { config } from '../config.js';
 import { clientKey } from '../common/ip.js';
+
+const WRONG_PER_IP = 10; // por minuto
 
 /**
  * Proteção contra força bruta SEM permitir que um estranho tranque a conta de outra pessoa.
@@ -44,6 +46,19 @@ export class LoginGuardService {
       .incr(k.tenant).expire(k.tenant, ttl, 'NX')
       .exec();
     return Number(res?.[0]?.[1]) === config.maxLoginAttempts;
+  }
+
+  /**
+   * Erros por IP: 10 por minuto, em qualquer conta. Quem acerta não conta, porque uma empresa inteira costuma entrar
+   * pelo mesmo IP no começo do turno. A tentativa é contada antes e devolvida se der certo, então disparar várias ao
+   * mesmo tempo não passa do limite.
+   */
+  async attempt<T>(kind: 'login' | 'mfa', ip: string | undefined, run: () => Promise<T>): Promise<T> {
+    const key = `lg:ip:${kind}:${clientKey(ip)}`;
+    if ((await this.redis.hit(key, 60)) > WRONG_PER_IP) throw new HttpException('Muitas tentativas erradas a partir desta rede. Aguarde um minuto e tente de novo.', 429);
+    const result = await run();
+    await this.redis.client.eval("if redis.call('EXISTS', KEYS[1]) == 1 then return redis.call('DECR', KEYS[1]) end return 0", 1, key);
+    return result;
   }
 
   async success(userId: string, tenantId: string, ip: string) {
