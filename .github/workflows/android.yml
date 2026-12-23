@@ -28,6 +28,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          # Sem o cache, cada execução baixa tudo de novo, e o repositório do Maven às vezes recusa por excesso de pedidos.
+          cache: gradle
+          cache-dependency-path: |
+            apps/mobile/android/**/*.gradle*
+            apps/mobile/android/**/gradle-wrapper.properties
       - run: npm ci
       - run: npx cap sync android
       - name: Testes do aplicativo (o que abre dentro do app e quem alcança as funções nativas)
