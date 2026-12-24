@@ -11,7 +11,8 @@ export interface EngineSample {
 
 export type Shortage = 'max' | 'cpu' | 'memory';
 export type Decision =
-  | { do: 'up' }
+  /** Liga `count` de uma vez: um no crescimento normal, até o dobro quando todos chegam juntos. */
+  | { do: 'up'; count: number }
   | { do: 'down'; id: number }
   /** O motor `id` está bem mais cheio que os outros: solta parte das telas, que reconectam nos mais folgados. */
   | { do: 'rebalance'; id: number };
@@ -19,7 +20,7 @@ export type Decision =
 export interface Rules {
   /** Média dos motores que pede mais um, mantida por `upMs`. */
   up: number; upMs: number;
-  /** Motores quase travados de tão cheios (todo mundo entrando junto): liga mais um já depois de `rushMs`. */
+  /** Motores quase travados de tão cheios (todo mundo entrando junto): dobra a quantidade já depois de `rushMs`. */
   rush: number; rushMs: number;
   /** Se com um motor a menos a ocupação ficaria até aqui por `downMs`, um deles sai. */
   down: number; downMs: number;
@@ -32,7 +33,7 @@ export interface Rules {
 }
 
 export const RULES: Rules = {
-  up: 0.7, upMs: 120_000, rush: 0.85, rushMs: 20_000, down: 0.45, downMs: 30 * 60_000, cpuFull: 0.9, full: 0.8, skew: 0.3, hot: 0.75, rebalanceMs: 10 * 60_000,
+  up: 0.7, upMs: 120_000, rush: 0.85, rushMs: 10_000, down: 0.45, downMs: 30 * 60_000, cpuFull: 0.9, full: 0.8, skew: 0.3, hot: 0.75, rebalanceMs: 10 * 60_000,
 };
 
 /** Memória (MB) reservada para banco, Asterisk e sistema, e a de cada motor. */
@@ -48,10 +49,14 @@ export function engineLimit(cores: number, memoryMb: number, configured?: number
 }
 
 /**
- * Quantos ficam sempre ligados, sem escolha no .env: três a partir de 4 núcleos. No começo do turno todos entram juntos, e
- * com menos que isso a fila do telefone chega a passar de 1 s. Parado, um motor usa uns 100 MB e quase nada de processador.
+ * Quantos ficam sempre ligados, sem escolha no .env: a partir de 4 núcleos, metade do que cabe, e nunca menos de três. No
+ * começo do turno todos entram juntos, e com menos que isso a fila do telefone chega a passar de 1 s. Parado, um motor usa
+ * uns 100 MB e quase nada de processador.
  */
-export const engineStart = (cores: number, max: number) => (cores >= 4 ? Math.min(3, max) : 1);
+export const engineStart = (cores: number, max: number) => (cores >= 4 ? Math.min(max, Math.max(3, Math.ceil(max / 2))) : 1);
+
+/** De quantos pedidos pela regra o servidor aguenta agora: um por núcleo parado e pela memória livre. Um sempre vai. */
+export const engineRoom = (asked: number, idleCores: number, spareMb: number) => Math.max(1, Math.min(asked, Math.floor(idleCores), Math.floor(spareMb / ENGINE_MB)));
 
 interface Sample { at: number; engines: EngineSample[]; cpu: number }
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
@@ -85,7 +90,7 @@ export class ScalePolicy {
       if (avg(last.map((s) => avg(s.engines.map((e) => e.load)))) >= r.rush && avg(last.map((s) => s.cpu)) < r.cpuFull) {
         this.calmSince = null;
         this.shortage = null;
-        return { do: 'up' };
+        return { do: 'up', count: Math.min(n, this.max - n) };
       }
     }
     if (this.samples[0]!.at > start) return null;
@@ -96,7 +101,7 @@ export class ScalePolicy {
     this.shortage = null;
     if (mean >= r.up) {
       this.calmSince = null;
-      if (n < this.max && machine < r.cpuFull && !memoryShort) return { do: 'up' };
+      if (n < this.max && machine < r.cpuFull && !memoryShort) return { do: 'up', count: 1 };
       if (machine >= r.cpuFull) this.shortage = 'cpu';
       else if (n < this.max) this.shortage = 'memory';
       else if (mean >= r.full) this.shortage = 'max';

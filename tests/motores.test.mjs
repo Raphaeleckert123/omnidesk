@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import { Agent, request } from 'node:http';
 import { io } from 'socket.io-client';
-import { engineLimit, engineStart, pickEngine, ScalePolicy } from '../apps/api/dist/engines/policy.js';
+import { engineLimit, engineRoom, engineStart, pickEngine, ScalePolicy } from '../apps/api/dist/engines/policy.js';
 
 let fails = 0;
 const check = (cond, label) => { console.log(`${cond ? 'OK  ' : 'FALHA'} ${label}`); if (!cond) fails++; };
@@ -14,7 +14,7 @@ const MIN = 60_000;
 // ---------- Quantos cabem ----------
 check(engineLimit(4, 16_000) === 3 && engineLimit(8, 32_000) === 6 && engineLimit(2, 8_000) === 1 && engineLimit(1, 2_000) === 1, 'máximo pelo servidor: 4 núcleos = 3, 8 = 6, 2 ou menos = 1');
 check(engineLimit(8, 3_000) === 2 && engineLimit(64, 256_000) === 8, 'pouca memória reduz; nunca mais de 8 (conexões do banco)');
-check(engineStart(4, 3) === 3 && engineStart(16, 8) === 3 && engineStart(4, 2) === 2 && engineStart(2, 1) === 1 && engineStart(8, 1) === 1, 'começa com 3 motores a partir de 4 núcleos; com menos se a memória ou o .env não deixam');
+check(engineStart(4, 3) === 3 && engineStart(8, 6) === 3 && engineStart(16, 8) === 4 && engineStart(4, 2) === 2 && engineStart(2, 1) === 1 && engineStart(8, 1) === 1, 'começa com 3 motores a partir de 4 núcleos, 4 num servidor grande; com menos se a memória ou o .env não deixam');
 check(engineLimit(8, 32_000, 2) === 2 && engineLimit(2, 4_000, 20) === 8, 'o número escolhido no .env manda, até 8');
 
 // ---------- Quando ligar e desligar ----------
@@ -28,20 +28,25 @@ function run(p, from, minutes, loads, { cpu = 0.5, leader = 1, memory = false } 
 }
 let p = new ScalePolicy(1, 3);
 let d = run(p, 0, 10, [0.8]);
-check(d?.do === 'up' && d.after === 2, `80% por 2 minutos: liga mais um (aos ${d?.after} min)`);
+check(d?.do === 'up' && d.count === 1 && d.after === 2, `80% por 2 minutos: liga mais um (aos ${d?.after} min)`);
 check(run(new ScalePolicy(1, 3), 0, 60, [0.65]) === null, '65%: fica como está');
 p = new ScalePolicy(1, 3);
 run(p, 0, 1, [0.8]);
 check(run(p, 65_000, 1.5, [0.2]) === null && p.shortage === null, 'pico de 1 minuto a 80% não liga nada');
 p = new ScalePolicy(1, 3);
 d = run(p, 0, 10, [0.97]);
-check(d?.do === 'up' && d.after * 60 === 20, `começo de turno, motor travado de tão cheio: liga mais um em ${d?.after * 60} s`);
+check(d?.do === 'up' && d.after * 60 === 10, `começo de turno, motor travado de tão cheio: liga mais um em ${d?.after * 60} s`);
 p.reset();
 d = run(p, d.at + 5_000, 10, [0.97, 0.9]);
-check(d?.do === 'up' && d.after * 60 === 20, `continua cheio com dois: o terceiro vem ${d?.after * 60} s depois`);
+check(d?.do === 'up' && d.count === 1 && d.after * 60 === 10, `continua cheio com dois: o terceiro vem ${d?.after * 60} s depois`);
 p = new ScalePolicy(1, 3);
-run(p, 0, 0.25, [0.99]);
-check(run(p, 20_000, 1.5, [0.2]) === null, 'susto de 15 segundos não liga nada');
+run(p, 0, 1 / 12, [0.99]);
+check(run(p, 10_000, 2, [0.2]) === null, 'susto de 5 segundos não liga nada');
+p = new ScalePolicy(4, 8);
+d = run(p, 0, 10, [0.97, 0.95, 0.99, 0.96]);
+check(d?.do === 'up' && d.count === 4, `servidor grande com quatro motores cheios: liga ${d?.count} de uma vez, até o máximo`);
+check(run(new ScalePolicy(3, 5), 0, 10, [0.97, 0.95, 0.99])?.count === 2, 'nunca passa do máximo');
+check(engineRoom(4, 9.5, 20_000) === 4 && engineRoom(4, 2.4, 20_000) === 2 && engineRoom(4, 9.5, 900) === 2 && engineRoom(4, 0.5, 100) === 1, 'e só os que cabem nos núcleos parados e na memória livre');
 p = new ScalePolicy(1, 3);
 check(run(p, 0, 10, [0.9], { cpu: 0.95 }) === null && p.shortage === 'cpu', 'processador do servidor cheio: não liga outro, avisa');
 p = new ScalePolicy(1, 3);

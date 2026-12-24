@@ -755,10 +755,10 @@ máquina: 139 ms, nenhum erro, e todas as ligações atendidas e gravadas (Aster
 **Motores automáticos.** Cada motor usa cerca de um núcleo, então um só não aproveita um servidor de vários. O sistema cuida
 disso sozinho:
 
-- **Começa com três** em servidor de 4 núcleos ou mais, e com um nos menores. Com 4 núcleos, três já é o máximo: ficam
-  sempre ligados. Parado, um motor usa cerca de 100 MB de memória e quase nada de processador.
-- **Liga mais um** quando a ocupação média dos motores passa de 70% por 2 minutos, ou em 20 segundos se passar de 85%
-  (todo mundo entrando junto no começo do turno).
+- **Começa com três** em servidor de 4 a 8 núcleos, com quatro nos maiores e com um nos menores. Com 4 núcleos, três já é
+  o máximo: ficam sempre ligados. Parado, um motor usa cerca de 100 MB de memória e quase nada de processador.
+- **Liga mais um** quando a ocupação média dos motores passa de 70% por 2 minutos. Se passar de 85% por 10 segundos (todo
+  mundo entrando junto no começo do turno), dobra a quantidade de uma vez, até onde houver núcleo parado e memória.
 - **Desliga um** depois de 30 minutos em que o movimento caberia folgado nos outros. Nunca o que comanda as ligações. As
   telas dos atendentes que estavam nele reconectam sozinhas em segundos, aos poucos.
 - **Repõe** o motor que parar por defeito, com os outros atendendo.

@@ -4,7 +4,7 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { createServer, type Socket } from 'node:net';
 import { freeMemoryMb, machineMeter, memoryMb, usableCores } from './measure.js';
-import { engineLimit, engineStart, pickEngine, RULES, ScalePolicy, type Rules, type Shortage } from './policy.js';
+import { engineLimit, engineRoom, engineStart, pickEngine, RULES, ScalePolicy, type Rules, type Shortage } from './policy.js';
 import { SHORTAGE_TEXT, type EnginesState, type FromEngine, type ToEngine } from './protocol.js';
 
 const env = (name: string, fallback: number) => { const v = Number(process.env[name]); return process.env[name] && Number.isFinite(v) ? v : fallback; };
@@ -87,14 +87,16 @@ export async function manage(range: ReturnType<typeof engineRange>, port: number
     }
   }
 
-  async function up() {
-    const from = on().length;
-    wanted = from + 1;
-    try { await start(); } catch { wanted = on().length; note('Não consegui ligar mais um motor', true); return; }
+  async function up(count: number) {
+    const old = on(), from = old.length;
+    wanted = from + count;
+    const born = (await Promise.allSettled(Array.from({ length: count }, start))).filter((r) => r.status === 'fulfilled').length;
+    if (born < count) { wanted = from + born; note(`Não consegui ligar ${count - born > 1 ? `${count - born} motores` : 'mais um motor'}`, true); }
+    if (!born) return;
     policy.reset();
-    changed(from, from + 1, 'Muito movimento, liguei mais um motor');
-    // Cada um dos antigos solta a parte que cabe ao novo.
-    for (const e of on()) if (e.id !== seq) tell(e, { t: 'shed', share: 1 / (from + 1) });
+    changed(from, from + born, `Muito movimento, liguei mais ${born > 1 ? `${born} motores` : 'um motor'}`);
+    // Cada um dos antigos solta a parte que cabe aos novos.
+    for (const e of old) if (e.status === 'on') tell(e, { t: 'shed', share: born / (from + born) });
   }
   function down(id: number) {
     const e = engines.get(id), from = on().length;
@@ -151,7 +153,7 @@ export async function manage(range: ReturnType<typeof engineRange>, port: number
       if (policy.shortage) lastShortage = { at, reason: policy.shortage };
       if (policy.shortage && policy.shortage !== warned) note(SHORTAGE_TEXT[policy.shortage], true);
       warned = policy.shortage;
-      if (d?.do === 'up') { growing = true; void up().finally(() => { growing = false; }); }
+      if (d?.do === 'up') { growing = true; void up(engineRoom(d.count, range.cores * (1 - cpu), freeMemoryMb() - FREE_MB)).finally(() => { growing = false; }); }
       else if (d?.do === 'down') down(d.id);
       else if (d?.do === 'rebalance') tell(engines.get(d.id)!, { t: 'shed', share: 0.3 });
     }

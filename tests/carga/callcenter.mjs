@@ -151,7 +151,7 @@ const uso = (de, ate) => { // consumo dos contêineres (gravado pelo carga.sh)
 };
 const estadoBackup = () => (existsSync('/saida/backup-rodando') ? 'rodou o tempo todo' : existsSync('/saida/backup-fim') && readFileSync('/saida/backup-fim', 'utf8').trim() === 'ok' ? 'terminou antes' : 'FALHOU');
 const time = [], linhas = [];
-console.log(`${APIS.length} motor(es). Cada atendente: ${CONVERSAS} conversas ao mesmo tempo, uma mensagem do cliente a cada ~${INTERVALO / 1000} s em cada uma. Painel ${PAINEL}.${MESMO_IP ? ' Todos no mesmo IP (escritório com uma internet só).' : ''}`);
+console.log(`${APIS.length > 1 ? `${APIS.length} APIs. ` : ""}Cada atendente: ${CONVERSAS} conversas ao mesmo tempo, uma mensagem do cliente a cada ~${INTERVALO / 1000} s em cada uma. Painel ${PAINEL}.${MESMO_IP ? ' Todos no mesmo IP (escritório com uma internet só).' : ''}`);
 for (const n of DEGRAUS) {
   const t0 = Date.now(); zera();
   while (time.length < n) {
@@ -161,17 +161,23 @@ for (const n of DEGRAUS) {
   const login = m.t.login ?? [];
   if (BACKUP) { writeFileSync('/saida/pedir-backup', ''); for (let i = 0; i < 40 && !existsSync('/saida/backup-rodando'); i++) await sleep(500); }
   await sleep(AQUECE * 1000);
+  const ligados = async () => { // quantos motores estão atendendo agora (só a API com escala automática sabe dizer)
+    const r = await fetch(APIS[0] + '/api/engines', { headers: { Authorization: `Bearer ${(await entrar('admin@teste.invalid', '10.250.0.1')).data?.accessToken}` } }).then((x) => x.json(), () => null);
+    return r?.state?.engines?.filter((e) => e.status === 'on').length ?? null;
+  };
+  const de = await ligados();
   zera(); const ini = Date.now();
   await sleep(SEG * 1000);
-  const r = m, fim = Date.now(); zera(); await sleep(1500);
+  const r = m, fim = Date.now(); zera(); await sleep(1500); const ate = await ligados();
   const u = uso(ini, fim), s = (fim - ini) / 1000;
   const errosN = Object.values(r.erros).reduce((a, b) => a + b, 0);
-  const linha = { nome: NOME, motores: APIS.length, inicio: ini, fim, atendentes: n, painel: PAINEL, mesmoIp: MESMO_IP, backup: BACKUP ? estadoBackup() : 'não', pedidosPorSegundo: Math.round(r.pedidos / s), mensagensPorMinuto: Math.round(r.msgs / s * 60),
+  const linha = { nome: NOME, motores: APIS.length, motoresDe: de, motoresAte: ate, inicio: ini, fim, atendentes: n, painel: PAINEL, mesmoIp: MESMO_IP, backup: BACKUP ? estadoBackup() : 'não', pedidosPorSegundo: Math.round(r.pedidos / s), mensagensPorMinuto: Math.round(r.msgs / s * 60),
     tempos: Object.fromEntries(Object.entries(r.t).map(([k, v]) => [k, { n: v.length, p50: Math.round(pct(v, 0.5)), p95: Math.round(pct(v, 0.95)), p99: Math.round(pct(v, 0.99)) }])), erros: r.erros, reconexoes: r.voltas, erroPct: +(errosN / Math.max(1, r.pedidos) * 100).toFixed(2), uso: u, loginP95: Math.round(pct(login, 0.95)) };
   linhas.push(linha); appendFileSync('/saida/resultados.jsonl', JSON.stringify(linha) + '\n');
   console.log(`\n${n} atendentes${BACKUP ? ` (backup: ${linha.backup})` : ''} · ${linha.pedidosPorSegundo} pedidos/s · ${linha.mensagensPorMinuto} mensagens/min · erros ${linha.erroPct}% · preparado em ${((ini - t0) / 1000).toFixed(0)} s`);
   for (const [k, v] of Object.entries(linha.tempos)) console.log(`   ${k.padEnd(32)} p50 ${String(v.p50).padStart(5)} ms  p95 ${String(v.p95).padStart(5)} ms  p99 ${String(v.p99).padStart(5)} ms  (${v.n})`);
   if (errosN) console.log('   erros:', JSON.stringify(r.erros));
+  if (de) console.log(`   motores ligados: ${de === ate ? de : `${de} no começo, ${ate} no fim`}`);
   if (r.voltas) console.log(`   telas que trocaram de motor e voltaram sozinhas: ${r.voltas}`);
   console.log('   processador:', Object.entries(u).map(([k, v]) => `${k} ${v.cpu}%`).join(' · ') || 'sem medida');
   const lento = linha.tempos['resposta do atendente']?.p95 ?? 99999;

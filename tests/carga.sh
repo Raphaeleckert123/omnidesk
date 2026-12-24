@@ -66,5 +66,5 @@ echo; echo "== 1. Subindo até o limite"; roda -e DEGRAUS="${DEGRAUS:-50,100,200
 echo; echo "== 2. O mesmo com o backup rodando"; roda -e DEGRAUS="${DEGRAU_BACKUP:-100}" -e MESMO_IP="${MESMO_IP:-1}" -e BACKUP=1 -e NOME=backup
 ERRO=0; fim_backup || ERRO=1
 echo; echo "Resultados completos: $SAIDA/resultados.jsonl"
-dc exec -T -e PASTA_REAL="$SAIDA" carga node tests/carga/relatorio.mjs /saida
+dc exec -T -e PASTA_REAL="$SAIDA" -e VERSAO="$(git rev-parse --short HEAD 2>/dev/null || true)" carga node tests/carga/relatorio.mjs /saida
 exit $ERRO
