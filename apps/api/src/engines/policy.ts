@@ -47,6 +47,9 @@ export function engineLimit(cores: number, memoryMb: number, configured?: number
   return Math.max(1, Math.min(HARD_MAX, byCpu, Math.floor((memoryMb - RESERVED_MB) / ENGINE_MB)));
 }
 
+/** Com quantos motores começar, sem escolha no .env: dois a partir de 4 núcleos, para o começo do turno não cair todo num só. */
+export const engineStart = (cores: number, max: number) => (cores >= 4 && max >= 2 ? 2 : 1);
+
 interface Sample { at: number; engines: EngineSample[]; cpu: number }
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 

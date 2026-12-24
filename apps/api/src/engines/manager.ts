@@ -4,7 +4,7 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { createServer, type Socket } from 'node:net';
 import { freeMemoryMb, machineMeter, memoryMb, usableCores } from './measure.js';
-import { engineLimit, pickEngine, RULES, ScalePolicy, type Rules, type Shortage } from './policy.js';
+import { engineLimit, engineStart, pickEngine, RULES, ScalePolicy, type Rules, type Shortage } from './policy.js';
 import { SHORTAGE_TEXT, type EnginesState, type FromEngine, type ToEngine } from './protocol.js';
 
 const env = (name: string, fallback: number) => { const v = Number(process.env[name]); return process.env[name] && Number.isFinite(v) ? v : fallback; };
@@ -21,7 +21,7 @@ export function engineRange(): { min: number; max: number; cores: number } {
   const c = usableCores();
   if (env('API_INSTANCES', 1) > 1) return { min: 1, max: 1, cores: c };
   const max = engineLimit(c, memoryMb(), env('API_ENGINES_MAX', 0));
-  return { min: Math.min(max, Math.max(1, Math.floor(env('API_ENGINES_MIN', 1)))), max, cores: c };
+  return { min: Math.min(max, Math.max(1, Math.floor(env('API_ENGINES_MIN', engineStart(c, max))))), max, cores: c };
 }
 
 interface Engine {

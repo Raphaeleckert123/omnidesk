@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import { Agent, request } from 'node:http';
 import { io } from 'socket.io-client';
-import { engineLimit, pickEngine, ScalePolicy } from '../apps/api/dist/engines/policy.js';
+import { engineLimit, engineStart, pickEngine, ScalePolicy } from '../apps/api/dist/engines/policy.js';
 
 let fails = 0;
 const check = (cond, label) => { console.log(`${cond ? 'OK  ' : 'FALHA'} ${label}`); if (!cond) fails++; };
@@ -14,6 +14,7 @@ const MIN = 60_000;
 // ---------- Quantos cabem ----------
 check(engineLimit(4, 16_000) === 3 && engineLimit(8, 32_000) === 6 && engineLimit(2, 8_000) === 1 && engineLimit(1, 2_000) === 1, 'máximo pelo servidor: 4 núcleos = 3, 8 = 6, 2 ou menos = 1');
 check(engineLimit(8, 3_000) === 2 && engineLimit(64, 256_000) === 8, 'pouca memória reduz; nunca mais de 8 (conexões do banco)');
+check(engineStart(4, 3) === 2 && engineStart(16, 8) === 2 && engineStart(2, 1) === 1 && engineStart(8, 1) === 1, 'começa com 2 motores a partir de 4 núcleos; com 1 se o servidor ou o .env só permitem um');
 check(engineLimit(8, 32_000, 2) === 2 && engineLimit(2, 4_000, 20) === 8, 'o número escolhido no .env manda, até 8');
 
 // ---------- Quando ligar e desligar ----------
@@ -68,7 +69,7 @@ const PORT = Number(process.env.MOTORES_PORT ?? 3051), API = `http://127.0.0.1:$
 const DIR = new URL('../apps/api', import.meta.url).pathname;
 let out = '';
 const boot = (extra) => {
-  const c = spawn('node', ['dist/start.js'], { cwd: DIR, env: { ...process.env, PORT: String(PORT), API_INSTANCES: '', API_ENGINES_MAX: '3', ENGINE_TICK_MS: '250', ENGINE_UP_MS: '2000', ENGINE_DOWN_MS: '6000', ENGINE_LEAVE_MS: '1500', ENGINE_UP_LOAD: '0.5', ...extra } });
+  const c = spawn('node', ['dist/start.js'], { cwd: DIR, env: { ...process.env, PORT: String(PORT), API_INSTANCES: '', API_ENGINES_MIN: '1', API_ENGINES_MAX: '3', ENGINE_TICK_MS: '250', ENGINE_UP_MS: '2000', ENGINE_DOWN_MS: '6000', ENGINE_LEAVE_MS: '1500', ENGINE_UP_LOAD: '0.5', ...extra } });
   c.stdout.on('data', (b) => { out += b; });
   c.stderr.on('data', (b) => { out += b; });
   c.done = new Promise((r) => c.once('exit', (code, sig) => r({ code, sig })));

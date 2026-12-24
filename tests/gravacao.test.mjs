@@ -1,6 +1,7 @@
 // Compactação das gravações: WAV do Asterisk → Opus. Confere tamanho, duração e som, e que na dúvida o original fica.
 // Usa a API compilada (apps/api/dist), sem banco. Uso: node gravacao.test.mjs
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { getPriority } from 'node:os';
 
 const D = new URL('../apps/api/dist/', import.meta.url);
 const { wavToOpus, opusToWav } = await import(new URL('media/audio/opus-codec.js', D));
@@ -56,9 +57,12 @@ config.voice.recordingFormat = 'wav';
 const desligado = await compactRecording(minuto);
 check(desligado.ext === 'wav' && desligado.buffer === minuto, 'RECORDING_FORMAT=wav: guarda como sai do Asterisk');
 config.voice.recordingFormat = 'opus';
-let voltas = 0; const bate = setInterval(() => voltas++, 10);
+// Prioridade de cada thread deste processo (campo "nice" do Linux): só a que compacta cede a vez.
+const vezes = () => readdirSync('/proc/self/task').map((t) => { try { return Number(readFileSync(`/proc/self/task/${t}/stat`, 'utf8').split(') ')[1].split(' ')[16]); } catch { return 0; } });
+let voltas = 0, cedeu = 0; const bate = setInterval(() => { voltas++; if (voltas % 5 === 0) cedeu = Math.max(cedeu, vezes().filter((n) => n === 19).length); }, 10);
 const t0 = Date.now(), varias = await Promise.all(Array.from({ length: 6 }, () => compactRecording(wav(repete(1_920_000))))), ms = Date.now() - t0;
 clearInterval(bate);
+if (process.platform === 'linux') check(cedeu >= 1 && getPriority() === 0, `compactar cede a vez para o atendimento (${cedeu} em prioridade baixa, o resto na normal)`);
 check(varias.every((v) => v.ext === 'ogg'), `seis gravações de 2 minutos ao mesmo tempo: todas compactadas (${ms} ms)`);
 check(voltas > ms / 10 / 2, `e o sistema seguiu respondendo enquanto isso (${voltas} batidas em ${ms} ms)`);
 
