@@ -767,9 +767,14 @@ disso sozinho:
 - **Quando já não adianta** (todos cheios, processador do servidor no limite ou falta de memória), avisa no menu de quem
   administra o servidor: *hora de aumentar o servidor*. Motor novo não cria processador; só usa o que está sobrando.
 
-Medido numa máquina de 4 núcleos, com o teste de carga e tudo nela (`MOTORES=` vazio em `tests/carga.sh`), começando em 1
-motor: com 300 atendentes o p95 da resposta caiu de 139 para 63 ms quando o segundo entrou; com 450, de 448 para 149 ms com
-o terceiro. Nenhum pedido falhou; as telas que trocaram de motor voltaram sozinhas.
+Medido numa máquina de 4 núcleos com tudo nela, no começo do turno: 200 atendentes de chat entrando em 20 segundos, 250 no
+telefone com 4 ligações novas por segundo, e o backup rodando. É o p95, na rodada do meio de três:
+
+| | Resposta no chat | Ramal tocar |
+|---|---|---|
+| Começando com 1 motor | 860 ms (pior rodada: 4 s) | 0,7 s (pior: 2,5 s) |
+| 3 motores sempre ligados | 142 ms | 0,25 s |
+| E mais: senha em prioridade menor e compactador de áudio pronto na memória | 97 ms | 0,13 s |
 
 Acompanhe em *Configurações → Servidor*: motores ligados, quanto cada um trabalha e as últimas mudanças. Quem vê: as contas
 de `PLATFORM_ADMIN_EMAILS` (ou `BACKUP_ADMIN_EMAILS`); sem nenhuma, os administradores da primeira empresa cadastrada.
