@@ -37,7 +37,7 @@ async function http(kind, method, path, { body, token, ip, raw, headers, api = A
   if (dono === m) {
     m.pedidos++;
     if (status >= 200 && status < 300) anota(kind, performance.now() - t0);
-    else { const k = `${kind} ${status || 'sem resposta'}`; m.erros[k] = (m.erros[k] ?? 0) + 1; }
+    else { const k = `${kind} ${status || 'sem resposta'}${data?.message ? ` (${String(data.message).slice(0, 70)})` : ''}`; m.erros[k] = (m.erros[k] ?? 0) + 1; }
   }
   return { status, data };
 }
@@ -81,7 +81,7 @@ class Atendente {
     for (let c = 0; c < CONVERSAS; c++) {
       const n = 1 + this.i * CONVERSAS + c, fone = `5511${900000000 + n}`;
       const ct = (await db.query(`INSERT INTO contacts ("tenantId", "channelType", "externalId", name, phone) VALUES ($1, 'whatsapp', $2, $3, $2) ON CONFLICT ("tenantId", "channelType", "externalId") DO UPDATE SET name = excluded.name RETURNING id`, [tenant.t, fone, `Devedor ${n}`])).rows[0].id;
-      const cv = (await db.query(`INSERT INTO conversations ("tenantId", "contactId", "channelId", "departmentId", "assignedUserId", status, "lastMessageAt", "assignedAt") VALUES ($1, $2, $3, $4, $5, 'open', now(), now()) RETURNING id`, [tenant.t, ct, wa.id, dep, this.id])).rows[0].id;
+      const cv = (await db.query(`INSERT INTO conversations ("tenantId", "contactId", "channelId", "departmentId", "assignedUserId", status, "lastMessageAt", "assignedAt", "lastInboundAt") VALUES ($1, $2, $3, $4, $5, 'open', now(), now(), now()) RETURNING id`, [tenant.t, ct, wa.id, dep, this.id])).rows[0].id;
       this.convs.push({ id: cv, fone });
     }
     for (const c of this.convs) void this.conversa(c);

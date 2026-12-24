@@ -50,7 +50,7 @@ export default function ServerPage() {
               <div className="text-3xl font-semibold">{on}<span className="text-base font-normal text-slate-500"> de até {state.max}</span></div>
               <p className="text-xs text-slate-500">{state.automatic
                 ? 'Automático: liga mais um quando o movimento passa de 70% por 2 minutos e desliga depois de 30 minutos de calma.'
-                : state.max > 1 ? 'Quantidade fixa, definida no servidor.' : 'Neste servidor cabe um motor. Com mais núcleos de processador e memória, a quantidade passa a ser automática.'}</p>
+                : state.max > 1 ? 'Quantidade fixa: todos ficam sempre ligados.' : 'Neste servidor cabe um motor. Com mais núcleos de processador e memória, a quantidade passa a ser automática.'}</p>
             </Card>
             <Card className="space-y-2 p-5">
               <div className="text-sm text-slate-500">Processador do servidor</div>

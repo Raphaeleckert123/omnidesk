@@ -47,8 +47,11 @@ export function engineLimit(cores: number, memoryMb: number, configured?: number
   return Math.max(1, Math.min(HARD_MAX, byCpu, Math.floor((memoryMb - RESERVED_MB) / ENGINE_MB)));
 }
 
-/** Com quantos motores começar, sem escolha no .env: dois a partir de 4 núcleos, para o começo do turno não cair todo num só. */
-export const engineStart = (cores: number, max: number) => (cores >= 4 && max >= 2 ? 2 : 1);
+/**
+ * Quantos ficam sempre ligados, sem escolha no .env: três a partir de 4 núcleos. No começo do turno todos entram juntos, e
+ * com menos que isso a fila do telefone chega a passar de 1 s. Parado, um motor usa uns 100 MB e quase nada de processador.
+ */
+export const engineStart = (cores: number, max: number) => (cores >= 4 ? Math.min(3, max) : 1);
 
 interface Sample { at: number; engines: EngineSample[]; cpu: number }
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);

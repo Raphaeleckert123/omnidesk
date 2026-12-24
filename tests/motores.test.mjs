@@ -14,7 +14,7 @@ const MIN = 60_000;
 // ---------- Quantos cabem ----------
 check(engineLimit(4, 16_000) === 3 && engineLimit(8, 32_000) === 6 && engineLimit(2, 8_000) === 1 && engineLimit(1, 2_000) === 1, 'máximo pelo servidor: 4 núcleos = 3, 8 = 6, 2 ou menos = 1');
 check(engineLimit(8, 3_000) === 2 && engineLimit(64, 256_000) === 8, 'pouca memória reduz; nunca mais de 8 (conexões do banco)');
-check(engineStart(4, 3) === 2 && engineStart(16, 8) === 2 && engineStart(2, 1) === 1 && engineStart(8, 1) === 1, 'começa com 2 motores a partir de 4 núcleos; com 1 se o servidor ou o .env só permitem um');
+check(engineStart(4, 3) === 3 && engineStart(16, 8) === 3 && engineStart(4, 2) === 2 && engineStart(2, 1) === 1 && engineStart(8, 1) === 1, 'começa com 3 motores a partir de 4 núcleos; com menos se a memória ou o .env não deixam');
 check(engineLimit(8, 32_000, 2) === 2 && engineLimit(2, 4_000, 20) === 8, 'o número escolhido no .env manda, até 8');
 
 // ---------- Quando ligar e desligar ----------

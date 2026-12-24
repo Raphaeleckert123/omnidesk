@@ -755,7 +755,8 @@ máquina: 139 ms, nenhum erro, e todas as ligações atendidas e gravadas (Aster
 **Motores automáticos.** Cada motor usa cerca de um núcleo, então um só não aproveita um servidor de vários. O sistema cuida
 disso sozinho:
 
-- **Começa com dois** em servidor de 4 núcleos ou mais, e com um nos menores.
+- **Começa com três** em servidor de 4 núcleos ou mais, e com um nos menores. Com 4 núcleos, três já é o máximo: ficam
+  sempre ligados. Parado, um motor usa cerca de 100 MB de memória e quase nada de processador.
 - **Liga mais um** quando a ocupação média dos motores passa de 70% por 2 minutos, ou em 20 segundos se passar de 85%
   (todo mundo entrando junto no começo do turno).
 - **Desliga um** depois de 30 minutos em que o movimento caberia folgado nos outros. Nunca o que comanda as ligações. As
@@ -773,8 +774,8 @@ o terceiro. Nenhum pedido falhou; as telas que trocaram de motor voltaram sozinh
 Acompanhe em *Configurações → Servidor*: motores ligados, quanto cada um trabalha e as últimas mudanças. Quem vê: as contas
 de `PLATFORM_ADMIN_EMAILS` (ou `BACKUP_ADMIN_EMAILS`); sem nenhuma, os administradores da primeira empresa cadastrada.
 
-Para mandar na quantidade, no `.env`: `API_ENGINES_MAX=1` deixa um só; `API_ENGINES_MIN=3` começa com três e nunca desce
-disso; mínimo e máximo iguais deixam a quantidade fixa.
+Para mandar na quantidade, no `.env`: `API_ENGINES_MAX=1` deixa um só; `API_ENGINES_MIN=1` deixa descer até um em
+horário calmo; mínimo e máximo iguais deixam a quantidade fixa.
 
 O modo antigo, com um contêiner por motor (`API_INSTANCES`, `API_PORTS`, `API_UPSTREAMS`), continua funcionando e desliga o
 automático. Para passar ao automático, esvazie as três variáveis e rode `omni up -d`.
