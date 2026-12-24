@@ -1,5 +1,6 @@
 // Escala: limites que não travam uma empresa grande atrás de um IP só (e continuam segurando ataques), aviso de saída da
 // fila uma vez só, e listas do painel atualizadas pelo aviso em tempo real.
+import { createHmac, randomUUID } from 'node:crypto';
 import { io } from 'socket.io-client';
 import { applyConversation } from '../apps/web/src/lib/inbox-lists.ts';
 
@@ -55,6 +56,16 @@ check((await http('GET', '/api/tags', null, ana.accessToken, '198.51.100.9')).st
 const [h, p] = bruno.accessToken.split('.');
 const falsos = await many(130, (i) => http('GET', '/api/tags', null, `${h}.${p}.${String(i).padStart(43, 'A')}`, '198.51.100.10'));
 check(count(falsos, 401) === 120 && count(falsos, 429) === 10, `tokens falsos, um diferente por vez: contam pelo IP (${count(falsos, 401)})`);
+
+// Quem entrou junto no começo do turno tem o acesso vencendo junto, 15 minutos depois. O painel só renova com um 401.
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url'), agora = Math.floor(Date.now() / 1000);
+const vencido = (sub) => { const t = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub, typ: 'access', iat: agora - 960, exp: agora - 60 })}`; return `${t}.${createHmac('sha256', process.env.JWT_ACCESS_SECRET).update(t).digest('base64url')}`; };
+const turno = await many(200, () => http('GET', '/api/departments', null, vencido(randomUUID()), '198.51.100.12'));
+check(count(turno, 401) === 200, `200 pessoas do mesmo escritório com o acesso vencido no mesmo minuto: todas podem renovar (${count(turno, 401)} de 200)`);
+const [, vp] = ana.accessToken.split('.'), anaVencida = vencido(JSON.parse(Buffer.from(vp, 'base64url')).sub);
+const insiste = await many(130, () => http('GET', '/api/departments', null, anaVencida, '198.51.100.12'));
+check(count(insiste, 401) === 120 && count(insiste, 429) === 10, `insistir com o mesmo acesso vencido tem limite (${count(insiste, 401)})`);
+check((await http('GET', '/api/departments', null, ana.accessToken, '198.51.100.12')).status === 200, 'e não gasta o limite de quem já renovou');
 
 // ---------- Aviso de saída da fila ----------
 const admin = (await http('POST', '/api/auth/login', { email: 'admin@teste.invalid', password: SENHA }, null, '198.51.100.11')).data;

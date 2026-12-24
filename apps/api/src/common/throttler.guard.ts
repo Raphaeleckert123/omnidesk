@@ -19,9 +19,11 @@ export class ClientThrottlerGuard extends ThrottlerGuard {
     const header: unknown = req.headers?.authorization;
     if (!isPublic && typeof header === 'string' && header.startsWith('Bearer ')) {
       try {
-        const token = await this.jwt.verifyAsync(header.slice(7), { secret: config.jwtAccessKey });
-        if (token.typ === 'access' && typeof token.sub === 'string') return `u:${token.sub}`;
-      } catch { /* token falso, vencido ou chave de API: conta pelo IP */ }
+        // Vencido também conta por usuário, à parte: quem entrou junto no começo do turno vence junto, e o painel precisa do
+        // 401 para renovar. Pelo IP, o escritório inteiro receberia 429.
+        const token = await this.jwt.verifyAsync(header.slice(7), { secret: config.jwtAccessKey, ignoreExpiration: true });
+        if (token.typ === 'access' && typeof token.sub === 'string') return `${token.exp > Date.now() / 1000 ? 'u' : 'v'}:${token.sub}`;
+      } catch { /* token falso ou chave de API: conta pelo IP */ }
     }
     return clientKey(req.ip);
   }

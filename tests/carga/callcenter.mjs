@@ -23,23 +23,29 @@ let m = null;
 const zera = () => { m = { t: {}, erros: {}, voltas: 0, pedidos: 0, inicio: Date.now(), msgs: 0 }; };
 zera();
 const anota = (k, ms) => { (m.t[k] ??= []).push(ms); };
-async function http(kind, method, path, { body, token, ip, raw, headers, api = APIS[volta++ % APIS.length] } = {}) {
+async function http(kind, method, path, { body, token, ip, raw, headers, quem, api = APIS[volta++ % APIS.length] } = {}) {
   const h = { ...headers };
   if (body !== undefined) h['Content-Type'] = 'application/json';
   if (token) h.Authorization = `Bearer ${token}`;
   if (ip) h['X-Forwarded-For'] = ip;
   const t0 = performance.now(), dono = m;
-  let status = 0, data = null;
-  try {
+  let status = 0, data = null, cookie;
+  const pede = async () => {
     const r = await fetch(api + path, { method, headers: h, body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined), signal: AbortSignal.timeout(30_000) });
+    cookie = r.headers.getSetCookie()[0]?.split(';')[0];
     status = r.status; const txt = await r.text(); try { data = JSON.parse(txt); } catch { data = txt; }
+  };
+  try {
+    await pede();
+    // Como o painel: acesso vencido (15 minutos), renova e repete o pedido. A espera conta no tempo.
+    if (status === 401 && quem && (await quem.renova())) { h.Authorization = `Bearer ${quem.token}`; await pede(); }
   } catch { status = 0; }
   if (dono === m) {
     m.pedidos++;
     if (status >= 200 && status < 300) anota(kind, performance.now() - t0);
     else { const k = `${kind} ${status || 'sem resposta'}${data?.message ? ` (${String(data.message).slice(0, 70)})` : ''}`; m.erros[k] = (m.erros[k] ?? 0) + 1; }
   }
-  return { status, data };
+  return { status, data, cookie };
 }
 
 // ---- Preparação: empresa, setores de 40 pessoas e canal de WhatsApp
@@ -66,13 +72,25 @@ function cliente(fone, texto) {
 const PAINEL = process.env.PAINEL ?? 'novo';
 class Atendente {
   constructor(i) { this.i = i; this.ip = MESMO_IP ? '203.0.113.50' : `10.${10 + (i >> 16)}.${(i >> 8) & 255}.${i & 255}`; this.convs = []; this.vivo = true; this.api = APIS[i % APIS.length]; }
-  get auth() { return { token: this.token, ip: this.ip, api: this.api }; }
+  get auth() { return { token: this.token, ip: this.ip, api: this.api, quem: this }; }
+  /** Vários pedidos ao mesmo tempo dividem a mesma renovação, e muita gente junta espera a vez, como em apps/web/src/lib/api.ts. */
+  renova() {
+    return this.renovando ??= (async () => {
+      for (let k = 0; k < 4; k++) {
+        const r = await http('renovar o acesso', 'POST', '/api/auth/refresh', { ip: this.ip, api: this.api, headers: { Cookie: this.cookie } });
+        if (r.status === 200) { this.token = r.data.accessToken; this.cookie = r.cookie ?? this.cookie; return true; }
+        if (r.status !== 429) return false;
+        await sleep(5000 * (0.5 + Math.random()));
+      }
+      return false;
+    })().finally(() => { this.renovando = null; });
+  }
   async entra() {
     const dep = await setor(Math.floor(this.i / SETOR));
     const email = `carga-${wa.id.slice(0, 8)}-${this.i}@teste.invalid`;
     this.id = (await db.query(`INSERT INTO users ("tenantId", name, email, "passwordHash", role, "maxConcurrent", "agentStatus") VALUES ($1, $2, $3, $4, 'agent', 50, 'available') RETURNING id`, [tenant.t, `Atendente ${this.i}`, email, tenant.h])).rows[0].id;
     await db.query('INSERT INTO department_members ("tenantId", "departmentId", "userId") VALUES ($1, $2, $3)', [tenant.t, dep, this.id]);
-    for (let k = 0; !this.token && k < 8; k++) { const r = await entrar(email, `10.200.${this.i >> 8}.${this.i & 255}`); this.token = r.data?.accessToken; if (!this.token) await sleep(2000); }
+    for (let k = 0; !this.token && k < 8; k++) { const r = await entrar(email, `10.200.${this.i >> 8}.${this.i & 255}`); this.token = r.data?.accessToken; this.cookie = r.cookie; if (!this.token) await sleep(2000); }
     if (!this.token) throw new Error('login falhou');
     await this.conecta();
     void this.recarrega();
@@ -94,13 +112,14 @@ class Atendente {
         if (data[0] === '0') ws.send(`40/agents,${JSON.stringify({ token: this.token })}`);
         else if (data === '2') ws.send('3');
         else if (data.startsWith('40/agents')) { clearTimeout(prazo); ok(); }
+        else if (/^4[14]\/agents/.test(data)) { void this.renova(); ws.close(); } // recusada ou derrubada pelo servidor: acesso vencido
         else if (data.startsWith('42/agents,')) { const [ev, p] = JSON.parse(data.slice(10)); this.evento(ev, p); }
       };
       // Como o painel: caiu (motor desligado ou telas redivididas), volta sozinho em 1 a 3 segundos.
       ws.onclose = () => {
         if (!this.vivo || this.ws !== ws) return;
         m.voltas++;
-        const tenta = () => { if (this.vivo) this.conecta().catch(() => setTimeout(tenta, 1000 + Math.random() * 2000)); };
+        const tenta = async () => { await this.renovando; if (this.vivo) this.conecta().catch(() => setTimeout(tenta, 1000 + Math.random() * 2000)); };
         setTimeout(tenta, 500 + Math.random() * 1000);
       };
       ws.onerror = () => erro(new Error('socket recusado'));
