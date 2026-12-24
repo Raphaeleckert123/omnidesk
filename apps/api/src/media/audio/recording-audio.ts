@@ -27,13 +27,48 @@ function free() {
   if (next) next(); else running--;
 }
 
+/** Trocado de tempos em tempos e quando fica parado: devolve a memória que juntou. */
+const USES = 200;
+const IDLE_MS = 5 * 60_000;
+type Reply = { out?: Uint8Array | null; error?: string };
+interface Helper { worker: Worker; uses: number; idle?: NodeJS.Timeout; answer?: (r: Reply | Error) => void }
+const ready: Helper[] = [];
+
+function start(): Helper {
+  const h: Helper = { worker: new Worker(new URL('./opus-worker.js', import.meta.url)), uses: 0 };
+  const broken = (e: Error) => { drop(h); h.answer?.(e); };
+  h.worker.on('message', (r: Reply) => h.answer?.(r));
+  h.worker.on('error', broken);
+  h.worker.on('exit', (code) => broken(new Error(`parou com ${code}`)));
+  return h;
+}
+function drop(h: Helper) {
+  const i = ready.indexOf(h);
+  if (i >= 0) ready.splice(i, 1);
+  clearTimeout(h.idle);
+  void h.worker.terminate();
+}
+
 function run(op: 'compress' | 'open', file: Buffer): Promise<Buffer | null> {
   return new Promise((ok, fail) => {
-    const w = new Worker(new URL('./opus-worker.js', import.meta.url), { workerData: { op, file } });
-    const late = setTimeout(() => { void w.terminate(); fail(new Error('demorou demais')); }, RUN_MS);
-    w.once('message', (m: Uint8Array | null) => { clearTimeout(late); ok(m && Buffer.from(m.buffer, m.byteOffset, m.byteLength)); });
-    w.once('error', (e) => { clearTimeout(late); fail(e); });
-    w.once('exit', (code) => { clearTimeout(late); fail(new Error(`parou com ${code}`)); });
+    const h = ready.pop() ?? start();
+    clearTimeout(h.idle);
+    h.worker.ref();
+    const late = setTimeout(() => h.answer?.(new Error('demorou demais')), RUN_MS);
+    h.answer = (r) => {
+      h.answer = undefined;
+      clearTimeout(late);
+      if (r instanceof Error) { drop(h); return fail(r); }
+      if (++h.uses >= USES) drop(h);
+      else {
+        h.worker.unref();
+        h.idle = setTimeout(() => drop(h), IDLE_MS).unref();
+        ready.push(h);
+      }
+      if (r.error !== undefined) fail(new Error(r.error));
+      else ok(r.out ? Buffer.from(r.out.buffer, r.out.byteOffset, r.out.byteLength) : null);
+    };
+    h.worker.postMessage({ op, file });
   });
 }
 

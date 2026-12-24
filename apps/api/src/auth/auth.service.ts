@@ -17,6 +17,7 @@ import { Department, DepartmentMember, RefreshToken, Tenant, User } from '../ent
 import type { SetupDto, SignupDto } from './auth.dto.js';
 import { AbuseGuardService } from '../security/abuse-guard.service.js';
 import { LoginGuardService } from './login-guard.service.js';
+import { checkPassword } from './password.js';
 import { RedisService } from '../common/redis.service.js';
 import { RealtimeService } from '../realtime/realtime.service.js';
 import { revokedSessionKey, TokenVerifier } from '../common/guards.js';
@@ -139,7 +140,7 @@ export class AuthService implements OnApplicationBootstrap {
       if (this.abuse.isStaleLogin(email)) await this.abuse.trip('stale_login', ip === 'desconhecido' ? undefined : ip, { email: email.slice(0, 80) });
     }
     if (!user) {
-      await argon2.verify(DUMMY_HASH, password);
+      await checkPassword(DUMMY_HASH, password);
       throw new UnauthorizedException('E-mail ou senha inválidos');
     }
     const knownDevice = await this.isKnownDevice(user.id, deviceToken);
@@ -152,7 +153,7 @@ export class AuthService implements OnApplicationBootstrap {
       );
     }
 
-    const ok = await argon2.verify(user.passwordHash, password);
+    const ok = await checkPassword(user.passwordHash, password);
     if (!ok || !user.active) {
       if (ok && !user.active) throw new UnauthorizedException('Usuário desativado');
       const lockedNow = await this.loginGuard.fail(user.id, user.tenantId, ip);
@@ -281,7 +282,7 @@ export class AuthService implements OnApplicationBootstrap {
   async changePassword(user: AuthUser, current: string, next: string, ip?: string) {
     const u = await this.users.findOneOrFail({ where: { id: user.id }, select: sel<User>('id', 'passwordHash') });
     await this.assertNotLocked(user);
-    if (!(await argon2.verify(u.passwordHash, current))) {
+    if (!(await checkPassword(u.passwordHash, current))) {
       await this.sensitiveFailure(user, 'password', ip);
       throw new BadRequestException('Senha atual incorreta');
     }
@@ -299,7 +300,7 @@ export class AuthService implements OnApplicationBootstrap {
 
   private async assertPassword(userId: string, password: string) {
     const u = await this.users.findOneOrFail({ where: { id: userId }, select: sel<User>('id', 'passwordHash') });
-    if (!(await argon2.verify(u.passwordHash, password))) throw new BadRequestException('Senha incorreta');
+    if (!(await checkPassword(u.passwordHash, password))) throw new BadRequestException('Senha incorreta');
   }
 
   async startTotpSetup(user: AuthUser, password: string) {

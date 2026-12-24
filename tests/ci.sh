@@ -158,6 +158,7 @@ fresh
 node plataforma.test.mjs
 fresh
 node gravacao.test.mjs
+node senhas.test.mjs
 node voz.test.mjs
 node voz-filas.test.mjs
 node voz-metricas.test.mjs

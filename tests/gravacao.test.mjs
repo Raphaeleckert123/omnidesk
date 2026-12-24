@@ -53,6 +53,13 @@ const pronto = await compactRecording(minuto);
 check(pronto.mimeType === 'audio/ogg' && pronto.ext === 'ogg' && pronto.buffer.equals(ogg), 'fora do processo principal, o mesmo resultado');
 const estereo = wav(pcm, formato(2, 8000, 16)), igual = await compactRecording(estereo);
 check(igual.ext === 'wav' && igual.buffer === estereo, 'o que não dá para compactar é guardado como veio');
+// O compactador fica pronto na memória: um áudio recusado não o derruba, e a segunda gravação não paga para carregar de novo.
+const gasto = async (f) => { const a = process.cpuUsage(); await f(); const b = process.cpuUsage(a); return Math.round((b.user + b.system) / 1000); };
+const curta = wav(pcm.subarray(0, 160_000));
+for (let i = 0; i < 5; i++) await compactRecording(curta);
+const cada = Math.round(await gasto(async () => { for (let i = 0; i < 10; i++) await compactRecording(curta); }) / 10);
+check((await compactRecording(estereo)).ext === 'wav' && (await compactRecording(minuto)).buffer.equals(ogg), 'depois de recusar um áudio, o compactador segue bom para o próximo');
+check(cada < 90, `gravação de 10 segundos: ${cada} ms de processador, sem carregar o compactador de novo`);
 config.voice.recordingFormat = 'wav';
 const desligado = await compactRecording(minuto);
 check(desligado.ext === 'wav' && desligado.buffer === minuto, 'RECORDING_FORMAT=wav: guarda como sai do Asterisk');
